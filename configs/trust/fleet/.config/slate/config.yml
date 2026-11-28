@@ -12,3 +12,12 @@
 # writes it and an apply never overwrites it. A template here would select every box
 # of this trust, whether or not it logs in.
 repos_registry: ~/.local/share/terminal-library-fleet/repos.json
+
+# The skill that C on the board opens a Claude session on, for each kind of record.
+# take-initiative takes an idea as well as an initiative: it reads where the record
+# stands and runs that step's skill, so an idea opens on its shaping. take-issue works
+# one issue to done, reading an issue inside an initiative through its initiative.
+claude_session_skills:
+  idea: take-initiative
+  initiative: take-initiative
+  issue: take-issue
