@@ -9,6 +9,7 @@ go_tools:
 
 github_releases:
   - tuidrive
+  - dectl-tui
 
 custom_installers:
   - theme

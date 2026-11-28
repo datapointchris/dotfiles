@@ -1198,6 +1198,14 @@ github_releases:
     description: Drive a terminal program's real binary on a pty, wait on its screen and compare frames as text
     tags: [cli, development]
 
+  # dectl releases its board on a `tui/vX.Y.Z` stream beside its own, and bare
+  # `dectl` opens the board on a terminal.
+  - name: dectl-tui
+    repo: datapointchris/dectl
+    release_tag_prefix: "tui/"
+    description: dectl's terminal board, one pipeline's resources by kind with dectl's verbs as keys
+    tags: [cli, tui, development]
+
 # ================================================================
 # CUSTOM INSTALLERS
 # ================================================================
