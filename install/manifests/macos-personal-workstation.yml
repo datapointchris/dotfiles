@@ -4,3 +4,7 @@ platform: macos
 system_packages: workstation
 
 profiles: [personal-desk]
+
+# Serves the desk panel page, which alt-shift-n opens. With no Hyprland session its
+# clock never counts, so this desk is never nudged.
+desk_nudge: true

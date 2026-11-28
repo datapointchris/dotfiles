@@ -6,9 +6,6 @@ flatpak: true
 
 profiles: [personal-desk]
 
-# apps/display/wayland/rss opens links in it.
-cargo_packages: [webviewrs]
-
 # Runs the user_timers that build what the other machines read.
 primary_workstation: true
 

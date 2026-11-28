@@ -70,6 +70,9 @@ alt-enter = 'exec-and-forget open -na Ghostty'
 # on the PATH that AeroSpace's launchd environment lacks.
 alt-c = 'exec-and-forget zsh -c fleet-capture-window'
 
+# The desk panel. A second press raises the open window, which closes on Esc or blur.
+alt-shift-n = "exec-and-forget zsh -c 'doit desk-nudge panel open'"
+
 # Screenshot to the clipboard: region, then whole screen
 alt-shift-p = 'exec-and-forget screencapture -ic'
 alt-ctrl-p = 'exec-and-forget screencapture -c'

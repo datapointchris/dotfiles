@@ -20,6 +20,11 @@ github_releases:
   # so a headless box cannot read its help.
   - abtop
 
+# Opens a page in a native window: the desk panel, and the links that
+# apps/display/wayland/rss opens. No macOS asset is published, so binstall
+# compiles it there.
+cargo_packages: [webviewrs]
+
 # The personal data CLIs, each logged in by hand.
 auth:
   - doit
