@@ -1,14 +1,14 @@
 # A Box's Profile
 
 A profile is one file, `~/.config/dotfiles/profile.yml`, that says what a box is and
-what it installs. It carries a manifest's keys and adds `overlays`, the trees laid
+what it installs. It carries what a box once declared in a manifest, plus `overlays`, the trees laid
 over this repo's own. `src/dotfiles/profile.py` reads and writes it, and
 `dotfiles profile init` and `dotfiles profile show` are its verbs.
 
 ## The profile lives on the box, so no box's declaration is public
 
-Every manifest in `install/manifests/` is public with the rest of the repo. That
-makes each box that it names public, and each private tool that it installs. The
+A declaration committed here is public with the rest of the repo. That would make
+each box that it names public, and each private tool that it installs. So the
 profile sits in the box's config directory instead. The repo publishes the format
 and never an instance of it.
 
