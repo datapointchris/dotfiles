@@ -252,6 +252,31 @@ class Profile:
         """The profile in its schema's shape, each key at its default left out, as the file is written."""
         return plain(self)
 
+    @property
+    def coordinates(self) -> axes.Coordinates:
+        """The point that selects each tree's directories: a bundle's whole row, or the four axes written out."""
+        if isinstance(self.platform, str):
+            return axes.PLATFORM_BUNDLES[self.platform]
+        return written_out(self.platform)
+
+
+HOST_OF_VIRTUALIZATION = {axes.Virtualization.NONE: axes.Host.NATIVE, axes.Virtualization.WSL: axes.Host.WSL}
+
+WRITTEN_OUT_TRUST = axes.NetworkTrust.NONFLEET
+"""A box that writes its axes out gets a trusted network's files from an overlay, so base selects the other trust directory."""
+
+
+def written_out(platform: PlatformAxes) -> axes.Coordinates:
+    """The four axes as a point. Every box with a profile is a workstation."""
+    return axes.Coordinates(
+        package_manager=platform.package_manager,
+        os_family=platform.os_family,
+        display_stack=platform.display_stack,
+        host=HOST_OF_VIRTUALIZATION[platform.virtualization],
+        network_trust=WRITTEN_OUT_TRUST,
+        capacity=axes.Capacity.WORKSTATION,
+    )
+
 
 UNNAMED_SECTIONS = frozenset({'runtimes', 'macos_casks', 'mas_apps'})
 """Catalog sections in which a profile names no row. A runtime installs because a
@@ -422,9 +447,12 @@ def build(cls: type[Any], value: Any, where: str) -> Any:
 def from_mapping(data: Any, source: str) -> Profile:
     """A profile from parsed YAML or JSON, or a refusal naming `source` and every problem."""
     try:
-        return build(Profile, data, '')
+        read_profile: Profile = build(Profile, data, '')
     except Misread as misread:
         raise ProfileError(source, misread.problems) from None
+    if isinstance(read_profile.platform, PlatformAxes) and (impossible := axes.incoherent(written_out(read_profile.platform))):
+        raise ProfileError(source, [f'platform names axes no box can be: {problem}' for problem in impossible])
+    return read_profile
 
 
 def load(path: Path | None = None) -> Profile:
