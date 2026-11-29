@@ -98,7 +98,9 @@ def rows_of(box: Box, *kinds: Row) -> list[tuple[Row, str]]:
 def test_higher_overlay_replaces_lower_file_and_plan_names_it(tmp_path: Path) -> None:
     box = fixture_box(tmp_path, TEAM_OVERLAY, LOCAL_OVERLAY)
     first = commit_all(box.base)
+    write_tree(box.home, {'.config/prs/config.yml': 'host: rendered.before.generations\n'})
     applied = apply(box)
+    assert applied.refused == ()
 
     atuin = box.home / '.config/atuin/config.toml'
     assert atuin.read_text() == 'local atuin\n'

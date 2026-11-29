@@ -752,20 +752,36 @@ def owns_link(box: Box, path: Path, stacked: Iterable[Overlay]) -> bool:
     return core.link_ownership(path, *(overlay.path for overlay in stacked)) is core.Ownership.OURS
 
 
+def owns_file(held: Path, stacked: Iterable[Overlay], overlay: str, source: str) -> bool:
+    """A file at a template's target that an earlier engine rendered from that template, with any values."""
+    tree = next((candidate.path for candidate in stacked if candidate.name == overlay), None)
+    if tree is None or not template.is_template(Path(source)):
+        return False
+    try:
+        return template.is_rendering_of(tree / source, held.read_text())
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def foreign_targets(box: Box, built: Stack, record: Record | None) -> dict[str, str]:
     """Each target holding what this manager did not create, with why, where `~` holds links. A copy cannot tell."""
     if box.copying:
         return {}
     before = record.deployed if record else {}
     found = {}
-    for target in built.deployed:
+    for target, placed in built.deployed.items():
         held = box.home / target
         if held.is_symlink():
             if not owns_link(box, held, built.overlays):
                 found[target] = f'a link this manager did not create; {symlinks.FOREIGN_ADVICE}'
         elif held.is_dir():
             found[target] = 'a directory, which no apply replaces'
-        elif held.exists() and target not in before and not core.is_untouched_skeleton(held):
+        elif (
+            held.exists()
+            and target not in before
+            and not core.is_untouched_skeleton(held)
+            and not owns_file(held, built.overlays, placed.overlay, placed.source)
+        ):
             found[target] = f'a file this manager did not create; {symlinks.FOREIGN_ADVICE}'
     return found
 
@@ -911,7 +927,7 @@ def remove_empty_parents(directory: Path, home: Path) -> None:
         directory = directory.parent
 
 
-def link_into_home(box: Box, chosen: Record, record: Record | None, stacked: Iterable[Overlay], switched: Pass, *, force: bool) -> None:
+def link_into_home(box: Box, chosen: Record, record: Record | None, stacked: tuple[Overlay, ...], switched: Pass, *, force: bool) -> None:
     """After the flip: link each path new to `~` through `current/home/`, and remove each link whose path the generation dropped."""
     before = record.deployed if record else {}
     for target in chosen.deployed:
@@ -927,7 +943,12 @@ def link_into_home(box: Box, chosen: Record, record: Record | None, stacked: Ite
             elif held.is_dir():
                 switched.refused.append((target, 'a directory, which no apply replaces'))
                 continue
-            elif held.exists() and target not in before and not (force or core.is_untouched_skeleton(held)):
+            elif (
+                held.exists()
+                and target not in before
+                and not (force or core.is_untouched_skeleton(held))
+                and not owns_file(held, stacked, chosen.deployed[target].overlay, chosen.deployed[target].source)
+            ):
                 switched.refused.append((target, f'a file this manager did not create; {symlinks.FOREIGN_ADVICE}'))
                 continue
             held.parent.mkdir(parents=True, exist_ok=True)
