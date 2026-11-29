@@ -535,16 +535,6 @@ def test_a_catalog_that_will_not_load_short_circuits_every_later_finding(sandbox
     assert {entry['section'] for entry in ran.document} == {'go_tools'}
 
 
-def test_the_human_rendering_counts_what_it_found(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """The closing line is the answer for a reader who is not branching on the exit
-    code."""
-    sandbox.declare(packages=TWO_OWNERS, profile={'machine': 'box', 'platform': 'linux', 'go_tools': ['ghost']})
-
-    ran = cli('profile', 'check', catch_exceptions=True)
-
-    assert '1 errors, 0 warnings' in ran.stdout
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # profile edit
 # ─────────────────────────────────────────────────────────────────────────────

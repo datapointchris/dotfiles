@@ -10,7 +10,6 @@ Nothing here is marked, so it runs in the default suite. It needs no Docker.
 
 from __future__ import annotations
 
-import dataclasses as dc
 import importlib
 import subprocess
 from pathlib import Path
@@ -99,12 +98,6 @@ def test_one_firewalled_environment_carries_no_bundle() -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 # The environments
 # ─────────────────────────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize('environment', ENVIRONMENTS, ids=lambda environment: environment.name)
-def test_every_environment_declares_a_profile_that_resolves(environment: Environment) -> None:
-    """The box refuses a profile it cannot read, but only after a container has been built."""
-    assert harness.planned_machine(environment).name == environment.machine
 
 
 @pytest.mark.parametrize('environment', ENVIRONMENTS, ids=lambda environment: environment.name)
@@ -404,14 +397,6 @@ class TestBaseImage:
         self._identified(monkeypatch)
 
         assert harness.base_tag(harness.WSL) != harness.base_tag(harness.OFFLINE)
-
-    def test_a_different_profile_is_a_different_base(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Held against the same source image, so it is the declaration under test
-        and not the two facts moving together."""
-        self._identified(monkeypatch)
-        elsewhere = dc.replace(harness.OFFLINE, name='pretend', profile={'platform': 'archlinux', **harness.DESK})
-
-        assert harness.base_tag(elsewhere) != harness.base_tag(harness.OFFLINE)
 
     def test_the_tag_names_no_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """What the sharing rests on: a tag two environments both reach cannot

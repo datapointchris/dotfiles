@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses as dc
 import functools
 import os
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,6 +37,13 @@ if TYPE_CHECKING:
     from dotfiles import evidence
 
 
+class RetirementStep(StrEnum):
+    """The step a `MachineRetired` refusal prints, which depends on whether the profile is written yet."""
+
+    WRITE_THE_PROFILE = 'write-the-profile'
+    REMOVE_THE_EXPORT = 'remove-the-export'
+
+
 class MachineRetired(Refusal):
     """`MACHINE` is still set, in the environment or `~/.env`, while a profile is what says what the box is.
 
@@ -46,6 +54,10 @@ class MachineRetired(Refusal):
     """
 
     code = ExitCode.USAGE
+
+    def __init__(self, message: str, *, advice: str, step: RetirementStep) -> None:
+        super().__init__(message, advice=advice)
+        self.step = step
 
 
 LAST_MANIFESTS_FALLBACK = '<the last commit holding install/manifests/>'
@@ -88,6 +100,7 @@ def refuse_retired_machine(profile_path: Path, repo: Path, home: Path | None = N
         raise MachineRetired(
             f'MACHINE={named} is set in {where}, and {paths.under_home(profile_path)} now says what this box is',
             advice="unset MACHINE, and delete its export line from ~/.env: perl -i -ne 'print unless /^export MACHINE=/' ~/.env",
+            step=RetirementStep.REMOVE_THE_EXPORT,
         )
     commit = last_manifests_commit(repo)
     shown = paths.under_home(repo)
@@ -98,6 +111,7 @@ def refuse_retired_machine(profile_path: Path, repo: Path, home: Path | None = N
             f'| dotfiles profile init --from-manifest - --local-overlay-from {commit}. '
             "Then unset MACHINE, and delete its export line from ~/.env: perl -i -ne 'print unless /^export MACHINE=/' ~/.env"
         ),
+        step=RetirementStep.WRITE_THE_PROFILE,
     )
 
 

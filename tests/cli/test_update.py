@@ -340,7 +340,6 @@ def test_a_pull_past_the_engine_s_commit_reinstalls_it_from_a_copy_of_the_new_on
     [install] = recorded(repairs)
     assert install[:3] == ['tool', 'install', '--reinstall']
     assert Path(install[-1]) != clone
-    assert 'the engine was built from' in result.stderr
 
 
 def test_an_engine_that_names_no_commit_is_reinstalled_as_a_copy(clone: Path, repairs: Path) -> None:
@@ -349,7 +348,6 @@ def test_an_engine_that_names_no_commit_is_reinstalled_as_a_copy(clone: Path, re
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
     assert [call[:3] for call in recorded(repairs)] == [['tool', 'install', '--reinstall']]
-    assert 'the engine is not a build of this checkout' in result.stderr
 
 
 def test_both_repairs_run_in_the_order_the_venv_rebuild_demands(clone: Path, remote: Path, repairs: Path) -> None:

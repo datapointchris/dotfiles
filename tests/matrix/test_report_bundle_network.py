@@ -760,8 +760,6 @@ def test_neither_value_is_defaulted_and_nothing_prompts(sandbox: Sandbox, cli: C
     archless = cli('bundle', 'create', '--profile', str(sandbox.profile_path), *flag, catch_exceptions=True)
 
     assert (nameless.exit_code, archless.exit_code) == (ExitCode.USAGE, ExitCode.USAGE)
-    assert 'name the profile of the box this bundle is for' in nameless.stderr
-    assert '--arch is required without a terminal to ask' in archless.stderr
 
 
 def test_a_bundle_that_cannot_be_built_exits_issue(

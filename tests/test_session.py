@@ -23,7 +23,10 @@ from typer.testing import CliRunner
 import dotfiles
 from dotfiles import profile as profiles
 from dotfiles.main import app
+from dotfiles.session import MachineRetired
+from dotfiles.session import RetirementStep
 from dotfiles.session import Session
+from dotfiles.session import refuse_retired_machine
 from dotfiles.vocabulary import ExitCode
 
 PACKAGE = Path(dotfiles.__file__).parent
@@ -110,14 +113,11 @@ def test_direct_construction_keeps_the_pair_a_caller_set() -> None:
 
 @pytest.mark.parametrize(
     ('profile_written', 'step'),
-    [
-        (True, "perl -i -ne 'print unless /^export MACHINE=/' ~/.env"),
-        (False, 'install/manifests/old-box.yml | dotfiles profile init --from-manifest - --local-overlay-from'),
-    ],
+    [(True, RetirementStep.REMOVE_THE_EXPORT), (False, RetirementStep.WRITE_THE_PROFILE)],
     ids=['with-a-profile', 'before-the-profile'],
 )
 def test_a_machine_still_named_in_the_env_file_is_refused_with_the_step_that_ends_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile_written: bool, step: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile_written: bool, step: RetirementStep
 ) -> None:
     """A box configured for a manifest still exports `MACHINE`, and reading a profile
     there would converge something other than what the box was set up as."""
@@ -131,4 +131,6 @@ def test_a_machine_still_named_in_the_env_file_is_refused_with_the_step_that_end
     ran = CliRunner().invoke(app, ['plan'])
 
     assert ran.exit_code == ExitCode.USAGE, ran.output
-    assert step in ' '.join(ran.output.split())
+    with pytest.raises(MachineRetired) as refused:
+        refuse_retired_machine(profiles.default_path(), tmp_path)
+    assert refused.value.step == step

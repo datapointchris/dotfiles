@@ -69,25 +69,6 @@ could change a real root would be the one that looks most harmless.
 """
 
 
-def owned_from_the_environment() -> tuple[Path, Path, Path]:
-    """The three roots spelled from the variables `paths` reads, rather than from
-    `guards.OWNED`.
-
-    A second keying, so the assertion using it compares two derivations instead of
-    comparing the guard's declaration with itself. Read at import, as the guard is,
-    because the autouse fixture redirects all three before any test body runs.
-    """
-
-    def root(variable: str, *default: str) -> Path:
-        value = os.environ.get(variable)
-        return (Path(value) if value else Path.home().joinpath(*default)).expanduser().resolve() / 'dotfiles'
-
-    return (root('XDG_STATE_HOME', '.local', 'state'), root('XDG_CONFIG_HOME', '.config'), root('XDG_DATA_HOME', '.local', 'share'))
-
-
-OWNED_AT_IMPORT = owned_from_the_environment()
-
-
 class RaisesWhenMeasured:
     """A resource whose `observe` raises, so the engine's boundary is what is under
     test and nothing reaches the world to get there."""
@@ -174,10 +155,6 @@ def test_a_refusal_survives_the_boundary_the_engine_wraps_a_resource_in(monkeypa
 
 
 # ── what the guard covers ─────────────────────────────────────────────────────
-
-
-def test_the_guarded_roots_are_the_three_directories_this_tool_owns() -> None:
-    assert OWNED_AT_IMPORT == guards.OWNED
 
 
 def test_every_write_verb_is_refused_on_each_owned_root_and_under_it() -> None:

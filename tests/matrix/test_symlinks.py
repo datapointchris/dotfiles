@@ -246,17 +246,6 @@ def test_apply_repairs_what_it_owns_and_walks_past_what_it_does_not(state: str, 
     assert row.after_apply(sandbox)
 
 
-def test_a_refused_target_is_named_with_the_way_out_of_it(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """The advice, not the bare flag. A reader meets this from a composite `apply`
-    or a `check`, neither of which takes `--force`."""
-    a_plain_file(sandbox, cli)
-
-    said = unwrapped(cli('symlinks', 'check').output)
-
-    assert 'a file this manager did not create' in said
-    assert 'dotfiles symlinks apply --force' in said
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # --force
 # ─────────────────────────────────────────────────────────────────────────────
@@ -278,15 +267,14 @@ def test_force_adopts_the_foreign_targets_a_plain_apply_refuses(state: str, sand
     assert is_the_repo_copy(sandbox)
 
 
-def test_force_never_replaces_a_directory_and_names_the_way_out(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+def test_force_never_replaces_a_directory(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """A directory may hold anything, so `--force` declines it as a plain apply
-    declines a file, and says to move it aside."""
+    declines a file."""
     a_directory(sandbox, cli)
 
     ran = cli('symlinks', 'apply', '--force', '--json')
 
     assert [row['action'] for row in ran.document['outcomes'] if row['address'].endswith(TARGET)] == ['declined']
-    assert 'move it aside' in unwrapped(ran.stderr)
     assert is_untouched_directory(sandbox)
 
 

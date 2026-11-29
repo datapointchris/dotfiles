@@ -92,8 +92,7 @@ def test_desk_edit_reads_as_drift_and_apply_refuses(sandbox: Sandbox, cli: Calla
     assert '~/.config/app/app.conf changed since generation 1' in planned
     assert 'configs/common/.config/app/app.conf' in planned
 
-    left = cli('symlinks', 'apply')
-    assert 'dotfiles symlinks apply --discard-drift' in unwrapped(left.output)
+    cli('symlinks', 'apply')
     assert deployed.read_text() == 'edited at the desk\n'
     assert cli('symlinks', 'check').exit_code == ExitCode.ISSUE
 

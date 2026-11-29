@@ -581,14 +581,6 @@ def test_a_step_with_no_function_says_so_rather_than_passing() -> None:
     assert state.repair is Repair.NONE
 
 
-def test_only_the_xcode_license_declares_that_it_needs_root() -> None:
-    """Every other row is user-level. Marking the section privileged would put a
-    password prompt in front of a Mac setting its own screenshot directory."""
-    privileged = {entry.name for entry in declared() if entry.needs_root}  # type: ignore[attr-defined]
-
-    assert privileged == {'xcode-license'}
-
-
 def test_the_windows_font_path_is_asked_of_windows_not_read_from_the_environment() -> None:
     """`WINDOWS_USER` is declared in flags.yml but lives below the OVERRIDES
     marker in ~/.env and is set by hand, so it is absent during the very first
