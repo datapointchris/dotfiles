@@ -175,6 +175,11 @@ tasks:
     cmds:
       - uv run --all-extras mypy . --install-types --non-interactive
 
+  schemas:write:
+    desc: Regenerate schemas/profile.schema.json from the profile's dataclass
+    cmds:
+      - uv run python -c "import pathlib; from dotfiles import profile; pathlib.Path('schemas/profile.schema.json').write_text(profile.schema_text())"
+
   # ================================================================
   # DOCUMENTATION
   # ================================================================

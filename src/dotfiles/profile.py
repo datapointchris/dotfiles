@@ -1,0 +1,563 @@
+"""A box's profile: the one file that says what the box is and what it installs.
+
+`~/.config/dotfiles/profile.yml` holds it, kept by the box's own backup and never
+by a repository, so no box's profile is public. It carries a manifest's keys,
+renamed where a name did not say what it holds, and adds `overlays`.
+`profile_from_manifest` writes one from a manifest.
+
+**The dataclass is the schema.** `schema()` derives `schemas/profile.schema.json`
+from `Profile`'s type hints and attribute docstrings, and `from_mapping` reads a
+file through the same hints. What the published schema accepts is therefore what
+the loader accepts, with no second rule to drift from it, which is decision
+`a-section-s-schema-is-its-dataclass` applied to a whole file.
+
+Nothing in the engine reads a profile yet. The reader checks the file's shape and
+names nothing against the catalog, because resolving a tool set or a row is the
+engine's work.
+"""
+
+from __future__ import annotations
+
+import ast
+import dataclasses as dc
+import enum
+import inspect
+import json
+import os
+import re
+import textwrap
+import types
+import typing
+from collections.abc import Iterable
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Annotated
+from typing import Any
+from typing import Literal
+
+import yaml
+
+from dotfiles import catalog
+from dotfiles import coordinates as axes
+from dotfiles import paths
+from dotfiles.refusal import Refusal
+from dotfiles.vocabulary import ExitCode
+
+SCHEMA_VERSION: Literal[1] = 1
+
+SCHEMA_ID = 'https://github.com/datapointchris/dotfiles/schemas/profile.schema.json'
+
+
+def default_path() -> Path:
+    """Where this box's profile lives, re-read on every call so `$XDG_CONFIG_HOME` redirects it."""
+    return paths.xdg_home('XDG_CONFIG_HOME', '.config') / 'dotfiles' / 'profile.yml'
+
+
+class ProfileError(Refusal):
+    """A profile that cannot be read or written, with every reason, each naming the file."""
+
+    def __init__(self, source: str, problems: Iterable[str], *, advice: str = '') -> None:
+        self.source = source
+        self.problems = tuple(problems)
+        super().__init__('\n'.join(f'{source}: {problem}' for problem in self.problems), advice=advice)
+
+
+class NoProfile(ProfileError):
+    """No file at the profile's path. A person fixes it by writing one."""
+
+    code = ExitCode.USAGE
+
+
+class ProfileExists(ProfileError):
+    """`init` found a profile already there, and replacing it needs `--force`."""
+
+    code = ExitCode.USAGE
+
+
+@dc.dataclass(frozen=True, slots=True)
+class OneOf:
+    """A string limited to these values."""
+
+    values: tuple[str, ...]
+
+    def keywords(self) -> dict[str, Any]:
+        return {'enum': list(self.values)}
+
+    def problem(self, value: str) -> str:
+        return '' if value in self.values else f'is {value!r}. Known: {", ".join(self.values)}'
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Matches:
+    """A string matching `pattern`, written in the regex subset that Python and JSON Schema share."""
+
+    pattern: str
+    meaning: str
+
+    def keywords(self) -> dict[str, Any]:
+        return {'pattern': self.pattern}
+
+    def problem(self, value: str) -> str:
+        return '' if re.search(self.pattern, value) else f'is {value!r}, which is not {self.meaning}'
+
+
+MachineName = Annotated[str, Matches(r'^[A-Za-z0-9][A-Za-z0-9._-]*$', 'one filename of letters, digits, dots, dashes and underscores')]
+BundleName = Annotated[str, OneOf(tuple(axes.PLATFORM_BUNDLES))]
+OverlayPath = Annotated[str, Matches(r'^(~[/\\]|/|[A-Za-z]:[/\\])', 'an absolute or ~-rooted path')]
+
+
+class Virtualization(enum.StrEnum):
+    """Whether the OS runs inside another, in `systemd-detect-virt`'s words."""
+
+    NONE = 'none'
+    WSL = 'wsl'
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class PlatformAxes:
+    """A platform written out as its four axes, for a box that no bundle names."""
+
+    package_manager: axes.PackageManager
+    """The package manager that installs this box's system packages."""
+
+    os_family: axes.OSFamily
+    """The kernel family, which picks the binary that each release download fetches."""
+
+    display_stack: axes.DisplayStack
+    """The graphical session that the box runs, or none for a terminal-only box."""
+
+    virtualization: Virtualization
+    """Whether the OS runs inside another: none on bare hardware, or wsl inside Windows."""
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class PinnedRow:
+    """A catalog row named with versions of this box's own, which replace the row's three constraints whole."""
+
+    name: str
+    """The row's name in its section."""
+
+    version: str = ''
+    """The one version to install."""
+
+    min_version: str = ''
+    """The lowest version that this box accepts."""
+
+    max_version: str = ''
+    """The highest version that this box accepts."""
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class Profile:
+    """One box's declaration: what it is, the overlays and tool sets that it takes, and the rows that it names beyond them.
+
+    A key left out names nothing from its section. The tool sets and the overlays
+    add their own names to the profile's.
+    """
+
+    schema_version: Literal[1]
+    """The version of the profile format that the file is written in."""
+
+    machine: MachineName
+    """The box's name, which keys its bundle requests and its run records."""
+
+    platform: BundleName | PlatformAxes
+    """Where the box sits: a platform bundle's name, or its four axes written out."""
+
+    deploy_by_copy: bool | None = None
+    """Deploy configs, apps and shell code as copies, for a box whose policy refuses to create a symlink."""
+
+    nvim_plugins: bool | None = None
+    """Let lazy.nvim install its plugins on Neovim's first start."""
+
+    overlays: tuple[OverlayPath, ...] = ()
+    """Trees laid over the installer's own base, in order, each with base's layout. A later overlay's file replaces an earlier one's."""
+
+    tool_sets: tuple[str, ...] = ()
+    """Named sets of tools that several boxes share, from base's install/tool-sets/ and each overlay's."""
+
+    system_packages: bool | None = None
+    """Install every system_packages row that this box's package manager carries."""
+
+    github_releases: tuple[str | PinnedRow, ...] = ()
+    """The github_releases rows that this box installs, beyond those that its tool sets name."""
+
+    custom_installers: tuple[str | PinnedRow, ...] = ()
+    """The custom_installers rows that this box installs, beyond those that its tool sets name."""
+
+    cargo_packages: tuple[str | PinnedRow, ...] = ()
+    """The cargo_packages rows that this box installs, beyond those that its tool sets name."""
+
+    winget_packages: tuple[str | PinnedRow, ...] = ()
+    """The winget_packages rows that this box installs, beyond those that its tool sets name."""
+
+    go_tools: tuple[str | PinnedRow, ...] = ()
+    """The go_tools rows that this box installs, beyond those that its tool sets name."""
+
+    npm_globals: tuple[str | PinnedRow, ...] = ()
+    """The npm_globals rows that this box installs, beyond those that its tool sets name."""
+
+    uv_tools: tuple[str | PinnedRow, ...] = ()
+    """The uv_tools rows that this box installs, beyond those that its tool sets name."""
+
+    git_uv_tools: tuple[str | PinnedRow, ...] = ()
+    """The git_uv_tools rows that this box installs, beyond those that its tool sets name."""
+
+    shell_plugins: bool | None = None
+    """Install every shell_plugins row."""
+
+    tmux_plugins: bool | None = None
+    """Install every tmux_plugins row."""
+
+    yazi_plugins: bool | None = None
+    """Install every yazi_plugins row."""
+
+    flatpak_apps: bool | None = None
+    """Install every flatpak_apps row, and the flatpak runtime they need."""
+
+    logged_in_clis: tuple[str, ...] = ()
+    """The CLIs whose login `dotfiles check` expects on this box."""
+
+    group_memberships: tuple[str, ...] = ()
+    """The opt-in group_memberships rows that this box takes."""
+
+    systemd_units: tuple[str, ...] = ()
+    """The opt-in systemd_units rows that this box runs."""
+
+    managed_files: tuple[str, ...] = ()
+    """The opt-in managed_files rows that this box writes."""
+
+    login_shell: tuple[str, ...] = ()
+    """The opt-in login_shell row that sets this account's shell."""
+
+    macos_defaults: tuple[str, ...] = ()
+    """The opt-in macos_defaults rows that this box writes."""
+
+    steps: tuple[str, ...] = ()
+    """The opt-in steps rows that this box runs."""
+
+    user_timers: tuple[str, ...] = ()
+    """The opt-in user_timers rows that this box runs."""
+
+    user_services: tuple[str, ...] = ()
+    """The opt-in user_services rows that this box runs."""
+
+    flags: Mapping[str, bool] = dc.field(default_factory=dict)
+    """Values for install/flags.yml's switches where this box differs from a switch's default, written to ~/.env."""
+
+    check_schedule: bool | None = None
+    """Install the periodic `dotfiles check`, or remove one installed before. Left out, `[schedule] enabled` in config.toml decides."""
+
+    def as_dict(self) -> dict[str, Any]:
+        """The profile in its schema's shape, each key at its default left out, as the file is written."""
+        return plain(self)
+
+
+UNNAMED_SECTIONS = frozenset({'runtimes', 'macos_casks', 'mas_apps'})
+"""Catalog sections in which a profile names no row. A runtime installs because a
+tool needs it, and a Mac takes every cask and App Store app the catalog lists."""
+
+
+def plain(value: Any) -> Any:
+    """A profile value as YAML and JSON write it: lists, mappings and strings, defaults left out."""
+    if dc.is_dataclass(value) and not isinstance(value, type):
+        return {
+            field.name: plain(getattr(value, field.name))
+            for field in dc.fields(value)
+            if not has_default(field) or getattr(value, field.name) != default_of(field)
+        }
+    if isinstance(value, enum.Enum):
+        return value.value
+    if isinstance(value, tuple | list):
+        return [plain(item) for item in value]
+    if isinstance(value, Mapping):
+        return {key: plain(item) for key, item in value.items()}
+    return value
+
+
+def has_default(field: dc.Field[Any]) -> bool:
+    return field.default is not dc.MISSING or field.default_factory is not dc.MISSING
+
+
+def default_of(field: dc.Field[Any]) -> Any:
+    factory = field.default_factory
+    return factory() if callable(factory) else field.default
+
+
+class Misread(Exception):
+    """Values that do not fit their declared types, each named by where it sits."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__('; '.join(problems))
+        self.problems = problems
+
+
+UNIONS = (typing.Union, types.UnionType)
+MAPPINGS = (Mapping, dict)
+SCALAR_KINDS: dict[type, str] = {str: 'string', bool: 'boolean', int: 'integer'}
+
+
+def kind(hint: Any) -> str:
+    """The JSON type that a hint reads, which picks the union arm for a value."""
+    origin, args = typing.get_origin(hint), typing.get_args(hint)
+    if origin is Annotated:
+        return kind(args[0])
+    if origin is tuple:
+        return 'array'
+    if origin in MAPPINGS or dc.is_dataclass(hint):
+        return 'object'
+    if origin is Literal:
+        return kind(type(args[0]))
+    if isinstance(hint, type) and issubclass(hint, enum.Enum):
+        return 'string'
+    if hint in SCALAR_KINDS:
+        return SCALAR_KINDS[hint]
+    raise TypeError(f'{hint!r} has no JSON type here; add its case to profile.kind')
+
+
+def kind_of(value: Any) -> str:
+    if isinstance(value, bool):
+        return 'boolean'
+    if isinstance(value, int):
+        return 'integer'
+    if isinstance(value, float):
+        return 'number'
+    if isinstance(value, str):
+        return 'string'
+    if isinstance(value, list):
+        return 'array'
+    if isinstance(value, Mapping):
+        return 'object'
+    return 'null' if value is None else type(value).__name__
+
+
+ARTICLES = {'array': 'a list', 'object': 'a mapping', 'string': 'a string', 'boolean': 'true or false', 'integer': 'a whole number'}
+
+
+def described(value: Any) -> str:
+    found = kind_of(value)
+    return (
+        f'{ARTICLES.get(found, found)} ({value!r})' if found in {'string', 'integer', 'number', 'boolean'} else ARTICLES.get(found, found)
+    )
+
+
+def read(where: str, hint: Any, value: Any) -> Any:
+    """One value checked against its hint and built into it. Nothing is coerced."""
+    origin, args = typing.get_origin(hint), typing.get_args(hint)
+    if origin is Annotated:
+        base, *marks = args
+        built = read(where, base, value)
+        if problems := [f'{where} {problem}' for mark in marks if (problem := mark.problem(built))]:
+            raise Misread(problems)
+        return built
+    if origin in UNIONS:
+        arms = [arm for arm in args if arm is not types.NoneType]
+        for arm in arms:
+            if kind(arm) == kind_of(value):
+                return read(where, arm, value)
+        expected = ' or '.join(ARTICLES[kind(arm)] for arm in arms)
+        raise Misread([f'{where} is {described(value)}, where {expected} is expected'])
+    if origin is tuple:
+        if not isinstance(value, list):
+            raise Misread([f'{where} is {described(value)}, where a list is expected'])
+        items, problems = [], []
+        for index, item in enumerate(value):
+            try:
+                built = read(f'{where}[{index}]', args[0], item)
+            except Misread as misread:
+                problems.extend(misread.problems)
+                continue
+            if built in items:
+                problems.append(f'{where} lists {item!r} twice')
+            items.append(built)
+        if problems:
+            raise Misread(problems)
+        return tuple(items)
+    if origin in MAPPINGS:
+        if not isinstance(value, Mapping) or not all(isinstance(key, str) for key in value):
+            raise Misread([f'{where} is {described(value)}, where a mapping of names is expected'])
+        return {key: read(f'{where}.{key}', args[1], item) for key, item in value.items()}
+    if origin is Literal:
+        if any(value == allowed and type(value) is type(allowed) for allowed in args):
+            return value
+        raise Misread([f'{where} is {value!r}. This dotfiles reads {", ".join(repr(allowed) for allowed in args)}'])
+    if isinstance(hint, type) and issubclass(hint, enum.Enum):
+        known = [member.value for member in hint]
+        if isinstance(value, str) and value in known:
+            return hint(value)
+        raise Misread([f'{where} is {value!r}. Known: {", ".join(known)}'])
+    if dc.is_dataclass(hint) and isinstance(hint, type):
+        return build(hint, value, where)
+    if hint in SCALAR_KINDS:
+        if kind_of(value) == SCALAR_KINDS[hint]:
+            return value
+        quote = '; quote it to make it a string' if hint is str and value is not None else ''
+        raise Misread([f'{where} is {described(value)}, where {ARTICLES[SCALAR_KINDS[hint]]} is expected{quote}'])
+    raise TypeError(f'{hint!r} has no reader here; add its case to profile.read')
+
+
+def build(cls: type[Any], value: Any, where: str) -> Any:
+    """A dataclass from a mapping, refusing an undeclared key and a missing required key."""
+    subject = where or 'the file'
+    if not isinstance(value, Mapping):
+        raise Misread([f'{subject} is {described(value)}, where a mapping is expected'])
+    hints = typing.get_type_hints(cls, include_extras=True)
+    fields = {field.name: field for field in dc.fields(cls)}
+    prefix = f'{where}.' if where else ''
+    problems = [f'declares {prefix}{key}, which no reader consumes' for key in value if key not in fields]
+    built: dict[str, Any] = {}
+    for name, field in fields.items():
+        if name not in value:
+            if not has_default(field):
+                problems.append(f'{prefix}{name} is required and missing')
+            continue
+        if value[name] is None:
+            problems.append(f'{prefix}{name} has no value; give it one, or leave the key out')
+            continue
+        try:
+            built[name] = read(f'{prefix}{name}', hints[name], value[name])
+        except Misread as misread:
+            problems.extend(misread.problems)
+    if problems:
+        raise Misread(problems)
+    return cls(**built)
+
+
+def from_mapping(data: Any, source: str) -> Profile:
+    """A profile from parsed YAML or JSON, or a refusal naming `source` and every problem."""
+    try:
+        return build(Profile, data, '')
+    except Misread as misread:
+        raise ProfileError(source, misread.problems) from None
+
+
+def load(path: Path | None = None) -> Profile:
+    """The profile at `path`, or at `default_path()` where no path is named."""
+    source = path or default_path()
+    shown = paths.under_home(source)
+    if not source.is_file():
+        raise NoProfile(
+            shown,
+            ['holds no profile'],
+            advice='`dotfiles profile init --from-manifest <manifest>` writes one from a manifest, '
+            'and `dotfiles profile init --machine <name> --platform <bundle>` writes one from nothing',
+        )
+    try:
+        data = catalog.parse_yaml(source.read_text())
+    except yaml.YAMLError as unparseable:
+        raise ProfileError(shown, [f'will not parse as YAML — {unparseable}']) from unparseable
+    return from_mapping(data, shown)
+
+
+def dump(profile: Profile, *, written_from: str = '') -> str:
+    """The profile as its file holds it, under a header naming what wrote it."""
+    header = ["# This box's dotfiles profile. `dotfiles profile show` reads it back."]
+    if written_from:
+        header.append(f'# Written by `dotfiles profile init` from {written_from}.')
+    header.append(f'# Every key is described by {SCHEMA_ID}.')
+    body = yaml.safe_dump(profile.as_dict(), sort_keys=False, default_flow_style=None, width=100, allow_unicode=True)
+    return '\n'.join([*header, body])
+
+
+def write(profile: Profile, path: Path | None = None, *, force: bool = False, written_from: str = '') -> Path:
+    """Write the profile, refusing to replace one already there unless `force` is set.
+
+    Through a file beside it and one rename, so a write that dies part way leaves
+    the old profile whole rather than half of the new one.
+    """
+    target = path or default_path()
+    if target.exists() and not force:
+        raise ProfileExists(
+            paths.under_home(target),
+            ['already holds a profile'],
+            advice='`dotfiles profile show` reads it, and `--force` replaces it',
+        )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staged = target.with_name(f'.{target.name}.{os.getpid()}.tmp')
+    staged.write_text(dump(profile, written_from=written_from))
+    os.replace(staged, target)
+    return target
+
+
+def attribute_docstrings(cls: type) -> dict[str, str]:
+    """Each field's docstring, the string literal written under its annotation, on one line."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(cls)))
+    body = next(node for node in tree.body if isinstance(node, ast.ClassDef)).body
+    found: dict[str, str] = {}
+    for statement, following in zip(body, body[1:], strict=False):
+        if (
+            isinstance(statement, ast.AnnAssign)
+            and isinstance(statement.target, ast.Name)
+            and isinstance(following, ast.Expr)
+            and isinstance(following.value, ast.Constant)
+            and isinstance(following.value.value, str)
+        ):
+            found[statement.target.id] = one_line(following.value.value)
+    return found
+
+
+def one_line(text: str) -> str:
+    return ' '.join(inspect.cleandoc(text).split())
+
+
+def schema_of(hint: Any, definitions: dict[str, Any]) -> dict[str, Any]:
+    """The JSON Schema of one hint. A nested dataclass goes in `definitions`, named once."""
+    origin, args = typing.get_origin(hint), typing.get_args(hint)
+    if origin is Annotated:
+        base, *marks = args
+        return {**schema_of(base, definitions), **{key: value for mark in marks for key, value in mark.keywords().items()}}
+    if origin in UNIONS:
+        arms = [arm for arm in args if arm is not types.NoneType]
+        return schema_of(arms[0], definitions) if len(arms) == 1 else {'anyOf': [schema_of(arm, definitions) for arm in arms]}
+    if origin is tuple:
+        return {'type': 'array', 'items': schema_of(args[0], definitions), 'uniqueItems': True}
+    if origin in MAPPINGS:
+        return {'type': 'object', 'additionalProperties': schema_of(args[1], definitions)}
+    if origin is Literal:
+        return {'const': args[0]} if len(args) == 1 else {'enum': list(args)}
+    if isinstance(hint, type) and issubclass(hint, enum.Enum):
+        return {'type': 'string', 'enum': [member.value for member in hint]}
+    if dc.is_dataclass(hint) and isinstance(hint, type):
+        if hint.__name__ not in definitions:
+            definitions[hint.__name__] = {}
+            definitions[hint.__name__] = object_schema(hint, definitions)
+        return {'$ref': f'#/$defs/{hint.__name__}'}
+    if hint in SCALAR_KINDS:
+        return {'type': SCALAR_KINDS[hint]}
+    raise TypeError(f'{hint!r} has no JSON Schema here; add its case to profile.schema_of')
+
+
+def object_schema(cls: type[Any], definitions: dict[str, Any]) -> dict[str, Any]:
+    """A dataclass as a closed object: every field a property, described by its docstring."""
+    hints = typing.get_type_hints(cls, include_extras=True)
+    docstrings = attribute_docstrings(cls)
+    fields = dc.fields(cls)
+    if undescribed := [field.name for field in fields if field.name not in docstrings]:
+        raise TypeError(f'{cls.__name__} has no docstring for {", ".join(undescribed)}, which the schema describes it by')
+    return {
+        'description': one_line(cls.__doc__ or ''),
+        'type': 'object',
+        'required': [field.name for field in fields if not has_default(field)],
+        'additionalProperties': False,
+        'properties': {
+            field.name: {'description': docstrings[field.name], **schema_of(hints[field.name], definitions)} for field in fields
+        },
+    }
+
+
+def schema() -> dict[str, Any]:
+    """The profile's JSON Schema, derived from `Profile`."""
+    definitions: dict[str, Any] = {}
+    root = object_schema(Profile, definitions)
+    return {
+        '$schema': 'https://json-schema.org/draft/2020-12/schema',
+        '$id': SCHEMA_ID,
+        'title': 'dotfiles profile',
+        **root,
+        '$defs': dict(sorted(definitions.items())),
+    }
+
+
+def schema_text() -> str:
+    """The schema as `schemas/profile.schema.json` commits it."""
+    return json.dumps(schema(), indent=2, allow_nan=False) + '\n'
