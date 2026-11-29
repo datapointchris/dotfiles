@@ -186,17 +186,14 @@ test_symlink "tmux.conf symlinked" "$HOME/.config/tmux/tmux.conf"
 echo ""
 echo "Config Files:"
 test_file "zsh config exists" "$HOME/.config/zsh/.zshrc"
-# Only where the repo actually ships one. A fleet machine includes the personal
-# identity; a nonfleet machine deliberately defaults to an address this repo does
-# not hold, so asserting it there failed every nonfleet-trust container for a file
-# nothing is designed to write. `dotfiles check`'s identity row is what reports a
-# genuinely missing one, on the machines where that is a fault.
+# Only where the box holds its own identity file. The identity differs per machine,
+# so it arrives through ~/.config/git/local.gitconfig, which no tree ships. On a box
+# without one, nothing is designed to supply an address, and `dotfiles check`'s
+# identity row reports a missing one where that is a fault.
 #
-# Gated on the file the fleet trust variant ships rather than on the layer: no
-# shell code differs along that axis, so `$SHELL_DIR` has nothing to say about it.
 # The gate and the assertion are different claims — the include being on disk does
 # not mean git resolves an address through the chain.
-if [[ -f "$HOME/.config/git/fleet.gitconfig" ]]; then
+if [[ -f "$HOME/.config/git/local.gitconfig" ]]; then
   test_cmd "git identity resolves" "git config --global --includes --get user.email"
 fi
 test_file "tmux config exists" "$HOME/.config/tmux/tmux.conf"
@@ -228,13 +225,10 @@ test_cmd "fzf installed" "command -v fzf"
 # ================================================================
 # 7. COORDINATE-SPECIFIC APPS
 # ================================================================
-# Gated on the file the fleet trust variant ships, as the git identity is above.
-if [[ -f "$HOME/.config/git/fleet.gitconfig" ]]; then
+# Gated on the git settings an overlay ships, which base includes by that fixed name.
+if [[ -f "$HOME/.config/git/overlay.gitconfig" ]]; then
   echo ""
-  echo "Fleet:"
-  # --help only: a bare run watches and never returns, which the 5s timeout
-  # would report as a failure rather than the success it actually is.
-  test_cmd "watch-ci help" "watch-ci --help"
+  echo "Overlay git hooks:"
   # The git config skips each hook while its script is absent, so nothing else
   # would notice it missing. Every script a deployed hook runs is checked, read
   # from the deployed config, so a hook is covered once its config deploys.

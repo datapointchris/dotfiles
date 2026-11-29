@@ -140,7 +140,7 @@ AUTH_STATES = [
 
 Only one of the five is *wrong*. A tool that is not installed and a name no probe
 implements are both unmeasured — the packages resource already reports the first,
-and `machines check` reports the second against the declaration — so neither
+and `profile check` reports the second against the declaration — so neither
 reaches the exit code from here.
 """
 

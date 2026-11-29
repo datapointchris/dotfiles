@@ -123,7 +123,7 @@ RECONCILING = [(path, command) for path, command in LEAVES if path[-1] in {'plan
 The first cut of this rule kept `network check` and `bundle check` outside it, on
 the stated grounds that neither emits through `effects`. That was measured
 afterwards and is false: `network.py` references `effects` six times and
-`offline_bundle.py` twice. Only `machines check` really does not, and `-q` still
+`offline_bundle.py` twice. Only `profile check` really does not, and `-q` still
 means something there because the finding rows it suppresses are rendered the same
 way.
 
@@ -567,7 +567,7 @@ def functions_naming(*names: str) -> set[str]:
 VOCABULARY = (Path(output.__file__), Path(reconcile.__file__))
 """The two modules that own the whole-machine verbs' wording.
 
-Every other module renders detail for its own report — `machines show` counts
+Every other module renders detail for its own report — `profile show` counts
 declared items, `staging` counts bundles — and those sentences are not this
 vocabulary. Naming the pair is what makes `test_one_builder_composes_every_counted_line`
 a claim about a population rather than about whichever files were open.
@@ -638,7 +638,7 @@ def test_only_the_heading_builder_names_the_heading_width() -> None:
     """A function naming the width is laying out a heading of its own, whatever it
     draws it with.
 
-    `machines show` and `network check` are the two that most wanted to. Both
+    `profile show` and `network check` are the two that most wanted to. Both
     render a section and neither names a width, because `section_line` hands them
     the geometry already.
     """

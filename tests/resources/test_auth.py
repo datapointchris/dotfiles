@@ -197,7 +197,7 @@ def test_a_tool_that_is_not_installed_is_unmeasured_rather_than_an_issue(xdg: Pa
 
 
 def test_a_declared_tool_with_no_probe_says_so_rather_than_passing(xdg: Path) -> None:
-    """What a reader sees between a typo landing and `machines check` catching it.
+    """What a reader sees between a typo landing and `profile check` catching it.
     Dropping the name silently would make an unasked login indistinguishable from
     a satisfied one."""
     session = build(xdg, 'invented')

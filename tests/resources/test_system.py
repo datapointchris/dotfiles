@@ -981,8 +981,8 @@ def test_the_same_entry_installs_normally_where_the_device_is_there(
 def test_the_row_stays_in_the_plan_either_way(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The difference between a precondition and a coordinate, and the reason this
     is not a seventh axis: `available()` reads coordinates and coordinates are what
-    a *manifest* says a machine is, so filtering here would make `machines show
-    archlinux-personal-workstation` describe whichever machine ran it."""
+    a *profile* says a machine is, so filtering here would make `profile show
+    --profile <another box's profile>` describe whichever machine ran it."""
     monkeypatch.setattr(ev, 'have_amd_gpu', lambda: False)
     live = session(tmp_path, ROCM, ARCH_BOX)
 

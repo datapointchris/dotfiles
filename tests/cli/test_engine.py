@@ -437,7 +437,7 @@ def test_the_ceiling_includes_the_stage_it_names() -> None:
 
 
 def test_every_stage_is_spellable_by_the_name_that_gets_printed() -> None:
-    """`machines show` groups by `stage.name.lower()` and the run records store it,
+    """`profile show` groups by `stage.name.lower()` and the run records store it,
     so the names were an output vocabulary with nothing accepting one."""
     for stage in Stage:
         assert engine.stage_named(stage.name.lower()) is stage
