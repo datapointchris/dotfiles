@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses as dc
 import json
+import typing
 from pathlib import Path
 
 import jsonschema
@@ -18,7 +19,9 @@ from typer.testing import CliRunner
 
 from dotfiles import catalog
 from dotfiles import coordinates as axes
+from dotfiles import machine
 from dotfiles import profile
+from dotfiles import profile_from_manifest
 from dotfiles.main import app
 from dotfiles.vocabulary import ExitCode
 
@@ -67,16 +70,45 @@ def test_each_manifest_converts_to_a_profile_the_schema_validates(name: str, wri
     assert json.loads(shown.stdout) == on_disk
 
 
-def test_archlinux_names_the_rows_its_switches_gated(written: Path) -> None:
-    ran = runner.invoke(app, ['profile', 'init', '--from-manifest', str(MANIFESTS / 'archlinux-personal-workstation.yml')])
+SWITCHED_MANIFEST = """\
+machine: m
+platform: archlinux
+system_packages: workstation
+flatpak: true
+profiles: [shell, fleet-shell, fleet-member]
+
+# Nudges at the interval.
+desk_nudge: true
+desk_runner: false
+"""
+
+
+def test_a_manifest_s_switches_become_rows_and_its_tool_sets_take_new_names(written: Path, tmp_path: Path) -> None:
+    overlay = str(tmp_path / 'overlay')
+    ran = runner.invoke(app, ['profile', 'init', '--from-manifest', '-', '--overlay', overlay], input=SWITCHED_MANIFEST)
     assert ran.exit_code == ExitCode.CONVERGED, ran.output
 
     declared = profile.load()
-    assert declared.user_timers == ('exemplar-pull', 'indy-index', 'worker-health')
-    assert declared.systemd_units == ('fleet-desk-runner.service',)
-    assert declared.user_services == ('doit-next-task-nudge',)
-    assert declared.tool_sets == ('personal-desk',)
-    assert (declared.system_packages, declared.flatpak_apps) == (True, True)
+    assert declared.user_services == profile_from_manifest.SWITCHED_ROWS['desk_nudge']['user_services']
+    assert declared.systemd_units == ()
+    assert (declared.flatpak_apps, declared.system_packages) == (True, True)
+    assert declared.tool_sets == ('interactive-shell', 'fleet-member')
+    lines = written.read_text().splitlines()
+    assert lines[lines.index('# Nudges at the interval.') + 1].startswith('user_services:')
+
+
+def test_a_manifest_with_fleet_trust_converts_only_naming_an_overlay(written: Path) -> None:
+    ran = runner.invoke(app, ['profile', 'init', '--from-manifest', '-'], input=SWITCHED_MANIFEST)
+    assert ran.exit_code == ExitCode.ISSUE, ran.output
+    assert '--overlay' in ran.output
+    assert not written.exists()
+
+
+def test_a_key_appended_to_a_blank_profile_reads_back(written: Path) -> None:
+    runner.invoke(app, ['profile', 'init', '--machine', 'my-laptop', '--platform', 'archlinux'])
+    with written.open('a') as file:
+        file.write('tool_sets: [personal-desk]\n')
+    assert profile.load().tool_sets == ('personal-desk',)
 
 
 def test_a_manifest_on_stdin_converts_as_its_file_does(written: Path, tmp_path: Path) -> None:
@@ -92,7 +124,7 @@ def test_a_manifest_on_stdin_converts_as_its_file_does(written: Path, tmp_path: 
         package_manager=axes.PackageManager.WINGET,
         os_family=axes.OSFamily.WINDOWS,
         display_stack=axes.DisplayStack.NONE,
-        virtualization=profile.Virtualization.NONE,
+        virtualization=axes.Virtualization.NONE,
     )
 
 
@@ -152,6 +184,18 @@ def test_a_profile_round_trips_through_its_file(tmp_path: Path) -> None:
     assert profile.load(tmp_path / 'profile.yml') == written
 
 
-def test_every_catalog_section_a_box_names_rows_in_has_a_profile_key() -> None:
-    keys = {field.name for field in dc.fields(profile.Profile)}
-    assert set(catalog.ALL_SECTIONS) - profile.UNNAMED_SECTIONS <= keys
+PROFILE_HINT_OF_SPELLING = {
+    machine.Spelling.NAMES: tuple[str | profile.PinnedRow, ...],
+    machine.Spelling.GATE: bool | None,
+    machine.Spelling.TIER: bool | None,
+}
+
+
+def test_each_catalog_section_takes_the_profile_key_its_spelling_reads() -> None:
+    hints = typing.get_type_hints(profile.Profile)
+    for section, (spelling, _) in machine.SUBSCRIPTIONS.items():
+        if spelling in PROFILE_HINT_OF_SPELLING:
+            assert hints.get(section) == PROFILE_HINT_OF_SPELLING[spelling], section
+        else:
+            assert section in profile.UNNAMED_SECTIONS and section not in hints, section
+    assert tuple(field.name for field in dc.fields(profile.PinnedRow)) == ('name', *catalog.CONSTRAINTS)

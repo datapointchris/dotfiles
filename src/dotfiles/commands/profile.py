@@ -1,9 +1,8 @@
 """This box's profile: writing it, and reading it back.
 
 `init` writes `~/.config/dotfiles/profile.yml`, from an old manifest or from a
-box's name and platform, and `show` prints what the file declares. Neither resolves
-a tool set or a row against the catalog, and nothing else in the engine reads a
-profile yet.
+box's name and platform, and `show` prints what the file declares. Neither verb
+resolves a tool set or a row against the catalog.
 """
 
 from __future__ import annotations
@@ -104,12 +103,14 @@ def init_profile(
 ) -> None:
     """Write this box's profile, from an old manifest or from the box's name and platform.
 
-    `--from-manifest` applies every rename the profile made: each feature switch
-    becomes the rows it gated, `auth` becomes `logged_in_clis`, `coordinates` folds
-    into `platform` with `host` as `virtualization`, and five tool sets take their
-    new names. It reads the one file, so a manifest from any commit converts.
+    `--from-manifest` applies every rename the profile made. Each feature switch
+    becomes the rows it gated, and renamed keys, axes and tool sets take their new
+    names. Each comment block above a manifest key lands above the key it becomes.
+    A manifest with `network_trust: fleet` needs `--overlay`. It reads the one file,
+    so a manifest from any commit converts.
     """
     named_overlays = tuple(overlays or ())
+    comments: dict[str, list[str]] = {}
     if from_manifest is not None:
         if platform:
             raise typer.BadParameter('the manifest names the platform, so --platform goes only without --from-manifest')
@@ -121,21 +122,24 @@ def init_profile(
         built = profile_from_manifest.converted(
             parsed, source=source, machine=machine or '', fallback_machine=stem, overlays=named_overlays
         )
+        comments = profile_from_manifest.carried_comments(text, parsed)
     else:
         if not machine or not platform:
             raise typer.BadParameter('name the box with --machine and --platform, or convert a manifest with --from-manifest')
         source = 'the command line'
         built = profile_from_manifest.blank(machine=machine, platform=platform, overlays=named_overlays)
 
-    target = profile.write(built, profile_path, force=force, written_from=source)
+    target = profile.write(built, profile_path, force=force, written_from=source, comments=comments)
     success(f'wrote {paths.under_home(target)} for {built.machine}')
 
 
 def manifest_text(argument: str) -> tuple[str, str, str]:
     """The manifest's text, how a refusal names it, and the file stem that names a manifest without `machine:`."""
-    if argument == '-':
-        return sys.stdin.read(), 'the manifest on stdin', ''
     path = Path(argument)
-    if not path.is_file():
+    if argument != '-' and not path.is_file():
         raise typer.BadParameter(f'{argument} is not a file', param_hint='--from-manifest')
-    return path.read_text(), argument, path.stem
+    source, stem = ('the manifest on stdin', '') if argument == '-' else (argument, path.stem)
+    try:
+        return (sys.stdin.read() if argument == '-' else path.read_text(encoding='utf-8')), source, stem
+    except (OSError, UnicodeDecodeError) as unreadable:
+        raise profile.ProfileError(source, [f'cannot be read — {unreadable}']) from unreadable

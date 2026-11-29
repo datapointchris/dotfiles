@@ -1,9 +1,9 @@
 """A box's profile: the one file that says what the box is and what it installs.
 
-`~/.config/dotfiles/profile.yml` holds it, kept by the box's own backup and never
-by a repository, so no box's profile is public. It carries a manifest's keys,
-renamed where a name did not say what it holds, and adds `overlays`.
-`profile_from_manifest` writes one from a manifest.
+`~/.config/dotfiles/profile.yml` holds it on the box and never in a repository, so
+no box's profile is public. It carries a manifest's keys, renamed where a name did
+not say what it holds, and adds `overlays`. `profile_from_manifest` writes one from
+a manifest.
 
 **The dataclass is the schema.** `schema()` derives `schemas/profile.schema.json`
 from `Profile`'s type hints and attribute docstrings, and `from_mapping` reads a
@@ -11,9 +11,8 @@ file through the same hints. What the published schema accepts is therefore what
 the loader accepts, with no second rule to drift from it, which is decision
 `a-section-s-schema-is-its-dataclass` applied to a whole file.
 
-Nothing in the engine reads a profile yet. The reader checks the file's shape and
-names nothing against the catalog, because resolving a tool set or a row is the
-engine's work.
+The reader checks the file's shape. Resolving a tool set or a row against the
+catalog is the engine's work.
 """
 
 from __future__ import annotations
@@ -25,11 +24,13 @@ import inspect
 import json
 import os
 import re
+import tempfile
 import textwrap
 import types
 import typing
 from collections.abc import Iterable
 from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated
 from typing import Any
@@ -46,6 +47,12 @@ from dotfiles.vocabulary import ExitCode
 SCHEMA_VERSION: Literal[1] = 1
 
 SCHEMA_ID = 'https://github.com/datapointchris/dotfiles/schemas/profile.schema.json'
+"""The schema's `$id`, in the data catalog's repo-and-path spelling. It names the schema and resolves nowhere."""
+
+SCHEMA_PAGE = 'https://github.com/datapointchris/dotfiles/blob/main/schemas/profile.schema.json'
+
+SCHEMA_RAW = 'https://raw.githubusercontent.com/datapointchris/dotfiles/main/schemas/profile.schema.json'
+"""The file itself, which an editor's YAML language server fetches to check the profile while it is typed."""
 
 
 def default_path() -> Path:
@@ -106,13 +113,6 @@ BundleName = Annotated[str, OneOf(tuple(axes.PLATFORM_BUNDLES))]
 OverlayPath = Annotated[str, Matches(r'^(~[/\\]|/|[A-Za-z]:[/\\])', 'an absolute or ~-rooted path')]
 
 
-class Virtualization(enum.StrEnum):
-    """Whether the OS runs inside another, in `systemd-detect-virt`'s words."""
-
-    NONE = 'none'
-    WSL = 'wsl'
-
-
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
 class PlatformAxes:
     """A platform written out as its four axes, for a box that no bundle names."""
@@ -126,7 +126,7 @@ class PlatformAxes:
     display_stack: axes.DisplayStack
     """The graphical session that the box runs, or none for a terminal-only box."""
 
-    virtualization: Virtualization
+    virtualization: axes.Virtualization
     """Whether the OS runs inside another: none on bare hardware, or wsl inside Windows."""
 
 
@@ -174,7 +174,7 @@ class Profile:
     """Trees laid over the installer's own base, in order, each with base's layout. A later overlay's file replaces an earlier one's."""
 
     tool_sets: tuple[str, ...] = ()
-    """Named sets of tools that several boxes share, from base's install/tool-sets/ and each overlay's."""
+    """Named sets of tools that several boxes share, from base's tool-set directory and each overlay's."""
 
     system_packages: bool | None = None
     """Install every system_packages row that this box's package manager carries."""
@@ -264,7 +264,7 @@ def plain(value: Any) -> Any:
         return {
             field.name: plain(getattr(value, field.name))
             for field in dc.fields(value)
-            if not has_default(field) or getattr(value, field.name) != default_of(field)
+            if catalog.is_required(field) or getattr(value, field.name) != default_of(field)
         }
     if isinstance(value, enum.Enum):
         return value.value
@@ -273,10 +273,6 @@ def plain(value: Any) -> Any:
     if isinstance(value, Mapping):
         return {key: plain(item) for key, item in value.items()}
     return value
-
-
-def has_default(field: dc.Field[Any]) -> bool:
-    return field.default is not dc.MISSING or field.default_factory is not dc.MISSING
 
 
 def default_of(field: dc.Field[Any]) -> Any:
@@ -408,7 +404,7 @@ def build(cls: type[Any], value: Any, where: str) -> Any:
     built: dict[str, Any] = {}
     for name, field in fields.items():
         if name not in value:
-            if not has_default(field):
+            if catalog.is_required(field):
                 problems.append(f'{prefix}{name} is required and missing')
             continue
         if value[name] is None:
@@ -446,36 +442,77 @@ def load(path: Path | None = None) -> Profile:
         data = catalog.parse_yaml(source.read_text())
     except yaml.YAMLError as unparseable:
         raise ProfileError(shown, [f'will not parse as YAML — {unparseable}']) from unparseable
+    except (OSError, UnicodeDecodeError) as unreadable:
+        raise ProfileError(shown, [f'cannot be read — {unreadable}']) from unreadable
     return from_mapping(data, shown)
 
 
-def dump(profile: Profile, *, written_from: str = '') -> str:
-    """The profile as its file holds it, under a header naming what wrote it."""
-    header = ["# This box's dotfiles profile. `dotfiles profile show` reads it back."]
+class ProfileDumper(yaml.SafeDumper):
+    """Mappings in block style, so a key a person appends still parses. Lists in flow style, so each stays on one line."""
+
+
+def flow_list(dumper: ProfileDumper, items: list[Any]) -> yaml.SequenceNode:
+    return dumper.represent_sequence('tag:yaml.org,2002:seq', items, flow_style=True)
+
+
+ProfileDumper.add_representer(list, flow_list)
+
+
+def dump(profile: Profile, *, written_from: str = '', comments: Mapping[str, Sequence[str]] | None = None) -> str:
+    """The profile as its file holds it, under a header naming what wrote it.
+
+    `comments` holds the comment lines to write above each top-level key. A key
+    that carries some is set off by a blank line.
+    """
+    header = [
+        f'# yaml-language-server: $schema={SCHEMA_RAW}',
+        "# This box's dotfiles profile. `dotfiles profile show` reads it back.",
+    ]
     if written_from:
         header.append(f'# Written by `dotfiles profile init` from {written_from}.')
-    header.append(f'# Every key is described by {SCHEMA_ID}.')
-    body = yaml.safe_dump(profile.as_dict(), sort_keys=False, default_flow_style=None, width=100, allow_unicode=True)
-    return '\n'.join([*header, body])
+    header.append(f'# {SCHEMA_PAGE} describes every key.')
+    lines = [*header, '']
+    for key, value in profile.as_dict().items():
+        if above := list((comments or {}).get(key, ())):
+            lines.extend(['', *above] if lines[-1] else above)
+        entry = yaml.dump({key: value}, Dumper=ProfileDumper, sort_keys=False, default_flow_style=False, width=100, allow_unicode=True)
+        lines.append(entry.rstrip('\n'))
+    return '\n'.join(lines) + '\n'
 
 
-def write(profile: Profile, path: Path | None = None, *, force: bool = False, written_from: str = '') -> Path:
+def write(
+    profile: Profile,
+    path: Path | None = None,
+    *,
+    force: bool = False,
+    written_from: str = '',
+    comments: Mapping[str, Sequence[str]] | None = None,
+) -> Path:
     """Write the profile, refusing to replace one already there unless `force` is set.
 
-    Through a file beside it and one rename, so a write that dies part way leaves
-    the old profile whole rather than half of the new one.
+    Through a uniquely named file beside it and one rename, so a write that dies
+    part way leaves the old profile whole. The staged file is removed on any
+    failure.
     """
     target = path or default_path()
+    shown = paths.under_home(target)
     if target.exists() and not force:
-        raise ProfileExists(
-            paths.under_home(target),
-            ['already holds a profile'],
-            advice='`dotfiles profile show` reads it, and `--force` replaces it',
-        )
-    target.parent.mkdir(parents=True, exist_ok=True)
-    staged = target.with_name(f'.{target.name}.{os.getpid()}.tmp')
-    staged.write_text(dump(profile, written_from=written_from))
-    os.replace(staged, target)
+        raise ProfileExists(shown, ['already holds a profile'], advice='`dotfiles profile show` reads it, and `--force` replaces it')
+    text = dump(profile, written_from=written_from, comments=comments)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        handle, staged = tempfile.mkstemp(dir=str(target.parent), prefix=f'.{target.name}.')
+    except OSError as unwritable:
+        raise ProfileError(shown, [f'cannot be written — {unwritable}']) from unwritable
+    try:
+        with os.fdopen(handle, 'w', encoding='utf-8') as file:
+            file.write(text)
+        os.replace(staged, target)
+    except BaseException as failed:
+        Path(staged).unlink(missing_ok=True)
+        if isinstance(failed, OSError):
+            raise ProfileError(shown, [f'cannot be written — {failed}']) from failed
+        raise
     return target
 
 
@@ -537,7 +574,7 @@ def object_schema(cls: type[Any], definitions: dict[str, Any]) -> dict[str, Any]
     return {
         'description': one_line(cls.__doc__ or ''),
         'type': 'object',
-        'required': [field.name for field in fields if not has_default(field)],
+        'required': [field.name for field in fields if catalog.is_required(field)],
         'additionalProperties': False,
         'properties': {
             field.name: {'description': docstrings[field.name], **schema_of(hints[field.name], definitions)} for field in fields

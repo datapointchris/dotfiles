@@ -55,7 +55,7 @@
       "uniqueItems": true
     },
     "tool_sets": {
-      "description": "Named sets of tools that several boxes share, from base's install/tool-sets/ and each overlay's.",
+      "description": "Named sets of tools that several boxes share, from base's tool-set directory and each overlay's.",
       "type": "array",
       "items": {
         "type": "string"

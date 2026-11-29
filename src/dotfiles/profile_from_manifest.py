@@ -1,19 +1,21 @@
 """A machine manifest rewritten as a profile, under the names that say what each key switches on.
 
 A manifest's feature switches each gated rows under a name that told a reader
-nothing about them, so a profile names the rows instead. Four keys and one axis
-take new names, five tool sets take new names, and the trust and capacity axes
-leave. The tables below are that rename, and a key outside them is refused rather
-than carried across unread.
+nothing about them, so a profile names the rows instead. The tables below carry
+each renamed key, axis and tool set, and any other key is refused. The trust and
+capacity axes leave. What `network_trust: fleet` selected moves into an overlay, so
+a manifest with that value converts only with an overlay named.
 
 It reads one manifest file and nothing else, so it converts a manifest from any
-commit, with or without a checkout. Every value it writes then goes through the
-profile's own reader, so a converted profile is held to the rules that a written
-one is.
+commit, with or without a checkout. Its tables are therefore its own record of the
+manifest's vocabulary, and none is read from the catalog. Every value it writes
+then goes through the profile's own reader, so a converted profile is held to the
+rules that a written one is.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from collections.abc import Sequence
 from typing import Any
@@ -26,8 +28,7 @@ SWITCHED_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
     'desk_nudge': {'user_services': ('doit-next-task-nudge',)},
     'configure_zsh': {'login_shell': ('zsh',), 'managed_files': ('zdotdir',)},
 }
-"""Each feature switch, and the rows it gated, by section. The row `desk-nudge`
-takes the name `doit-next-task-nudge`, which says what it nudges toward."""
+"""Each feature switch, and the rows it gated, by section, under the names the profile gives those rows."""
 
 RENAMED_KEYS = {'auth': 'logged_in_clis', 'flatpak': 'flatpak_apps', 'profiles': 'tool_sets'}
 
@@ -66,6 +67,11 @@ VIRTUALIZATION_OF_HOST = {'native': 'none', 'wsl': 'wsl'}
 
 RETIRED_AXES = frozenset({'network_trust', 'capacity'})
 """Every box with a profile is a workstation, and an overlay carries what trust selected."""
+
+FLEET_TRUSTED_BUNDLES = frozenset({'macos', 'archlinux', 'linux'})
+"""The platform bundles that set `network_trust: fleet`."""
+
+TOP_LEVEL_KEY = re.compile(r'^([A-Za-z_][A-Za-z0-9_-]*)\s*:')
 
 
 def converted(
@@ -117,10 +123,59 @@ def converted(
 
     if overlays:
         written['overlays'] = list(overlays)
+    elif trusted_by_fleet(manifest):
+        problems.append(
+            'declares network_trust: fleet, and a profile carries what that value selected only through an overlay; '
+            '--overlay names the overlay that holds it'
+        )
 
     if problems:
         raise profile.ProfileError(source, problems)
     return profile.from_mapping(written, source)
+
+
+def trusted_by_fleet(manifest: Mapping[str, Any]) -> bool:
+    """Whether the manifest's platform bundle, or its coordinates written out, set `network_trust: fleet`."""
+    coordinates = manifest.get('coordinates')
+    if isinstance(coordinates, Mapping):
+        return coordinates.get('network_trust') == 'fleet'
+    platform = manifest.get('platform')
+    return isinstance(platform, str) and platform in FLEET_TRUSTED_BUNDLES
+
+
+def profile_key_of(key: str, value: Any) -> str:
+    """The profile key that a manifest key becomes, or '' where it becomes none."""
+    if key in SWITCHED_ROWS:
+        return next(iter(SWITCHED_ROWS[key])) if value is True else ''
+    if key == 'coordinates':
+        return 'platform'
+    if key == 'profiles':
+        return 'tool_sets'
+    if key in RENAMED_KEYS:
+        return RENAMED_KEYS[key]
+    return key if key in KEPT_KEYS or key in {'machine', 'system_packages'} else ''
+
+
+def carried_comments(text: str, manifest: Mapping[str, Any]) -> dict[str, list[str]]:
+    """The comment block above each top-level manifest key, keyed by the profile key it becomes.
+
+    A block is the column-0 comment lines just above a key, with blank lines inside
+    it kept. A comment inside a value, and one above a key that becomes nothing, is
+    left behind.
+    """
+    carried: dict[str, list[str]] = {}
+    pending: list[str] = []
+    for line in text.splitlines():
+        if line.startswith('#') or (pending and not line.strip()):
+            pending.append(line.rstrip())
+            continue
+        if (found := TOP_LEVEL_KEY.match(line)) and (key := profile_key_of(found[1], manifest.get(found[1]))):
+            while pending and not pending[-1]:
+                pending.pop()
+            if pending:
+                carried.setdefault(key, []).extend(pending)
+        pending = []
+    return carried
 
 
 def platform_axes(coordinates: Any) -> Any:
