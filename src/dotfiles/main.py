@@ -5,16 +5,16 @@ Three reconcile verbs do the work — `plan` reports what `apply` would change,
 behind on versions is not. Every resource under them takes the same three,
 applied to one part of the machine.
 
-`--machine` and `--offline` bind on the leaf commands rather than on the root
+`--profile` and `--offline` bind on the leaf commands rather than on the root
 callback, and that is not a style choice: Click parses group options before the
-subcommand name, so declaring `--machine` on the group turns
-`dotfiles apply --machine X` — the exact line a bootstrap runs — into
-`No such option`.
+subcommand name, so declaring `--profile` on the group turns
+`dotfiles apply --profile X` into `No such option`.
 """
 
 from __future__ import annotations
 
 import functools
+from pathlib import Path
 
 import typer
 
@@ -30,16 +30,16 @@ from dotfiles import sinks
 from dotfiles import status
 from dotfiles.commands import config
 from dotfiles.commands import logs
-from dotfiles.commands import machines
 from dotfiles.commands import manage
 from dotfiles.commands import network
-from dotfiles.commands import profile
+from dotfiles.commands import profile as profile_commands
 from dotfiles.commands import remote
 from dotfiles.commands import report
 from dotfiles.commands import resources
 from dotfiles.commands import staging
 from dotfiles.commands import status as status_commands
 from dotfiles.commands import timers
+from dotfiles.commands import tool_sets
 from dotfiles.commands import updates
 from dotfiles.output import console
 from dotfiles.output import emit_json
@@ -92,8 +92,8 @@ app.add_typer(resources.identity_app, name='identity', rich_help_panel='Resource
 app.add_typer(resources.auth_app, name='auth', rich_help_panel='Resources')
 app.add_typer(resources.credentials_app, name='credentials', rich_help_panel='Resources')
 
-app.add_typer(machines.app, name='machines', rich_help_panel='Declaration')
-app.add_typer(profile.app, name='profile', rich_help_panel='Declaration')
+app.add_typer(profile_commands.app, name='profile', rich_help_panel='Declaration')
+app.add_typer(tool_sets.app, name='tool-sets', rich_help_panel='Declaration')
 app.add_typer(config.app, name='config', rich_help_panel='Declaration')
 app.add_typer(report.app, name='report', rich_help_panel='History')
 app.add_typer(logs.app, name='logs', rich_help_panel='History')
@@ -129,7 +129,6 @@ def root(
 
 
 SkipOption = typer.Option(None, '--skip', help='Address to leave alone; repeatable (e.g. --skip system --skip plugins/tpm)')
-MachineOption = typer.Option(None, '--machine', help='Machine manifest to use')
 OfflineOption = typer.Option(
     False,
     '--offline',
@@ -155,6 +154,7 @@ is the older duplicate and is left alone; copying it would be copying the defect
 
 VerboseOption = commands.VerboseOption
 QuietOption = commands.QuietOption
+ProfileOption = commands.ProfileOption
 
 
 def skipped_addresses(addresses: list[str] | None) -> frozenset[str]:
@@ -195,7 +195,7 @@ def skipped_addresses(addresses: list[str] | None) -> frozenset[str]:
 )
 def plan(
     skip: list[str] = SkipOption,
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     owner: str = OwnerOption,
     entry: list[str] = EntryOption,
     offline: bool = OfflineOption,
@@ -246,7 +246,7 @@ def plan(
         banner.show()
     refreshing = commands.currency(refresh, offline=offline)
     skipped = skipped_addresses(skip)
-    session = Session.resolve(machine, owner, entries=frozenset(entry or ()), offline=offline, refresh=refreshing)
+    session = Session.resolve(profile, owner, entries=frozenset(entry or ()), offline=offline, refresh=refreshing)
     named = session.machine_name
     identity = runs.begin(named, 'plan')
     sinks.open_log(identity)
@@ -279,7 +279,7 @@ def plan(
 )
 def check(
     skip: list[str] = SkipOption,
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     offline: bool = OfflineOption,
     as_json: bool = JsonOption,
     refresh: bool | None = commands.refresh_flag(),
@@ -316,7 +316,7 @@ def check(
         banner.show()
     refreshing = commands.currency(refresh, offline=offline)
     skipped = skipped_addresses(skip)
-    session = Session.resolve(machine, offline=offline, refresh=refreshing)
+    session = Session.resolve(profile, offline=offline, refresh=refreshing)
     checked_machine = session.machine_name
     identity = runs.begin(checked_machine, 'check')
     when = identity.started
@@ -333,8 +333,8 @@ def check(
     # outlives the problem it describes.
     #
     # Resolved rather than taken from the argument: under the scheduled timer
-    # neither `--machine` nor `$MACHINE` is set, and the document said the
-    # machine was `""` while the check itself had correctly read `~/.env`.
+    # no `--profile` is passed, and the document would name no machine while
+    # the check itself had read the default profile.
     status.record(results, checked_machine, when)
 
     if as_json:
@@ -363,13 +363,18 @@ def check(
 )
 def apply_command(
     skip: list[str] = SkipOption,
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     owner: str = OwnerOption,
     entry: list[str] = EntryOption,
     reinstall: bool = resources.ReinstallOption,
     offline: bool = OfflineOption,
     request_bundle: bool = RequestBundleOption,
-    through: str = typer.Option(None, '--through', help='Converge only as far as this stage (dotfiles machines show names them)'),
+    discard_drift: bool = resources.DiscardDriftOption,
+    generation: int | None = resources.GenerationOption,
+    remove_clone: bool = typer.Option(
+        False, '--remove-clone', help='Remove ~/dotfiles without asking once an offline apply has switched ~ to the bundle'
+    ),
+    through: str = typer.Option(None, '--through', help='Converge only as far as this stage (dotfiles profile show names them)'),
     as_json: bool = JsonOption,
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
@@ -409,12 +414,15 @@ def apply_command(
     raise typer.Exit(
         converged(
             engine.Selection.excluding(skipped).capped_at(ceiling),
-            machine=machine,
+            profile=profile,
             offline=offline,
             owner=owner,
             entries=frozenset(entry or ()),
             reinstall=reinstall,
             request_bundle=request_bundle,
+            discard_drift=discard_drift,
+            generation=generation,
+            remove_clone=remove_clone,
             # `skip`, `offline`, `entry` and `reinstall` unconditionally; `through`
             # only when given. The first four each decide how a row in the record is
             # read back — what the currency verdicts were measured against, which
@@ -430,6 +438,8 @@ def apply_command(
                 'entry': sorted(entry or ()),
                 'reinstall': reinstall,
                 'request_bundle': request_bundle,
+                'discard_drift': discard_drift,
+                **({'generation': generation} if generation is not None else {}),
                 **({'through': through} if through else {}),
             },
             as_json=as_json,
@@ -440,12 +450,15 @@ def apply_command(
 def converged(
     selection: engine.Selection,
     *,
-    machine: str | None,
+    profile: Path | None,
     offline: bool,
     owner: str | None,
     entries: frozenset[str],
     reinstall: bool,
     request_bundle: bool,
+    discard_drift: bool = False,
+    generation: int | None = None,
+    remove_clone: bool = False,
     flags: dict[str, object],
     as_json: bool,
 ) -> ExitCode:
@@ -462,17 +475,20 @@ def converged(
     """
     code = reconcile.apply_machine(
         selection,
-        machine=machine,
+        profile=profile,
         offline=offline,
         owner=owner,
         entries=entries,
         reinstall=reinstall,
+        discard_drift=discard_drift,
+        generation=generation,
+        remove_clone=remove_clone,
         flags=flags,
         as_json=as_json,
         request_bundle=bundle_requests.requester(offline=offline, forced=request_bundle),
     )
     if offline and code is ExitCode.CONVERGED:
-        status_commands.publish_after_apply(machine)
+        status_commands.publish_after_apply(profile)
     # Not gated on the verdict, unlike the status above. A status describes what
     # this machine *is*, so one composed from a half-finished apply describes a
     # machine part way through being something else. A record describes what the

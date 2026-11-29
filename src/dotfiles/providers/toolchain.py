@@ -36,6 +36,7 @@ from pathlib import Path
 import httpx2
 import yaml
 
+from dotfiles import catalog
 from dotfiles import effects
 from dotfiles import github_release
 from dotfiles import paths
@@ -376,24 +377,25 @@ def go_command() -> str | None:
     return shutil.which('go')
 
 
-GONOSUMDB = 'github.com/datapointchris/*'
-"""A cold sum.golang.org lookup for a just-published version holds the connection
-for ~60s and then answers 500, and `go install` retries — so updating an
-own-namespace tool minutes after tagging it stalls for minutes with no output.
+def gonosumdb(declaration: catalog.Catalog) -> str:
+    """`github.com/<owner>/*` for each owner of a `go_tools` row marked `requires_github_auth`, comma-joined.
 
-**Not every repo in this namespace is public, and one of them is why this is
-load-bearing rather than a latency tweak.** `fleet` is private, so the checksum
-database cannot read it at all: it fetches a module to hash it, fails to
-authenticate, and answers 404. `go install github.com/datapointchris/fleet@latest`
-then refuses to verify and installs nothing.
+    A cold sum.golang.org lookup for a just-published version holds the connection
+    for ~60s and then answers 500, and `go install` retries. A private module is
+    worse: the checksum database fetches it to hash it, fails to authenticate, and
+    answers 404, so `go install <module>@latest` refuses to verify and installs
+    nothing. Each owner of a row that needs a GitHub login to install is therefore
+    left out of the database.
 
-The proxy is still deliberately left alone. GOPRIVATE would bypass that too, and
-it does not need bypassing — `GOPROXY` ends in `,direct`, so resolution already
-falls through to git, which authenticates through `gh auth git-credential`. This
-setting alone is what makes a private-namespace tool build."""
+    The proxy is deliberately left alone. GOPRIVATE would bypass that too, and it
+    does not need bypassing — `GOPROXY` ends in `,direct`, so resolution already
+    falls through to git, which authenticates through `gh auth git-credential`.
+    """
+    owners = sorted({row.owner for row in declaration.section('go_tools') if row.requires_github_auth and row.owner})
+    return ','.join(f'github.com/{owner}/*' for owner in owners)
 
 
-def install_go(target: Target, privilege: Escalates, *, offline: bool) -> Result:
+def install_go(target: Target, privilege: Escalates, *, offline: bool, module_env: str) -> Result:
     """Whatever go.dev currently serves, unpacked over `/usr/local/go`.
 
     Go is the one runtime with no version manager of its own, so this is the
@@ -455,7 +457,7 @@ def install_go(target: Target, privilege: Escalates, *, offline: bool) -> Result
         return Result(False, f'{GO_ROOT / "bin" / "go"} does not run after installing {release}', kind=Kind.VERIFY_FAILED)
 
     put_on_path(GO_ROOT / 'bin')
-    set_go_env(GO_ROOT / 'bin' / 'go')
+    set_go_env(module_env, GO_ROOT / 'bin' / 'go')
     return Result(True, installed.transcript.strip(), kind=Kind.APPLIED)
 
 
@@ -555,7 +557,7 @@ def go_env_setting(go: str | Path, name: str) -> str | None:
     return asked.stdout.strip() if asked.ok else None
 
 
-def set_go_env(go: str | Path | None = None) -> Result:
+def set_go_env(module_env: str, go: str | Path | None = None) -> Result:
     """Put the declared module settings into the Go env file.
 
     Written to that file rather than to shell config because tool installs run
@@ -582,10 +584,10 @@ def set_go_env(go: str | Path | None = None) -> Result:
     binary = str(go) if go else go_command()
     if not binary:
         return Result(False, f'there is no go at {GO_ROOT / "bin" / "go"} to configure', kind=Kind.PREREQUISITE_MISSING)
-    written = effects.run([binary, 'env', '-w', f'GONOSUMDB={GONOSUMDB}'], output=Output.QUIET, timeout=GO_ENV_SECONDS)
+    written = effects.run([binary, 'env', '-w', f'GONOSUMDB={module_env}'], output=Output.QUIET, timeout=GO_ENV_SECONDS)
     if not written.ok:
         return Result(False, f'`go env -w GONOSUMDB` exited {written.returncode}: {written.transcript.strip()}', kind=Kind.COMMAND_FAILED)
-    return Result(True, f'GONOSUMDB={GONOSUMDB}', kind=Kind.APPLIED)
+    return Result(True, f'GONOSUMDB={module_env}', kind=Kind.APPLIED)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

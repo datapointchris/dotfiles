@@ -31,13 +31,16 @@ from dotfiles import checkout
 from dotfiles import coordinates
 from dotfiles import deploy
 from dotfiles import engine
+from dotfiles import generations
 from dotfiles import gitconfig
+from dotfiles import installed_engine
 from dotfiles import offline_bundle
 from dotfiles import output
 from dotfiles import paths
 from dotfiles import privilege as privileges
 from dotfiles import providers
 from dotfiles import publishing
+from dotfiles import questions
 from dotfiles import refusal
 from dotfiles import registry
 from dotfiles import remote
@@ -94,20 +97,23 @@ from dotfiles.session import machine_or_this_machine
 from dotfiles.vocabulary import ExitCode
 from dotfiles.vocabulary import address as addressed
 
+DECLARATION_ROW = 'profile'
+"""The row `check` and `apply` validate the declaration under, as `dotfiles profile check` does."""
+
 
 def check_declaration(session: Session) -> ResourceResult:
-    """Validate `packages.yml` against the manifests and what can install them.
+    """Validate `packages.yml` against the tool sets, this profile, and what can install them.
 
     An Issue rather than drift whatever it finds, and first in the walk: a machine
     checked against an invalid declaration produces a verdict that means nothing.
     Validated against the Session's catalog, which the walk goes on to read.
     """
-    findings = validate.declaration(session.repo, catalog=lambda: session.catalog)
+    findings = validate.declaration(session.repo, catalog=lambda: session.catalog, machine=session.machine)
     return declaration_row(findings, validate.errors(findings))
 
 
 def declaration_row(findings: Sequence[validate.Finding], broken: Sequence[validate.Finding]) -> ResourceResult:
-    """The `machines` section: what validating found, and which of it is fatal.
+    """The `profile` section: what validating found, and which of it is fatal.
 
     Two arguments rather than one measurement, because the two callers draw the
     fatal line in different places. `check` reports every error; an `apply`
@@ -115,16 +121,16 @@ def declaration_row(findings: Sequence[validate.Finding], broken: Sequence[valid
     converge and lets the rest through, which is `gating`'s split.
 
     Composed here for both, so the write verb cannot word a finding differently
-    from the read one. The gate that stops an `apply` *is* the `machines` verdict,
+    from the read one. The gate that stops an `apply` *is* the `profile` verdict,
     and a warning built at that call site carries the same count while naming no
     resource — which reads as a stray sentence rather than as the row it is.
     """
     if not broken:
-        warned = f' ({counted_phrase(len(findings), Phrase.SEE_MACHINES_CHECK, "warning")})' if findings else ''
-        return ResourceResult('machines', ResourceVerdict.CONVERGED, f'the declaration is sound{warned}', lens=Lens.CHECK)
+        warned = f' ({counted_phrase(len(findings), Phrase.SEE_PROFILE_CHECK, "warning")})' if findings else ''
+        return ResourceResult(DECLARATION_ROW, ResourceVerdict.CONVERGED, f'the declaration is sound{warned}', lens=Lens.CHECK)
 
     return ResourceResult(
-        'machines',
+        DECLARATION_ROW,
         ResourceVerdict.ISSUE,
         broken_declaration(broken),
         lens=Lens.CHECK,
@@ -451,7 +457,7 @@ def survey(
         if report is not None:
             report(result)
 
-    for row in machines_row(skip, session) if lens is Lens.CHECK else []:
+    for row in declaration_rows(skip, session) if lens is Lens.CHECK else []:
         keep(row)
 
     collected: list[Event] = []
@@ -497,14 +503,14 @@ def fold_walk(events: Iterable[Event], lens: Lens) -> Iterator[ResourceResult]:
         yield fold(measuring, lens)[0]
 
 
-def machines_row(skip: frozenset[str], session: Session) -> list[ResourceResult]:
-    """The `machines` verdict, unless it was skipped.
+def declaration_rows(skip: frozenset[str], session: Session) -> list[ResourceResult]:
+    """The `profile` verdict, unless it was skipped.
 
     `check`'s and never `plan`'s: an invalid `packages.yml` is something *wrong*,
-    and a plan refusing because a manifest names a retired tool would answer a
+    and a plan refusing because a profile names a retired tool would answer a
     question nobody asked.
     """
-    return [] if 'machines' in skip else [check_declaration(session)]
+    return [] if DECLARATION_ROW in skip else [check_declaration(session)]
 
 
 def verdict_line(results: Sequence[ResourceResult], lens: Lens) -> str:
@@ -536,7 +542,7 @@ def verdict_line(results: Sequence[ResourceResult], lens: Lens) -> str:
         return sentence(head, attention, blind)
 
     # A declaration finding has no Change to carry it and is the same kind of thing
-    # as one: `machines` is the resource nobody but a person can put right.
+    # as one: `profile` is the resource nobody but a person can put right.
     troubled = own + [section for section, _ in chain.from_iterable(result.invalid for result in results)]
     drift = [change.item for change in others if change.actionable]
     # `nothing wrong` survives beside a drift clause, and is this verb's own answer
@@ -872,15 +878,63 @@ def gating(broken: tuple[validate.Finding, ...], selection: engine.Selection) ->
     return tuple(finding for finding in broken if concerns(finding) not in vocabulary.RESOURCES or concerns(finding) in selected)
 
 
+def run_engine_built_from_base(session: Session, *, offline: bool) -> None:
+    """Reinstall the engine and run again from it, where the engine is not a build of the base this apply deploys.
+
+    Offline, the newest staged bundle that carries an engine is the base: its base
+    replaces `installed_engine.installed_base()` and its wheel the engine. Online,
+    the base is the checkout. An editable engine carries no commit and is the base
+    already, so it is left alone, and so is the run an earlier relaunch started.
+    """
+    if installed_engine.relaunched() or not (engine := installed_engine.commit()):
+        return
+    if offline and (carried := bundled_engine(session)) is not None:
+        wheel, base, built_from = carried
+        if built_from == engine and session.repo == installed_engine.installed_base():
+            return
+        hint(f'the staged bundle carries the engine and base at {built_from[:12]}, so installing them')
+        adopted = installed_engine.adopt_base(base)
+        if not installed_engine.install_wheel(wheel, wheel.parent.parent / 'wheels', adopted):
+            raise installed_engine.EngineError(f'uv would not install the engine from {wheel.name}')
+        installed_engine.relaunch(built_from)
+    built_from = installed_engine.base_commit(session.repo)
+    if not built_from or built_from == engine:
+        return
+    hint(f'the engine was built from {engine[:12]} and the base is {built_from[:12]}, so reinstalling the engine')
+    if not installed_engine.install_from(session.repo):
+        raise installed_engine.EngineError(f'uv would not reinstall the engine from {paths.under_home(session.repo)}')
+    installed_engine.relaunch(built_from)
+
+
+def bundled_engine(session: Session) -> tuple[Path, Path, str] | None:
+    """The newest staged bundle's wheel, base and commit, refused where the bundle was built for another machine."""
+    staged = offline_bundle.describe()
+    for directory, described in zip(staged.bundles, staged.descriptions, strict=True):
+        wheels = sorted((directory / installed_engine.ENGINE_DIR).glob('dotfiles-*.whl'))
+        base = directory / installed_engine.BASE_DIR
+        if not wheels or not base.is_dir():
+            continue
+        if described.machine and described.machine != session.profile.machine:
+            raise installed_engine.EngineError(
+                f"{directory.name} was built for {described.machine}, and this box's profile names {session.profile.machine}",
+                advice='stage the bundle built for this box, or request one: dotfiles bundle request',
+            )
+        return wheels[-1], base, installed_engine.base_commit(base)
+    return None
+
+
 def apply_machine(
     selection: engine.Selection,
-    machine: str | None = None,
+    profile: Path | None = None,
     *,
     offline: bool = False,
     owner: str | None = None,
     entries: frozenset[str] = frozenset(),
     force: bool = False,
     reinstall: bool = False,
+    discard_drift: bool = False,
+    generation: int | None = None,
+    remove_clone: bool = False,
     flags: dict | None = None,
     as_json: bool = False,
     request_bundle: RequestBundle | None = None,
@@ -917,7 +971,36 @@ def apply_machine(
     began = dt.datetime.now(dt.UTC)
     checkout.report_stray_branch()
 
-    found = validate.declaration()
+    try:
+        session = Session.resolve(
+            profile,
+            owner,
+            entries=entries,
+            offline=offline,
+            refresh=True,
+            force=force,
+            reinstall=reinstall,
+            discard_drift=discard_drift,
+            generation=generation,
+            remove_clone=remove_clone,
+        )
+    except refusal.Refusal as refused:
+        # Every one of these carries its own code — `MachineRetired` is USAGE
+        # because unsetting a variable is what fixes it, and a profile that will
+        # not parse is an Issue — so the mapping is the exception's to state and
+        # never this frame's. Reported through the shared boundary, which is what
+        # every other door in the tool prints a refusal with, marker and advice
+        # line included.
+        return output.report(refused)
+
+    try:
+        run_engine_built_from_base(session, offline=offline)
+    except refusal.Refusal as refused:
+        return output.report(refused)
+
+    # After the profile is read, so the gate holds this box's own declaration
+    # too, and before the plan, so a catalog that will not load is a finding.
+    found = validate.declaration(session.repo, catalog=lambda: session.catalog, machine=session.machine)
     if broken := gating(validate.errors(found), selection):
         # The row decides all three: `declaration_row` already carries the verdict,
         # `exit_code` is the one mapping from a verdict to a status, and spelling
@@ -927,23 +1010,16 @@ def apply_machine(
         problems = broken_declaration(broken)
         render_verdict(
             str(gate.verdict),
-            machine_or_this_machine(machine),
+            machine_or_this_machine(),
             Phrase.CANNOT_CONVERGE,
-            f'{problems}, so there is nothing safe to apply; run: dotfiles machines check',
+            f'{problems}, so there is nothing safe to apply; run: dotfiles profile check',
             err_console,
         )
         return exit_code([gate])
 
     try:
-        session = Session.resolve(machine, owner, entries=entries, offline=offline, refresh=True, force=force, reinstall=reinstall)
         _ = session.plan
     except refusal.Refusal as refused:
-        # Every one of these carries its own code — `NoMachine` and `NoSuchMachine`
-        # are USAGE because naming a different machine is what fixes them, and a
-        # manifest that will not parse is an Issue — so the mapping is the
-        # exception's to state and never this frame's. Reported through the shared
-        # boundary, which is what every other door in the tool prints a refusal
-        # with, marker and advice line included.
         return output.report(refused)
 
     if not selection.resources:
@@ -961,6 +1037,67 @@ def apply_machine(
         # exception.
         return output.report(refused)
 
+    if not writes_generation(selection):
+        return walked_apply(session, selection, began, entries=entries, flags=flags, as_json=as_json, request_bundle=request_bundle)
+    # Held from here to the end of the run, so a second writer cannot stage a
+    # generation between this run's measuring and its switch.
+    try:
+        with generations.apply_lock(generations.default_root()) as held:
+            code = walked_apply(
+                session.holding(held), selection, began, entries=entries, flags=flags, as_json=as_json, request_bundle=request_bundle
+            )
+    except generations.ApplyRunning as running:
+        return output.report(running)
+    if code is ExitCode.CONVERGED:
+        retire_clone(session)
+    return code
+
+
+def retire_clone(session: Session, clone: Path | None = None) -> None:
+    """Remove the clone a box no longer reads, once its first apply from a bundle's base has linked `~`.
+
+    Last, so a failed apply leaves the clone it could still go back to. It asks
+    first: y/N on a terminal, default no, and `--remove-clone` off one. A clone
+    that is dirty or holds a commit no remote has moves aside instead, and the
+    line names where.
+    """
+    clone = clone or Path.home() / 'dotfiles'
+    if session.repo != installed_engine.installed_base() or not paths.looks_like_repo(clone):
+        return
+    if not session.remove_clone:
+        if not questions.asking(None):
+            hint(f'{paths.under_home(clone)} is no longer read; remove it with: dotfiles apply --offline --remove-clone')
+            return
+        if not questions.confirmed(f'{paths.under_home(clone)} is no longer read. Remove it?', 'removed it', yes=False, no_input=False):
+            return
+    dirty = checkout.git(clone, 'status', '--porcelain').stdout.strip()
+    unpushed = checkout.git(clone, 'log', '--branches', '--not', '--remotes', '--oneline').stdout.strip()
+    if dirty or unpushed:
+        aside = clone.with_name(f'dotfiles-moved-aside-{dt.datetime.now(dt.UTC):%Y%m%dT%H%M%SZ}')
+        clone.rename(aside)
+        held = 'uncommitted changes' if dirty else 'unpushed commits'
+        hint(f'{paths.under_home(clone)} held {held}, so it moved to {paths.under_home(aside)}')
+        return
+    shutil.rmtree(clone)
+    hint(f'removed {paths.under_home(clone)}, which no apply reads now')
+
+
+def writes_generation(selection: engine.Selection) -> bool:
+    """Whether this run reaches the stage that writes a generation, which is the only thing the apply lock guards."""
+    return 'symlinks' in selection.resources and selection.reaches(Stage.SYMLINKS)
+
+
+def walked_apply(
+    session: Session,
+    selection: engine.Selection,
+    began: dt.datetime,
+    *,
+    entries: frozenset[str],
+    flags: dict | None,
+    as_json: bool,
+    request_bundle: RequestBundle | None,
+) -> ExitCode:
+    """The measure pass, the walk and the closing line of one apply whose session is resolved and narrowed."""
     # Here rather than at the top, because a run is filed under the machine it
     # ran on and nothing before this knows which that is. `began` is carried down
     # so the span still covers the declaration gate, which is part of the run
@@ -970,7 +1107,7 @@ def apply_machine(
 
     if session.routes.restricts:
         report_routes(session)
-        box = publishing.discriminator(session.machine.coordinates.network_trust)
+        box = publishing.discriminator(publishing.configured_hostname())
         requesting = request_bundle is not None
         if unstaged := stage_bundle(
             session.machine_name,
@@ -1057,7 +1194,7 @@ def apply_machine(
     return ExitCode.ISSUE if unsuccessful else ExitCode.CONVERGED
 
 
-RequestBundle = Callable[[str | None, Sequence[str]], Path | None]
+RequestBundle = Callable[[Path | None, Sequence[str]], Path | None]
 """`bundle_requests.obtain_bundle`, answering the archive it staged. Handed in by
 the command layer, because what it calls imports this module."""
 
@@ -1101,7 +1238,7 @@ def requested_bundle(session: Session, planned: Sequence[Event], request: Reques
     if request is None:
         hint('ask a builder for one: dotfiles apply --request-bundle')
         return frozenset()
-    archive = request(session.machine_name, need)
+    archive = request(session.profile_path, need)
     if archive is None:
         warn('no bundle arrived, so those items stay as they are and the rest of the run goes ahead')
         return frozenset()

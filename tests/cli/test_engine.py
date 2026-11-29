@@ -10,6 +10,7 @@ was nothing after this".
 from __future__ import annotations
 
 import inspect
+from pathlib import Path
 
 import pytest
 
@@ -30,8 +31,6 @@ from dotfiles.resources import OutcomeStatus
 from dotfiles.resources import Repair
 from dotfiles.resources import Verdict
 from dotfiles.session import Session
-
-MACHINE = 'linux-lxc-server'
 
 
 class Fake:
@@ -66,8 +65,11 @@ def change(item: str) -> Change:
 
 
 @pytest.fixture
-def session() -> Session:
-    return Session(machine_name=MACHINE)
+def session(tmp_path: Path) -> Session:
+    """A desk with every system package and the development tool set, so each stage has rows."""
+    profile = tmp_path / 'profile.yml'
+    profile.write_text('schema_version: 1\nmachine: box\nplatform: archlinux\nsystem_packages: true\ntool_sets: [software-development]\n')
+    return Session(profile_path=profile)
 
 
 def test_the_walk_covers_the_resources_the_vocabulary_names() -> None:

@@ -21,9 +21,9 @@ import stat
 from pathlib import Path
 
 import pytest
+from resolved_profiles import desk
 
 from dotfiles import effects
-from dotfiles import machine as machines
 from dotfiles import paths
 from dotfiles import providers
 from dotfiles import reconcile
@@ -41,8 +41,8 @@ from dotfiles.vocabulary import ExitCode
 
 WHEN = dt.datetime(2026, 8, 8, 12, 0, tzinfo=dt.UTC)
 
-BOX = dc.replace(machines.load('archlinux-personal-workstation'), check_schedule=None)
-"""A manifest that leaves the schedule to the deployed config."""
+BOX = desk('archlinux')
+"""A profile that leaves the schedule to the deployed config."""
 
 
 def executable(directory: Path, name: str, script: str = '#!/bin/sh\nexit 0\n') -> Path:
@@ -117,7 +117,7 @@ def test_the_document_names_the_machine_and_when_it_was_measured(state: Path) ->
     assert written['checked'] == WHEN.isoformat()
 
 
-def test_the_document_names_the_box_as_well_as_the_manifest(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_document_names_the_box_as_well_as_the_profile_s_machine(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The filename splits on the box and the document has to say the same thing.
 
     Two boxes both declare `macos-personal-workstation`, so a reader folding
@@ -319,9 +319,7 @@ def test_turning_it_off_removes_a_timer_that_is_already_installed(linux: Path, f
     assert schedule.observe(BOX).verdict is Verdict.MATCHED
 
 
-def test_a_manifest_that_declines_removes_a_timer_its_trust_domain_turned_on(
-    linux: Path, fake_bin: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_profile_that_declines_removes_a_timer_the_config_turned_on(linux: Path, fake_bin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     declines = dc.replace(BOX, check_schedule=False)
     executable(fake_bin, 'systemctl')
     schedule.apply(BOX)
@@ -338,7 +336,7 @@ def test_a_manifest_that_declines_removes_a_timer_its_trust_domain_turned_on(
     assert schedule.observe(declines).verdict is Verdict.MATCHED
 
 
-def test_a_manifest_that_wants_the_timer_overrides_a_config_that_declines(linux: Path, fake_bin: Path) -> None:
+def test_a_profile_that_wants_the_timer_overrides_a_config_that_declines(linux: Path, fake_bin: Path) -> None:
     want_schedule(enabled=False)
     executable(fake_bin, 'systemctl')
 

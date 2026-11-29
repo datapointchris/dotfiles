@@ -2,7 +2,7 @@
 addIgnoredFile = false
 
 # No identity here, by design — it differs per machine, not per platform, so it
-# arrives through the trust include at the foot of this file. useConfigOnly stops
+# arrives through local.gitconfig, included at the foot of this file. useConfigOnly stops
 # git synthesizing one from hostname and username when nothing sets it: on a
 # machine where two identities coexist, a guessed author is a wrong author that
 # commits silently.
@@ -21,9 +21,8 @@ defaultBranch = main
 templateDir = ~/.local/share/git/templates
 
 # A cloned repo's pre-commit config is code its author chose, so the template
-# hook runs it only where the remote is one of ours. Keyed on the remote, as
-# nonfleet.gitconfig picks the identity, and two blocks because the condition
-# matches the URL literally. A machine trusting another remote includes the same
+# hook runs it only where the remote is one of ours. Keyed on the remote, and
+# two blocks because the condition matches the URL literally. A machine trusting another remote includes the same
 # file from its local.gitconfig.
 [includeIf "hasconfig:remote.*.url:https://github.com/datapointchris/**"]
 path = ~/.config/git/run-repo-hooks.gitconfig
@@ -78,34 +77,17 @@ side-by-side = true
 [include]
 path = ~/.config/delta/current.gitconfig
 
-# GitHub credentials through gh. The empty helper = clears any inherited or
-# system helper before setting ours, so git does not stack several and prompt
-# unexpectedly.
-#
-# `gh` unqualified, not the absolute path `gh auth setup-git` writes: that path
-# was the only thing making this per-platform — /usr/bin on Linux, /usr/local/bin
-# on an Intel Mac, and /opt/homebrew/bin on an Apple Silicon one, which no
-# platform string distinguishes. PATH resolves it everywhere git runs here.
-[credential "https://github.com"]
-	helper =
-	helper = !gh auth git-credential
-
-[credential "https://gist.github.com"]
-	helper =
-	helper = !gh auth git-credential
-
 # Whatever one coordinate needs that the rest do not, one include per variant
 # that exists, each named for the coordinate *value* rather than the axis. So
-# `ls ~/.config/git/` says what this machine is: nonfleet.gitconfig names which
-# side of the trust split this box sits on, where trust.gitconfig said only that
-# a side had been chosen. The axis is what the comment headings below carry.
+# `ls ~/.config/git/` says what this machine is. The axis is what the comment
+# headings below carry.
 #
 # The values are written out because git cannot expand a variable in an
 # include.path — `~` is the only substitution it does. .zshrc sources the same
 # layers by globbing the deployed tree and needs no such list, which is why
 # shell/ keeps the axis/value directory in its deployed path and this cannot.
 #
-# That enumeration is the one cost, and it is guarded: `dotfiles machines check`
+# That enumeration is the one cost, and it is guarded: `dotfiles tool-sets check`
 # fails when a variant ships a gitconfig no line here names, because git ignores
 # a missing include silently and a forgotten line would deploy a file nothing
 # ever reads.
@@ -113,25 +95,26 @@ path = ~/.config/delta/current.gitconfig
 # Absolute rather than relative because this file is reached through a symlink
 # and a relative include would resolve against the repo. Ignored while absent, so
 # each machine reads only the lines its own coordinates deployed.
-#
-# trust comes last: it carries identity, and on a machine hosting two identities
-# the personal exception is an includeIf that has to be read after the default it
-# overrides.
 
 # os
 [include]
 path = ~/.config/git/windows.gitconfig
 
-# host
+# virtualization
 [include]
 path = ~/.config/git/wsl.gitconfig
 
-# trust
+# Each overlay that has git settings of its own carries them as overlay.gitconfig,
+# and the highest overlay's copy is the one deployed. Named by that fixed name
+# rather than by the overlay's, so base never learns what any overlay is called.
 [include]
-path = ~/.config/git/fleet.gitconfig
+path = ~/.config/git/overlay.gitconfig
 
+# The machine's own file, which no tree ships: its identity, and any includeIf
+# that picks another identity by remote. Last, because an includeIf exception has
+# to be read after the default it overrides.
 [include]
-path = ~/.config/git/nonfleet.gitconfig
+path = ~/.config/git/local.gitconfig
 
 # %cs/%cr rather than %ad with --date=short, so the format carries its own date
 # rendering and stays usable from any alias without a paired flag.

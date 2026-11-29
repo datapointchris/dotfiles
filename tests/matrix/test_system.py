@@ -111,10 +111,10 @@ def lands(planned: Invocation, checked: Invocation, address: str) -> Lands:
 # The declaration, and the account the rows are about
 # ─────────────────────────────────────────────────────────────────────────────
 
-LINUX = {'machine': 'box', 'platform': 'linux', 'system_packages': 'workstation'}
+LINUX = {'machine': 'box', 'platform': 'linux', 'system_packages': True}
 """A machine that subscribes to the package section, on apt with no display stack.
 
-`system_packages: workstation` is what makes a declared package reach the plan at
+`system_packages: true` is what makes a declared package reach the plan at
 all; without it the section is unsubscribed and every row below would measure an
 empty plan.
 """
@@ -427,28 +427,28 @@ NARROWED: list[tuple[str, dict[str, Any], dict[str, Any], bool]] = [
     ('an-unnarrowed-row', {}, {}, True),
     ('a-row-for-another-os-family', {'os_family': 'darwin'}, {}, False),
     ('a-row-for-this-os-family', {'os_family': 'linux'}, {}, True),
-    ('a-row-for-another-host', {'host': 'wsl'}, {}, False),
+    ('a-row-for-another-virtualization', {'virtualization': 'wsl'}, {}, False),
     ('a-row-for-another-display-stack', {'display_stack': 'wayland'}, {}, False),
     ('a-row-for-another-package-manager', {'package_manager': 'pacman'}, {}, False),
     ('a-row-needing-a-package-this-machine-plans', {'requires_package': 'curl'}, {}, True),
     ('a-row-needing-a-package-nothing-declares', {'requires_package': 'docker'}, {}, False),
-    ('a-row-behind-a-feature-the-manifest-sets', {'feature': 'configure_zsh'}, {'configure_zsh': True}, True),
-    ('a-row-behind-a-feature-the-manifest-omits', {'feature': 'configure_zsh'}, {}, False),
+    ('an-opt-in-row-the-profile-names', {'opt_in': True}, {'managed_files': ['probe']}, True),
+    ('an-opt-in-row-the-profile-omits', {'opt_in': True}, {}, False),
 ]
 """Every key `plan.configures` narrows on, in both directions.
 
-A `system.yml` row is not subscribed to the way a package section is — no manifest
-names a group membership — so what decides one is a coordinate, a feature, or
-whether the first pass planned the package it configures.
+A `system.yml` row applies wherever its narrowing holds, unless it is `opt_in: true`,
+when a profile names it under its section. What decides one is a coordinate, that
+name, or whether the first pass planned the package it configures.
 """
 
 
-@pytest.mark.parametrize(('narrowing', 'manifest', 'planned'), [row[1:] for row in NARROWED], ids=[row[0] for row in NARROWED])
+@pytest.mark.parametrize(('narrowing', 'declared', 'planned'), [row[1:] for row in NARROWED], ids=[row[0] for row in NARROWED])
 def test_a_configuration_row_reaches_the_plan_only_where_its_narrowing_holds(
     sandbox: Sandbox,
     cli: Callable[..., Invocation],
     narrowing: dict[str, Any],
-    manifest: dict[str, Any],
+    declared: dict[str, Any],
     planned: bool,
 ) -> None:
     """Each key narrows independently and all of them must hold, so a row wanting
@@ -461,7 +461,7 @@ def test_a_configuration_row_reaches_the_plan_only_where_its_narrowing_holds(
     desk's had nothing to say, making it three and two, and the failure named
     neither row.
     """
-    sandbox.declare(packages=CURL, manifest={**LINUX, **manifest})
+    sandbox.declare(packages=CURL, profile={**LINUX, **declared})
     sandbox.shadow('dpkg-query', NOTHING_INSTALLED)
     declare_system(sandbox, {'managed_files': [{'name': 'probe', 'path': str(sandbox.root / 'probe'), 'content': 'x\n', **narrowing}]})
 
@@ -510,7 +510,7 @@ def pending_login_shell(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> Pa
 
 
 def pending_package(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> Path:
-    sandbox.declare(packages=CURL, manifest=LINUX)
+    sandbox.declare(packages=CURL, profile=LINUX)
     sandbox.shadow('dpkg-query', NOTHING_INSTALLED)
     return records(sandbox, 'apt-get')
 
@@ -518,7 +518,7 @@ def pending_package(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> Path:
 def pending_manager_upgrade(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The package is installed and the manager is behind, so the only pending row
     is the whole-manager upgrade."""
-    sandbox.declare(packages=CURL, manifest=LINUX)
+    sandbox.declare(packages=CURL, profile=LINUX)
     sandbox.shadow('dpkg-query', '#!/bin/sh\nprintf "curl\\n"\n')
     return records(sandbox, 'apt-get', simulates='Inst linux-image [6.7] (6.8 Ubuntu:24.04/noble-updates [amd64])\\n')
 
@@ -641,7 +641,7 @@ def test_narrowing_to_the_package_section_drops_the_manager_row_beside_it(sandbo
     not because anything declares it, so a selection naming the section leaves it
     out — and with it the UNKNOWN currency answer nothing asked for.
     """
-    sandbox.declare(packages=CURL, manifest=LINUX)
+    sandbox.declare(packages=CURL, profile=LINUX)
     sandbox.shadow('dpkg-query', NOTHING_INSTALLED)
 
     whole = cli('system', 'plan', '--json')
@@ -657,7 +657,7 @@ def test_narrowing_the_write_to_the_package_section_leaves_the_configuration_alo
 ) -> None:
     """The same `selected` decides the read and the write, so a preview and the
     write it rehearses cannot disagree about what a section covers."""
-    sandbox.declare(packages=CURL, manifest=LINUX)
+    sandbox.declare(packages=CURL, profile=LINUX)
     sandbox.shadow('dpkg-query', '#!/bin/sh\nprintf "curl\\n"\n')
     sandbox.shadow('apt', ANSWERS_NO)
     declare_system(sandbox, managed_whole(sandbox))
@@ -691,7 +691,7 @@ def test_a_source_this_resource_cannot_serve_is_a_usage_error(
     """
     sandbox.declare(
         packages={**CURL, 'go_tools': [{'name': 'task', 'package': 'github.com/go-task/task/v3/cmd/task'}]},
-        manifest={**LINUX, 'go_tools': ['task']},
+        profile={**LINUX, 'go_tools': ['task']},
     )
 
     ran = cli('system', 'plan', '--source', source, catch_exceptions=True)
@@ -710,7 +710,7 @@ def test_a_source_the_machine_declares_no_section_for_is_rejected_rather_than_em
     written here, and a hand-written enum was already missing six sections on the
     day it was written.
     """
-    sandbox.declare(packages={}, manifest=LINUX)
+    sandbox.declare(packages={}, profile=LINUX)
 
     ran = cli('system', 'plan', '--source', 'system_packages', catch_exceptions=True)
 
@@ -726,7 +726,7 @@ def test_a_source_the_machine_declares_no_section_for_is_rejected_rather_than_em
 def test_narrowing_to_a_configuration_row_plans_that_row_alone(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """A managed file is a row `--entry` names as readily as a package, and the
     package beside it drops out with the manager row it brought."""
-    sandbox.declare(packages=CURL, manifest=LINUX)
+    sandbox.declare(packages=CURL, profile=LINUX)
     sandbox.shadow('dpkg-query', NOTHING_INSTALLED)
     declare_system(sandbox, managed_whole(sandbox))
 
@@ -741,7 +741,7 @@ def test_narrowing_to_a_configuration_row_plans_that_row_alone(sandbox: Sandbox,
 # The manager currency rows, and the flag that declines them
 # ─────────────────────────────────────────────────────────────────────────────
 
-FLATPAK_MACHINE = {'machine': 'box', 'platform': 'linux', 'system_packages': 'workstation', 'flatpak': True}
+FLATPAK_MACHINE = {'machine': 'box', 'platform': 'linux', 'system_packages': True, 'flatpak_apps': True}
 """A machine whose plan reaches a networked manager.
 
 `manager/flatpak` exists only where the flatpak provider planned something, so the
@@ -768,7 +768,7 @@ Three subcommands because two questions are asked of it and one is a probe:
 
 
 def a_machine_with_a_flatpak_app_behind(sandbox: Sandbox) -> None:
-    sandbox.declare(packages=DBEAVER, manifest=FLATPAK_MACHINE)
+    sandbox.declare(packages=DBEAVER, profile=FLATPAK_MACHINE)
     sandbox.shadow('flatpak', FLATPAK_WITH_AN_UPDATE)
 
 
@@ -839,7 +839,7 @@ def test_an_offline_apply_with_no_staged_bundle_stops_before_measuring_anything(
     The absent summary sentence is what says the walk never started; the path in
     the message is not asserted because rich wraps it mid-word at this width.
     """
-    sandbox.declare(packages=CURL, manifest=LINUX)
+    sandbox.declare(packages=CURL, profile=LINUX)
     sandbox.shadow('dpkg-query', NOTHING_INSTALLED)
 
     ran = cli('system', 'apply', '--offline')
@@ -853,7 +853,7 @@ def test_a_staged_bundle_satisfies_the_offline_gate(sandbox: Sandbox, cli: Calla
     """Nothing is staged over an existing bundle: a machine part way through an
     offline install has one, and re-reading the archive would be work for an
     answer already on disk."""
-    sandbox.declare(packages=CURL, manifest=LINUX)
+    sandbox.declare(packages=CURL, profile=LINUX)
     sandbox.shadow('dpkg-query', '#!/bin/sh\nprintf "curl\\n"\n')
     sandbox.shadow('apt', ANSWERS_NO)
     sandbox.stage_bundle({'curl': '8.0.0'})
@@ -870,7 +870,7 @@ def test_a_staged_bundle_satisfies_the_offline_gate(sandbox: Sandbox, cli: Calla
 
 
 def a_machine_missing_its_declared_package(sandbox: Sandbox) -> None:
-    sandbox.declare(packages=CURL, manifest=LINUX)
+    sandbox.declare(packages=CURL, profile=LINUX)
     sandbox.shadow('dpkg-query', NOTHING_INSTALLED)
 
 
@@ -974,7 +974,7 @@ def test_a_timer_the_manifest_declines_is_reported_as_left_behind(
     this repo declares rather than as declined.
     """
     monkeypatch.setattr(periodic_job, 'is_darwin', lambda: False)
-    sandbox.declare(manifest={**LINUX, 'check_schedule': False})
+    sandbox.declare(profile={**LINUX, 'check_schedule': False})
     declare_system(sandbox, SCHEDULE_STEP)
     (sandbox.config / 'dotfiles').mkdir(parents=True, exist_ok=True)
     (sandbox.config / 'dotfiles' / 'config.toml').write_text('[schedule]\nenabled = true\n')
@@ -995,8 +995,7 @@ def test_a_first_apply_installs_the_timer_its_own_symlink_pass_turned_on(
     sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation]
 ) -> None:
     """The row reads `[schedule] enabled` from `~/.config/dotfiles/config.toml`,
-    and a fresh machine has none until the symlink pass deploys the trust
-    variant. Measured only before that pass, the row reads the schedule as off
+    and a fresh machine has none until the symlink pass deploys it. Measured only before that pass, the row reads the schedule as off
     and plans nothing.
 
     `$XDG_CONFIG_HOME` names the sandbox's `~/.config` because that is where the
@@ -1006,9 +1005,10 @@ def test_a_first_apply_installs_the_timer_its_own_symlink_pass_turned_on(
     monkeypatch.setattr(periodic_job, 'is_darwin', lambda: False)
     monkeypatch.setenv('XDG_CONFIG_HOME', str(sandbox.home / '.config'))
     write(sandbox.home / '.config' / 'uv' / '.python-version', (sandbox.config / 'uv' / '.python-version').read_text())
+    write(sandbox.home / '.config' / 'dotfiles' / 'profile.yml', sandbox.profile_path.read_text())
     declare_system(sandbox, SCHEDULE_STEP)
     write(
-        sandbox.repo / 'configs' / 'trust' / 'fleet' / '.config' / 'dotfiles' / 'config.toml',
+        sandbox.repo / 'configs' / 'common' / '.config' / 'dotfiles' / 'config.toml',
         '[schedule]\nenabled = true\n\n[network]\nblocked = []\n',
     )
     sandbox.shadow('systemctl', ANSWERS)

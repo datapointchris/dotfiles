@@ -718,22 +718,23 @@ def test_a_built_bundle_verb_with_nothing_staged_names_the_path_and_the_fix(verb
 
 
 @pytest.mark.parametrize('arch', [str(value) for value in axes.Arch])
-def test_every_offered_arch_is_accepted_and_stops_at_the_machine(arch: str, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+def test_every_offered_arch_is_accepted_and_stops_at_the_profile(arch: str, cli: Callable[..., Invocation]) -> None:
     """Read off `axes.Arch` rather than written down, so a CPU added there is
     measured here without an edit.
 
-    Each gets past click's `Choice` and dies on the machine name, which is what
-    proves the arch itself was accepted — an arch it rejected would fail during
-    parsing, before the machine is ever looked at.
+    Each gets past typer's enum and dies on the profile, which is what proves the
+    arch itself was accepted — an arch it rejected would fail during parsing,
+    before the profile is ever looked at. A profile that is not there is a typo,
+    retryable with another path, which is what `USAGE` means.
     """
-    ran = cli('bundle', 'create', '--machine', 'nope', '--arch', arch, catch_exceptions=True)
+    ran = cli('bundle', 'create', '--profile', 'nope.yml', '--arch', arch, catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.USAGE
-    assert 'nope: has no manifest' in ran.stderr
+    assert 'nope.yml' in ran.stderr
 
 
-def test_an_unknown_arch_is_a_usage_error_naming_the_ones_that_exist(cli: Callable[..., Invocation]) -> None:
-    ran = cli('bundle', 'create', '--machine', 'box', '--arch', 'sparc', catch_exceptions=True)
+def test_an_unknown_arch_is_a_usage_error_naming_the_ones_that_exist(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+    ran = cli('bundle', 'create', '--profile', str(sandbox.profile_path), '--arch', 'sparc', catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.USAGE
     # The rejected value, not click's sentence around it: the wording is click's to
@@ -745,47 +746,27 @@ def test_an_unknown_arch_is_a_usage_error_naming_the_ones_that_exist(cli: Callab
         assert str(offered) in ran.stderr
 
 
-def test_neither_value_is_defaulted_when_there_is_no_terminal_to_ask(cli: Callable[..., Invocation]) -> None:
-    """A default here targets whichever machine was convenient when it was written,
+@pytest.mark.parametrize('no_input', [False, True], ids=['no-terminal', 'no-input'])
+def test_neither_value_is_defaulted_and_nothing_prompts(sandbox: Sandbox, cli: Callable[..., Invocation], no_input: bool) -> None:
+    """A default here targets whichever box was convenient when it was written,
     and the only symptom is a bundle that installs the wrong tools somewhere else.
 
-    Scripted, so nothing prompts. The usage error names the flag rather than
-    blocking on a stdin that will never answer.
+    Scripted, so nothing prompts, and `--no-input` gives a wrapper running from a
+    terminal the same way to fail instead of block. The usage error names the flag
+    rather than waiting on a stdin that will never answer.
     """
-    ran = cli('bundle', 'create', catch_exceptions=True)
+    flag = ('--no-input',) if no_input else ()
+    nameless = cli('bundle', 'create', *flag, catch_exceptions=True)
+    archless = cli('bundle', 'create', '--profile', str(sandbox.profile_path), *flag, catch_exceptions=True)
 
-    assert ran.exit_code == ExitCode.USAGE
-    assert '--machine is required without a terminal to ask' in ran.stderr
-
-
-def test_a_machine_nothing_declares_is_a_usage_error_rather_than_a_broken_build(cli: Callable[..., Invocation]) -> None:
-    """A typo is retryable with a different name, which is what `USAGE` means.
-
-    Refused before `build`, where a name nothing declares arrives as a
-    `BundleError` and would exit ISSUE — sending the caller to look for a fault in
-    a machine that simply is not spelt that way.
-
-    The sentence is `machines.manifest_path`'s, which every other `--machine` door
-    already answers with: it names where it looked and lists what exists. A second
-    wording here is how one tool comes to answer one question two ways.
-    """
-    ran = cli('bundle', 'create', '--machine', 'nope', '--arch', 'x86_64', catch_exceptions=True)
-
-    assert ran.exit_code == ExitCode.USAGE
-    assert 'nope: has no manifest at' in ran.stderr
-    assert 'Available: box' in ran.stderr
+    assert (nameless.exit_code, archless.exit_code) == (ExitCode.USAGE, ExitCode.USAGE)
+    assert 'name the profile of the box this bundle is for' in nameless.stderr
+    assert '--arch is required without a terminal to ask' in archless.stderr
 
 
-def test_no_input_refuses_from_a_terminal_rather_than_asking(cli: Callable[..., Invocation]) -> None:
-    """A wrapper script runs from a terminal, so the TTY gate alone leaves it no way
-    to make a missing flag fail instead of block. `--no-input` is that way."""
-    ran = cli('bundle', 'create', '--no-input', catch_exceptions=True)
-
-    assert ran.exit_code == ExitCode.USAGE
-    assert '--machine is required without a terminal to ask' in ran.stderr
-
-
-def test_a_bundle_that_cannot_be_built_exits_issue(cli: Callable[..., Invocation], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_bundle_that_cannot_be_built_exits_issue(
+    sandbox: Sandbox, cli: Callable[..., Invocation], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Exit 1 is DRIFT — the machine differs from its declaration, which is what
     apply is for and is not a problem worth reporting.
 
@@ -798,7 +779,7 @@ def test_a_bundle_that_cannot_be_built_exits_issue(cli: Callable[..., Invocation
 
     monkeypatch.setattr(create_bundle, 'build', refuse)
 
-    ran = cli('bundle', 'create', '--machine', 'box', '--arch', 'x86_64', catch_exceptions=True)
+    ran = cli('bundle', 'create', '--profile', str(sandbox.profile_path), '--arch', 'x86_64', catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.ISSUE
     assert 'no network' in ran.stderr
@@ -981,7 +962,7 @@ def test_the_probes_are_derived_from_the_declaration_rather_than_listed(sandbox:
     """A declared release adds its own row, the API row that tells a blocked web UI
     apart from a blocked `api.github.com`, and nothing else — the registry rows come
     from the sections that reach one, and `github_releases` reaches neither."""
-    sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+    sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
     sandbox.shadow('curl', REFUSES)
     sandbox.shadow('git', REFUSES)
 
@@ -1019,7 +1000,7 @@ def test_an_asset_row_that_could_not_be_built_is_carried_as_a_reason(
     inferring a second failure from it reports one block as two. The reason is
     carried as data rather than warned about in passing, because a row's absence
     cannot say whether nothing needed probing or the probe could not be made."""
-    sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+    sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
     sandbox.shadow('curl', curl)
     sandbox.shadow('git', REFUSES)
 
@@ -1049,17 +1030,17 @@ def test_the_human_rendering_names_only_what_is_blocked(sandbox: Sandbox, cli: C
     assert f'3 reachable, {BASELINE_PROBES - 3} blocked' in ran.stdout
 
 
-def test_an_unknown_machine_is_reported_rather_than_probed(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """`--machine` measures what a manifest would install, so a name that resolves
-    to nothing is answered before a single request is made.
+def test_a_profile_that_is_not_there_is_reported_rather_than_probed(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+    """`--profile` measures what that profile would install, so a path that holds
+    nothing is answered before a single request is made.
 
-    Exit 2 rather than 3: the name is retryable, and nothing has been learnt about
+    Exit 2 rather than 3: the path is retryable, and nothing has been learnt about
     the machine to report as an Issue.
     """
-    ran = cli('network', 'check', '--machine', 'nosuch', catch_exceptions=True)
+    ran = cli('network', 'check', '--profile', 'nosuch.yml', catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.USAGE
-    assert 'nosuch: has no manifest' in ran.stderr
+    assert 'nosuch.yml' in ran.stderr
 
 
 def test_no_results_file_is_written_unless_output_names_one(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
@@ -1091,7 +1072,7 @@ def test_the_results_file_carries_the_columns_the_firewalled_containers_parse(sa
     assert ran.exit_code == ExitCode.ISSUE
     assert network.RESULTS_HEADER in written
     assert network.LANDED_COLUMN in written
-    assert 'Manifest: box' in written
+    assert 'Machine: box' in written
     assert f'Summary: 0 reachable, {BASELINE_PROBES} blocked' in written
     assert 'NO  | git_clone' in written
 

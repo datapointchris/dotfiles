@@ -74,7 +74,7 @@ class MachineContext(Protocol):
 
     @property
     def machine(self) -> Machine:
-        """The manifest naming what this box is and what it subscribes to."""
+        """The resolved profile: what this box is and what it subscribes to."""
         ...
 
     @property

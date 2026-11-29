@@ -2,9 +2,9 @@
 
 The verbosity pair lives here rather than beside each command group because it is
 the one option every reconciling leaf takes, in all three verbs and under every
-resource. `--machine` and `--json` are declared per module and that is
-fine — they differ in help text and in which leaves want them — but a flag that
-must read identically on twenty leaves is a flag that should have one definition.
+resource. `--profile` lives here for the same reason. `--json` is declared per
+module and that is fine — it differs in help text and in which leaves want it —
+but a flag that must read identically on twenty leaves should have one definition.
 """
 
 from __future__ import annotations
@@ -16,10 +16,8 @@ from typing import Literal
 import typer
 
 from dotfiles import logging
-from dotfiles import machine as machine_declaration
 from dotfiles.output import console
 from dotfiles.output import error
-from dotfiles.session import NoMachine
 from dotfiles.vocabulary import ExitCode
 
 VerboseOption = typer.Option(
@@ -32,6 +30,9 @@ VerboseOption = typer.Option(
     help='Every item examined, and every step; -vv adds the HTTP requests behind them',
 )
 QuietOption = typer.Option(False, '--quiet', '-q', help='The verdict alone, without the per-item evidence')
+ProfileOption = typer.Option(
+    None, '--profile', dir_okay=False, help='The profile to read, in place of ~/.config/dotfiles/profile.yml', show_default=False
+)
 
 
 def limit_option(what: str) -> Any:

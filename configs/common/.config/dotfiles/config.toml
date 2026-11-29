@@ -1,0 +1,34 @@
+# dotfiles — this machine's answers to what install/flags.yml declares and the
+# repo deliberately never carries.
+#
+# Base's copy names no host and no server, so a box that applies base alone
+# stays on its own. An overlay carries its own copy of this file, whole, to name
+# a remote, a schedule or another registry, and its copy replaces this one.
+#
+# A config file rather than a variable, because nothing exported from ~/.env
+# survives into a process that sources no profile.
+#
+# `dotfiles config show` reports what each key resolved to and which rung answered.
+
+repos_registry = "~/.config/repos.json"
+
+# No periodic `dotfiles check`. The run measures upstream, so a timer makes the box
+# call the same hosts on an exact interval for as long as it is powered on, and
+# nothing here asked for that. `dotfiles check` answers on demand.
+#
+# Stated rather than left to the default it matches, so a reader of this file
+# knows what the box does without knowing a compiled-in default.
+[schedule]
+enabled = false
+
+# Each host that this network refuses, by name. An apply takes what an item downloads
+# from one of them out of a staged bundle, and installs everything else from the
+# network as usual. `dotfiles network check` measures the same hosts.
+[network]
+blocked = []
+
+# What a status file published from this box is named after: `named` uses the
+# hostname, and `digest` a blake2b digest of it, so a hostname that identifies the
+# box never leaves it unasked.
+[publishing]
+hostname = "digest"

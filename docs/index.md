@@ -30,11 +30,11 @@ separate decision because it is a long networked run, and it is worth seeing
 `dotfiles plan` first on a machine whose downloads are firewalled — with
 `--offline` or `--cached` there, since a plan measures upstream by default.
 
-The manifest decides what a machine gets. They are in `install/manifests/`, and
-`eza -1 install/manifests/` is the current list — one per machine type, ranging
-from a full workstation to `linux-lxc-server`, which installs only the `core`
-package tier. A manifest names the profiles in `install/profiles/` that carry
-the tools several machines share.
+The profile decides what a machine gets. Each box keeps its own at
+`~/.config/dotfiles/profile.yml`, written by `dotfiles profile init`, and
+`schemas/profile.schema.json` is its contract. A profile names the tool sets in
+`install/tool-sets/` that carry the tools several machines share, and the
+overlays it stacks over base.
 
 There are no manual prerequisites on any platform. The apply sets up Homebrew,
 and writes `ZDOTDIR` into the system zshenv itself, picking `/etc/zsh/zshenv` or

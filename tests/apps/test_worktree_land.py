@@ -34,9 +34,6 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 WORKTREE = REPO / 'apps' / 'common' / 'worktree'
-LINK_HOOK = REPO / 'apps' / 'trust' / 'fleet' / 'link-commit-to-slate-worklog'
-RECORD_HOOK = REPO / 'apps' / 'trust' / 'fleet' / 'record-git-commit'
-HOOK_LIBRARY = REPO / 'configs' / 'trust' / 'fleet' / '.local' / 'shell'
 
 for variable in subprocess.run(['git', 'rev-parse', '--local-env-vars'], capture_output=True, text=True, check=True).stdout.split():
     os.environ.pop(variable, None)
@@ -70,6 +67,28 @@ case "$1 $2" in
 esac
 """
 
+# The contract `worktree` keeps with a box's commit hooks, which an overlay ships:
+# post-commit passes no argument, post-merge passes 0 for a real merge, and neither
+# fires on a fast-forward or under `dotfiles.postMergeAfterPush`. Each commit a
+# hook counts is linked to the session's worklog and gets one git.commit_made line.
+AFTER_A_COMMIT = """#!/usr/bin/env bash
+origin=$(git remote get-url origin 2>/dev/null) || exit 0
+[[ $origin == *:* && $origin != file:* ]] || exit 0
+if (($# > 0)); then
+  [[ $1 == 0 ]] || exit 0
+  [[ $(git config --type=bool --get dotfiles.postMergeAfterPush 2>/dev/null) != true ]] || exit 0
+  [[ $(git reflog -1 --format=%gs HEAD 2>/dev/null) != *': Fast-forward'* ]] || exit 0
+fi
+sha=$(git rev-parse HEAD)
+if [[ -n ${CLAUDE_CODE_SESSION_ID:-} ]]; then
+  worklog=$(slate worklogs current)
+  [[ -z $worklog ]] || slate worklogs link "$worklog" --commit "$sha" --repo "$(basename "$origin" .git)"
+fi
+records=$XDG_STATE_HOME/telemetry/git-commits.jsonl
+mkdir -p "${records%/*}"
+printf '{"vcs.ref.head.revision": "%s", "session.id": "%s"}\\n' "$sha" "${CLAUDE_CODE_SESSION_ID:-}" >>"$records"
+"""
+
 # What happens between `land`'s merge and its push. A positive count in $RACES is
 # another landing reaching main first, made from the peer clone. Under
 # $KILL_GROUP_BEFORE_PUSH the whole run dies: `kill 0` signals the hook's own
@@ -97,7 +116,7 @@ def write_executable(path: Path, text: str) -> None:
 
 
 def hooks_into(hooks: Path) -> None:
-    """The repo's own hook scripts, under the names git runs them at.
+    """A box's commit hooks, as stand-ins, under the names git runs them at.
 
     `core.hooksPath` rather than `hook.<name>.event`, which git only reads from 2.54,
     so the oldest git a box runs fires them as the newest does. The commit-msg hook is
@@ -105,9 +124,8 @@ def hooks_into(hooks: Path) -> None:
     and it notes each subject it was handed in $CHECKED.
     """
     hooks.mkdir()
-    after_a_commit = f'#!/bin/sh\n{shlex.quote(str(LINK_HOOK))} "$@"\nexec {shlex.quote(str(RECORD_HOOK))} "$@"\n'
-    write_executable(hooks / 'post-commit', after_a_commit)
-    write_executable(hooks / 'post-merge', after_a_commit)
+    write_executable(hooks / 'post-commit', AFTER_A_COMMIT)
+    write_executable(hooks / 'post-merge', AFTER_A_COMMIT)
     release = conventional_commits_release()
     write_executable(
         hooks / 'commit-msg',
@@ -260,7 +278,6 @@ def rig(tmp_path: Path) -> Rig:
         'CLAUDE_CODE_SESSION_ID': SESSION,
         'WORKLOG': WORKLOG,
         'LINKS': str(tmp_path / 'links'),
-        'SHELL_DIR': str(HOOK_LIBRARY),
         'CHECKED': str(tmp_path / 'checked'),
         'RACES': str(tmp_path / 'races'),
         'PEER': str(tmp_path / 'peer'),

@@ -7,10 +7,12 @@ that reached in to move it would be testing the patch rather than the code.
 
 The command itself is exercised through `DOTFILES_DIR`, which is the documented
 way to point the whole package at another tree, in a subprocess so that the
-import-time binding happens against it. Every commit those tests pull touches a
-file that is neither deployed nor a dependency, because the repair paths write to
-the machine running the suite. For the same reason each clone starts with a repair
-recorded at the commit it was cloned at: a checkout with none runs both repairs.
+import-time binding happens against it. That subprocess runs a copy of the package
+stamped with the commit its engine was built from, because the suite's own
+editable install names none, and an engine that names no commit is always
+reinstalled. `dotfiles` and `uv` are shadowed by spies in every case, because
+both repairs write to the machine running the suite. Each clone starts with a
+repair recorded at the commit it was cloned at: a checkout with none relinks.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -28,7 +31,9 @@ from relay import executable
 from relay import install_spy
 from relay import recorded
 
+import dotfiles
 from dotfiles import checkout
+from dotfiles import installed_engine
 from dotfiles import paths
 from dotfiles.commands import manage
 from dotfiles.vocabulary import ExitCode
@@ -194,34 +199,41 @@ def test_the_line_names_the_counts_and_its_own_age(ahead: int, behind: int, minu
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_the_dependency_files_are_paths_this_repo_actually_has() -> None:
-    """The bound on editable staleness is a pair of filenames, so a rename would
-    silently disable the venv repair rather than fail."""
-    for name in manage.DEPENDENCY_FILES:
-        assert (paths.REPO_ROOT / name).is_file(), f'{name} no longer exists — the venv would never be rebuilt'
-
-
 def test_the_deployed_prefixes_are_directories_this_repo_actually_has() -> None:
     for prefix in manage.DEPLOYED_PREFIXES:
         assert (paths.REPO_ROOT / prefix).is_dir(), f'{prefix} no longer exists — a pull would never relink'
 
 
-def run_update(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def engine_built_from(repo: Path, built_from: str) -> Path:
+    """A copy of this package stamped with `built_from`, as `uv tool install` leaves an engine built from that commit."""
+    engine = repo.parent / 'engine'
+    shutil.rmtree(engine, ignore_errors=True)
+    shutil.copytree(Path(dotfiles.__file__).parent, engine / 'dotfiles', ignore=shutil.ignore_patterns('__pycache__'))
+    (engine / 'dotfiles' / installed_engine.STAMP).write_text(f'{built_from}\n')
+    return engine
+
+
+def run_update(repo: Path, *args: str, built_from: str = '') -> subprocess.CompletedProcess[str]:
     """The command in a subprocess, pointed at `repo` by the one variable that
-    can move the repo root — it is read at import, so an in-process test cannot."""
-    return subprocess.run(
-        [sys.executable, '-m', 'dotfiles.main', 'update', *args],
-        check=False,
-        capture_output=True,
-        text=True,
-        env={**os.environ, 'DOTFILES_DIR': str(repo), 'XDG_STATE_HOME': str(repo.parent / 'state')},
-    )
+    can move the repo root — it is read at import, so an in-process test cannot.
+
+    `built_from` names the commit the running engine was built from. Left empty, the
+    engine names none, as an editable install does.
+    """
+    env = {**os.environ, 'DOTFILES_DIR': str(repo), 'XDG_STATE_HOME': str(repo.parent / 'state')}
+    if built_from:
+        env['PYTHONPATH'] = str(engine_built_from(repo, built_from))
+    return subprocess.run([sys.executable, '-m', 'dotfiles.main', 'update', *args], check=False, capture_output=True, text=True, env=env)
+
+
+def head(repo: Path) -> str:
+    return git(repo, 'rev-parse', 'HEAD')
 
 
 def test_update_pulls_and_names_what_came_in(clone: Path, remote: Path) -> None:
     commit(remote, 'second.md', 'second\n')
 
-    result = run_update(clone)
+    result = run_update(clone, built_from=head(remote))
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
     assert 'add second.md' in result.stdout
@@ -229,7 +241,7 @@ def test_update_pulls_and_names_what_came_in(clone: Path, remote: Path) -> None:
 
 
 def test_update_on_a_current_checkout_says_so_and_pulls_nothing(clone: Path) -> None:
-    result = run_update(clone)
+    result = run_update(clone, built_from=head(clone))
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
     assert 'dotfiles is up to date' in result.stderr
@@ -265,19 +277,21 @@ def test_update_check_reports_the_position_without_pulling(clone: Path, remote: 
 # ─────────────────────────────────────────────────────────────────────────────
 # The two repairs, which is the half of `update` that changes the machine
 #
-# Both shell out, and both were unreached: every pull above touches a file that
-# is neither deployed nor a dependency, precisely so the repairs stay asleep. A
-# spy first on PATH is what lets them run — and `uv tool install --reinstall`
-# deletes and recreates the virtualenv this suite is running from, so the
+# Both shell out. A spy first on PATH is what lets them run — and `uv tool
+# install --reinstall` replaces the tool this suite may be running from, so the
 # assertion that the spy recorded the call is also the proof the real one did
 # not. `tests/conftest.py`'s `INSTALLING` guard cannot reach here: it patches
 # `subprocess` in this process, and the command under test is a child.
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def repairs(fake_bin: Path, tmp_path: Path) -> Path:
-    """`dotfiles` and `uv` shadowed by recording spies, and the file they write to."""
+    """`dotfiles` and `uv` shadowed by recording spies, and the file they write to.
+
+    Autouse, because a case that forgot it would run the real reinstall. A case
+    with a spy of its own writes it over this one.
+    """
     record = tmp_path / 'repairs.jsonl'
     install_spy(fake_bin, record, name='dotfiles')
     install_spy(fake_bin, record, name='uv')
@@ -296,7 +310,7 @@ def test_a_pull_touching_a_deployed_file_rebuilds_the_symlinks(clone: Path, remo
     longer exists, and nothing else notices until the program that reads it fails."""
     deployed_commit(remote)
 
-    result = run_update(clone)
+    result = run_update(clone, built_from=head(remote))
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
     assert recorded(repairs) == [['symlinks', 'apply']]
@@ -307,22 +321,35 @@ def test_a_pull_touching_nothing_deployed_leaves_the_symlinks_alone(clone: Path,
     from one that runs when it should."""
     commit(remote, 'notes.md', 'prose\n')
 
-    result = run_update(clone)
+    result = run_update(clone, built_from=head(remote))
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
     assert recorded(repairs) == []
 
 
-def test_a_pull_changing_the_dependency_set_reinstalls_the_tool_venv(clone: Path, remote: Path, repairs: Path) -> None:
-    """Code changes never stale an editable install — uv points at the working
-    tree. The dependency set is resolved once, so these two files are the whole
-    of what a rebuild can be needed for."""
-    commit(remote, 'pyproject.toml', '[project]\nname = "x"\n')
+def test_a_pull_past_the_engine_s_commit_reinstalls_it_from_a_copy_of_the_new_one(clone: Path, remote: Path, repairs: Path) -> None:
+    """The engine is a copy rather than editable, so every commit it was not built
+    from needs a rebuild. It installs from an export of the commit, never from the
+    checkout, so an edit nobody committed never reaches the engine."""
+    built_from = head(clone)
+    commit(remote, 'notes.md', 'prose\n')
 
+    result = run_update(clone, built_from=built_from)
+
+    assert result.returncode == ExitCode.CONVERGED, result.stderr
+    [install] = recorded(repairs)
+    assert install[:3] == ['tool', 'install', '--reinstall']
+    assert Path(install[-1]) != clone
+    assert 'the engine was built from' in result.stderr
+
+
+def test_an_engine_that_names_no_commit_is_reinstalled_as_a_copy(clone: Path, repairs: Path) -> None:
+    """An editable install names no commit, and this is how a box leaves one."""
     result = run_update(clone)
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
-    assert recorded(repairs) == [['tool', 'install', '--reinstall', '--editable', str(clone)]]
+    assert [call[:3] for call in recorded(repairs)] == [['tool', 'install', '--reinstall']]
+    assert 'the engine is not a build of this checkout' in result.stderr
 
 
 def test_both_repairs_run_in_the_order_the_venv_rebuild_demands(clone: Path, remote: Path, repairs: Path) -> None:
@@ -334,7 +361,7 @@ def test_both_repairs_run_in_the_order_the_venv_rebuild_demands(clone: Path, rem
     git(remote, 'add', 'configs', 'uv.lock')
     git(remote, 'commit', '-m', 'change both')
 
-    result = run_update(clone)
+    result = run_update(clone, built_from=head(clone))
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
     assert [call[0] for call in recorded(repairs)] == ['export', 'tool', 'symlinks']
@@ -345,12 +372,12 @@ def test_a_failed_venv_rebuild_exits_issue_rather_than_reporting_success(clone: 
     caller gets — and it is chosen from the reinstall rather than from the pull."""
     record = tmp_path / 'failed.jsonl'
     install_spy(fake_bin, record, name='uv', code=1)
-    commit(remote, 'pyproject.toml', '[project]\nname = "x"\n')
+    commit(remote, 'notes.md', 'prose\n')
 
-    result = run_update(clone)
+    result = run_update(clone, built_from=head(clone))
 
     assert result.returncode == ExitCode.ISSUE
-    assert recorded(record) == [['tool', 'install', '--reinstall', '--editable', str(clone)]]
+    assert [call[:3] for call in recorded(record)] == [['tool', 'install', '--reinstall']]
 
 
 LOCKING_UV = """#!{python}
@@ -377,13 +404,13 @@ def test_a_rebuilt_venv_is_held_to_the_lock_the_pull_brought(clone: Path, remote
     locking_uv(fake_bin, record, 'typer==0.20.0\nhelper @ git+https://example.invalid/helper@abc123\n')
     commit(remote, 'uv.lock', 'version = 1\n')
 
-    result = run_update(clone)
+    result = run_update(clone, built_from=head(clone))
     export, install = recorded(record)
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
     assert export['argv'][0] == 'export'
     assert install['argv'][:3] == ['tool', 'install', '--reinstall']
-    assert install['argv'][-2:] == ['--editable', str(clone)]
+    assert '--editable' not in install['argv']
     assert install['held'] == {'--constraints': 'typer==0.20.0\n', '--overrides': 'helper @ git+https://example.invalid/helper@abc123\n'}
 
 
@@ -393,7 +420,7 @@ def test_a_lock_uv_will_not_export_leaves_the_venv_alone(clone: Path, remote: Pa
     locking_uv(fake_bin, record, '', export_exits=2)
     commit(remote, 'uv.lock', 'version = 99\n')
 
-    result = run_update(clone)
+    result = run_update(clone, built_from=head(clone))
 
     assert result.returncode == ExitCode.ISSUE
     assert [call['argv'][0] for call in recorded(record)] == ['export']
@@ -405,8 +432,8 @@ def test_a_commit_pulled_by_something_else_is_repaired_by_the_next_update(clone:
     deployed_commit(remote)
     git(clone, 'pull', '--quiet', '--ff-only')
 
-    first = run_update(clone)
-    second = run_update(clone)
+    first = run_update(clone, built_from=head(clone))
+    second = run_update(clone, built_from=head(clone))
 
     assert first.returncode == ExitCode.CONVERGED, first.stderr
     assert 'change configs/common/.config/x.conf' in first.stdout
@@ -424,7 +451,7 @@ def test_a_commit_pulled_by_something_else_is_repaired_by_the_next_update(clone:
     ],
     ids=['absent', 'another-checkout', 'unknown-commit', 'malformed'],
 )
-def test_a_checkout_with_no_usable_record_runs_both_repairs_and_records_them(
+def test_a_checkout_with_no_usable_record_relinks_and_records_it(
     clone: Path, repairs: Path, record: dict[str, str] | list[str] | None
 ) -> None:
     head = git(clone, 'rev-parse', 'HEAD')
@@ -437,10 +464,10 @@ def test_a_checkout_with_no_usable_record_runs_both_repairs_and_records_them(
             }
         repair_record(clone).write_text(json.dumps(record))
 
-    result = run_update(clone)
+    result = run_update(clone, built_from=head)
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
-    assert [call[0] for call in recorded(repairs)] == ['tool', 'symlinks']
+    assert [call[0] for call in recorded(repairs)] == ['symlinks']
     assert json.loads(repair_record(clone).read_text()) == {'checkout': str(clone.resolve()), 'commit': head}
 
 
@@ -449,9 +476,9 @@ def test_a_failed_relink_is_not_recorded_so_the_next_update_retries_it(clone: Pa
     install_spy(fake_bin, failing, name='dotfiles', code=1)
     deployed_commit(remote)
 
-    failed = run_update(clone)
+    failed = run_update(clone, built_from=head(remote))
     install_spy(fake_bin, passing, name='dotfiles')
-    retried = run_update(clone)
+    retried = run_update(clone, built_from=head(remote))
 
     assert failed.returncode == ExitCode.ISSUE
     assert 'not recorded' in failed.stderr

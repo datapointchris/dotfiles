@@ -27,7 +27,7 @@ nothing else uses, an archive format nothing else uses. Read them side by side i
 
 The half-measure is what was actually paid for. `binary_pattern` and `install_dir`
 rode along on nearly every entry in this section while no reader gated on either,
-and both drifted into naming assets that did not exist. `dotfiles machines check`
+and both drifted into naming assets that did not exist. `dotfiles tool-sets check`
 rejects them here for that reason: a field that only looks like configuration
 reads as authoritative to whoever edits the file next.
 

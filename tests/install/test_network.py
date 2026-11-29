@@ -13,6 +13,8 @@ import socket
 import subprocess
 
 import pytest
+from resolved_profiles import desk
+from resolved_profiles import resolved
 
 from dotfiles import catalog
 from dotfiles import coordinates
@@ -23,11 +25,10 @@ from dotfiles import resolve
 from dotfiles.providers import toolchain
 from dotfiles.providers.custom import Reach
 
-WSL = 'wsl-work-workstation'
-ARCHLINUX = 'archlinux-personal-workstation'
-
-
-LXC = 'linux-lxc-server'
+WSL = desk('wsl')
+ARCHLINUX = desk('archlinux')
+BARE = resolved('linux')
+"""A box that names no tool set, so no registry has anything to install for it."""
 
 REACH_COLUMN = 4
 """Indexed rather than taken from the end: LANDED follows it, and only where a row
@@ -35,32 +36,32 @@ redirected — so `[-1]` reads REACH on most rows and something else on the thre
 that matter."""
 
 
-def probes_for(name: str) -> tuple[network.Probe, ...]:
-    return network.derive(machines.load(name)).probes
+def probes_for(box: machines.Machine) -> tuple[network.Probe, ...]:
+    return network.derive(box).probes
 
 
 def rendered_rows(measurement: network.Measurement) -> list[list[str]]:
-    written = network.render(machines.load(WSL), measurement, when='w', system='s')
+    written = network.render(WSL, measurement, when='w', system='s')
     return [[cell.strip() for cell in line.split('|')] for line in written.splitlines() if line.split('|')[0].strip() in {'YES', 'NO'}]
 
 
 def test_two_machines_are_probed_differently() -> None:
-    """The point of deriving: a manifest that installs more is probed for more.
+    """The point of deriving: a profile that installs more is probed for more.
 
-    Equal counts would mean the manifest was not consulted and every machine was
+    Equal counts would mean the profile was not consulted and every machine was
     being measured against one list.
     """
-    assert len(probes_for(ARCHLINUX)) > len(probes_for(WSL))
+    assert len(probes_for(WSL)) > len(probes_for(BARE))
 
 
 def test_every_probed_tool_is_one_the_machine_declares() -> None:
     """A NO has to name something this machine would really have failed to get.
 
-    The inverse of the drift above: probing a tool the manifest does not subscribe
+    The inverse of the drift above: probing a tool the profile does not subscribe
     to reports a block that costs this machine nothing, and a result nobody can act
     on is one nobody reads.
     """
-    plan = resolve.resolve(catalog.load(), machines.load(WSL))
+    plan = resolve.resolve(catalog.load(), WSL)
     declared = {item.entry.name for item in plan.items if item.entry is not None}
 
     named = {probe.name for probe in probes_for(WSL) if probe.section in {'github_release', 'custom_installer'}}
@@ -78,19 +79,19 @@ def test_a_registry_is_probed_once_however_many_sections_reach_it() -> None:
 
 
 def test_a_registry_nothing_installs_from_is_not_probed() -> None:
-    """Both directions, against two manifests that genuinely differ.
+    """Both directions, against two profiles that genuinely differ.
 
-    `linux-lxc-server` declares no npm globals and `wsl-work-workstation` declares
-    eleven, so the branch this is named for actually executes. Asserting
-    `probed == declared` against one manifest that declares some passes with both
-    sides True and never runs the not-probed case at all.
+    A bare box declares no npm globals and a desk declares several, so the branch
+    this is named for actually executes. Asserting `probed == declared` against
+    one profile that declares some passes with both sides True and never runs the
+    not-probed case at all.
 
     It matters because a machine with nothing to lose to a blocked registry should
     not be told it is blocked — that is what would send someone bundling tools for
     nothing.
     """
     assert any(probe.name == 'registry.npmjs.org' for probe in probes_for(WSL))
-    assert not any(probe.name == 'registry.npmjs.org' for probe in probes_for(LXC))
+    assert not any(probe.name == 'registry.npmjs.org' for probe in probes_for(BARE))
 
 
 def test_a_clone_is_probed_as_a_clone() -> None:
@@ -136,7 +137,7 @@ def test_the_runtime_urls_are_the_installers_own() -> None:
     written and the probe cannot measure a URL no install would use."""
     targets = {probe.target for probe in probes_for(WSL) if probe.section == 'language_manager'}
 
-    uv = toolchain.uv_archive_url(toolchain.pinned_uv(), coordinates.target_for(machines.load(WSL).coordinates))
+    uv = toolchain.uv_archive_url(toolchain.pinned_uv(), coordinates.target_for(WSL.coordinates))
     assert targets == {uv, toolchain.GO_VERSION_URL, toolchain.RUSTUP_URL}
 
 
@@ -145,7 +146,7 @@ def test_the_results_file_keeps_its_column_layout() -> None:
     so the columns are the format and not a presentation choice. Pinned here rather
     than left to whoever next edits `render`, since the two runs being compared are
     usually weeks apart and a silent reshuffle makes the diff unreadable."""
-    machine = machines.load(WSL)
+    machine = WSL
     measurement = network.Measurement(
         (
             network.ProbeResult(network.Probe('registry', 'crates.io', 'https://crates.io/api/v1/crates/bat'), True),
@@ -178,29 +179,29 @@ def test_the_recorded_reach_survives_the_file() -> None:
     cloned = network.Probe('custom_installer', 'theme', 'https://github.com/datapointchris/theme.git', Reach.CLONE)
     measurement = network.Measurement((network.ProbeResult(cloned, True),), ())
 
-    written = network.render(machines.load(WSL), measurement, when='w', system='s')
+    written = network.render(WSL, measurement, when='w', system='s')
     row = next(line for line in written.splitlines() if line.startswith('YES'))
 
     assert row.split('|')[REACH_COLUMN].strip() == 'clone'
     assert not row.split('|')[1].strip().endswith('clone'), 'the section cannot answer it, which is the point'
 
 
-def test_the_results_file_names_the_manifest_and_no_account() -> None:
-    """The one machine this file ever measures is behind an employer's firewall,
-    and the file is committed.
+def test_the_results_file_names_the_machine_and_no_account() -> None:
+    """The machine this file measures sits behind a managed firewall, and the file
+    may be shared.
 
     `socket.gethostname()` is an asset tag there and `getpass.getuser()` is a work
     account, so both are refused a way in — the render takes neither. Paired with
     the positive fact, because a render that returned nothing at all would satisfy
-    a `not in` on its own: the manifest is named, which is what a reader actually
+    a `not in` on its own: the machine is named, which is what a reader actually
     needs to interpret a row.
     """
     measurement = network.Measurement((network.ProbeResult(network.Probe('go_tool', 'task', 'https://proxy.golang.org'), True),), ())
 
-    written = network.render(machines.load(WSL), measurement, when='w', system='s')
+    written = network.render(WSL, measurement, when='w', system='s')
     header = written.split('Summary:')[0]
 
-    assert f'Manifest: {WSL}' in header
+    assert f'Machine: {WSL.name}' in header
     assert socket.gethostname() not in written
     assert getpass.getuser() not in written
     assert not any(line.startswith(('Host:', 'User:')) for line in written.splitlines())
@@ -312,7 +313,7 @@ def test_an_installer_with_nothing_to_probe_is_named_rather_than_dropped(monkeyp
     """
     monkeypatch.setattr(network.custom, 'sources', lambda entry, target: ())
 
-    derived = network.derive(machines.load('macos-personal-workstation'))
+    derived = network.derive(desk('macos'))
 
     assert derived.unprobed
     assert all('installs from nothing' in reason for reason in derived.unprobed)
@@ -325,7 +326,7 @@ def test_a_repo_pinning_no_uv_names_the_uv_release_as_unprobed(monkeypatch: pyte
 
     monkeypatch.setattr(toolchain, 'pinned_uv', unpinned)
 
-    derived = network.derive(machines.load(WSL))
+    derived = network.derive(WSL)
 
     assert 'uv release: carries no uv-pre-commit hook' in derived.unprobed
     assert not any(probe.name == 'uv release' for probe in derived.probes)
@@ -336,6 +337,6 @@ def test_the_summary_counts_what_the_rows_say() -> None:
     with the table under it."""
     verdicts = tuple(network.ProbeResult(network.Probe('registry', str(index), f'https://h/{index}'), index % 2 == 0) for index in range(5))
 
-    written = network.render(machines.load(WSL), network.Measurement(verdicts, ()), when='w', system='s')
+    written = network.render(WSL, network.Measurement(verdicts, ()), when='w', system='s')
 
     assert 'Summary: 3 reachable, 2 blocked' in written

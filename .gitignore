@@ -121,3 +121,4 @@ test-wsl-network-restricted.log
 # Build artifacts are now managed by local .gitignore files in each Go project
 # Claude Code metrics (track docs, ignore data)
 .claude/metrics/*.jsonl
+/src/dotfiles/built_from.txt

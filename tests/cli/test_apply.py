@@ -18,6 +18,8 @@ from itertools import chain
 from pathlib import Path
 
 import pytest
+import yaml
+from resolved_profiles import resolved
 
 from dotfiles import catalog
 from dotfiles import coordinates
@@ -27,6 +29,7 @@ from dotfiles import machine as machines
 from dotfiles import offline_bundle
 from dotfiles import output
 from dotfiles import paths
+from dotfiles import profile as profiles
 from dotfiles import reconcile
 from dotfiles import registry
 from dotfiles import resolve
@@ -51,8 +54,25 @@ from dotfiles.resources import Verdict
 from dotfiles.runs import Timing
 from dotfiles.vocabulary import ExitCode
 
-MACHINE = 'linux-lxc-server'
+MACHINE = 'box'
+"""The machine the suite's default profile names: a linux box that declares nothing."""
+
 LINUX = coordinates.PLATFORM_BUNDLES['linux']
+WINDOWS = {'package_manager': 'winget', 'os_family': 'windows', 'display_stack': 'none', 'virtualization': 'none'}
+DESK = {'system_packages': True, 'tool_sets': ['software-development']}
+
+PROFILES: dict[str, dict] = {
+    'archlinux-desk': {'platform': 'archlinux', **DESK},
+    'macos-desk': {'platform': 'macos', **DESK},
+    'wsl-desk': {'platform': 'wsl', **DESK},
+    'windows-box': {'platform': WINDOWS, 'winget_packages': [entry.name for entry in catalog.load().section('winget_packages')]},
+    'linux-box': {'platform': 'linux'},
+}
+"""A box of each shape a profile can take, stated here because base holds no box's profile."""
+
+
+def box(name: str) -> machines.Machine:
+    return resolved(machine=name, **PROFILES[name])
 
 
 def busiest_owner() -> str:
@@ -105,7 +125,7 @@ def quiet(monkeypatch: pytest.MonkeyPatch) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize('name', machines.names())
+@pytest.mark.parametrize('name', sorted(PROFILES))
 def test_every_provider_with_work_reaches_the_walk(name: str) -> None:
     """The property the registry was there to supply, asserted against the registry.
 
@@ -115,7 +135,7 @@ def test_every_provider_with_work_reaches_the_walk(name: str) -> None:
     phase at all and `dotfiles apply` never once ran it. A whole-plan walk cannot
     reproduce that, because there is nothing to leave a provider out of.
     """
-    plan = resolve.resolve(catalog.load(), machines.load(name))
+    plan = resolve.resolve(catalog.load(), box(name))
     covered = engine.Selection.everything()
 
     for provider in {item.provider for item in plan.items}:
@@ -152,17 +172,17 @@ def test_selecting_one_provider_keeps_its_resource_and_drops_its_neighbors() -> 
     assert selection.providers == frozenset({'ghrelease'})
 
 
-@pytest.mark.parametrize('name', machines.names())
+@pytest.mark.parametrize('name', sorted(PROFILES))
 def test_owner_narrowing_leaves_only_providers_with_something_to_install(name: str) -> None:
     """`--owner` narrows the plan rather than the selection, because ownership is
     a fact about the entries rather than about the walk."""
-    plan = resolve.resolve(catalog.load(), machines.load(name), owner=OWNER)
+    plan = resolve.resolve(catalog.load(), box(name), owner=OWNER)
 
     assert all(registry.named(provider) is not None for provider in plan.providers)
     assert plan.providers <= {provider.name for provider in registry.PROVIDERS}
 
 
-@pytest.mark.parametrize('name', machines.names())
+@pytest.mark.parametrize('name', sorted(PROFILES))
 def test_owner_narrowing_reaches_the_walk_and_not_only_the_plan(name: str) -> None:
     """`symlinks`, `env`, `identity` and `auth` have no provider, so `ownable` never
     reaches them and an owner-narrowed *plan* leaves every one of them intact.
@@ -173,7 +193,7 @@ def test_owner_narrowing_reaches_the_walk_and_not_only_the_plan(name: str) -> No
     `providers` tuple was empty and had no phase for the other two at all, so
     every part of this arrived with the walk.
     """
-    plan = resolve.resolve(catalog.load(), machines.load(name), owner=OWNER)
+    plan = resolve.resolve(catalog.load(), box(name), owner=OWNER)
     narrowed = engine.Selection.everything().narrowed_to(plan.providers)
 
     assert 'symlinks' not in narrowed.resources
@@ -186,7 +206,7 @@ def test_owner_narrowing_reaches_the_walk_and_not_only_the_plan(name: str) -> No
 def test_owner_narrowing_composes_with_skip() -> None:
     """Two narrowings intersect rather than one replacing the other: `--skip` says
     which addresses to leave alone and `--owner` says whose entries are wanted."""
-    plan = resolve.resolve(catalog.load(), machines.load(MACHINE), owner=OWNER)
+    plan = resolve.resolve(catalog.load(), box('linux-box'), owner=OWNER)
     narrowed = engine.Selection.excluding(('packages',)).narrowed_to(plan.providers)
 
     assert 'packages' not in narrowed.resources
@@ -200,7 +220,7 @@ def test_owner_narrowing_keeps_the_ceiling_it_was_handed() -> None:
     direction: `apply --owner X --through Y` would honor the owner and then
     converge the whole machine.
     """
-    plan = resolve.resolve(catalog.load(), machines.load(MACHINE), owner=OWNER)
+    plan = resolve.resolve(catalog.load(), box('linux-box'), owner=OWNER)
     narrowed = engine.Selection.everything().capped_at(Stage.TOOLS).narrowed_to(plan.providers)
 
     assert narrowed.through is Stage.TOOLS
@@ -210,8 +230,6 @@ def test_an_owner_with_nothing_here_plans_nothing(quiet: None, monkeypatch: pyte
     """A stranger's name must refuse rather than converge: reporting success for a
     run that covered nothing is the failure the old empty-selection check caught.
     """
-    monkeypatch.setenv('MACHINE', MACHINE)
-
     assert reconcile.apply_machine(engine.Selection.everything(), owner='nobody-at-all') is ExitCode.USAGE
 
 
@@ -277,7 +295,6 @@ def done(item: str, status: OutcomeStatus = OutcomeStatus.DONE) -> Event:
 
 
 def walked(monkeypatch: pytest.MonkeyPatch, walk: Walk) -> Walk:
-    monkeypatch.setenv('MACHINE', MACHINE)
     monkeypatch.setattr(engine, 'assess', walk.assess)
     monkeypatch.setattr(engine, 'execute', walk.execute)
     monkeypatch.setattr(engine, 'remeasure', walk.remeasure)
@@ -345,7 +362,6 @@ def test_a_group_is_announced_before_it_runs_rather_than_after(quiet: None, monk
         announced.append(f'acted:{planned[0].item}')
         return iter((done(planned[0].item),))
 
-    monkeypatch.setenv('MACHINE', MACHINE)
     monkeypatch.setattr(engine, 'assess', lambda *args, **kwargs: iter((drift('ripgrep'),)))
     monkeypatch.setattr(engine, 'execute', acting)
     monkeypatch.setattr(engine, 'remeasure', lambda *args: [])
@@ -533,7 +549,7 @@ appearing here has to be argued for in writing beside the reason it needs one.
 """
 
 
-@pytest.mark.parametrize('name', machines.names())
+@pytest.mark.parametrize('name', sorted(PROFILES))
 def test_no_part_of_a_run_hands_work_to_a_shell(name: str, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     """The property the whole conversion is for, asserted by running the verb.
 
@@ -554,7 +570,7 @@ def test_no_part_of_a_run_hands_work_to_a_shell(name: str, monkeypatch: pytest.M
         return Completed(argv, 0, '')
 
     monkeypatch.setenv('HOME', str(tmp_path))
-    monkeypatch.setenv('MACHINE', name)
+    profiles.default_path().write_text(yaml.safe_dump({'schema_version': profiles.SCHEMA_VERSION, 'machine': name, **PROFILES[name]}))
     monkeypatch.setattr('dotfiles.checkout.report_stray_branch', lambda: None)
     monkeypatch.setattr(sinks, 'keep', lambda *args, **kwargs: None)
 
@@ -594,39 +610,10 @@ def test_a_machine_declaring_coordinates_still_has_a_label() -> None:
     `platform:` key to read a label from. Derived, it lands on the pacman answer —
     which is what a fused PLATFORM string had no row for.
     """
-    arch_on_wsl = dc.replace(coordinates.PLATFORM_BUNDLES['archlinux'], host=coordinates.Host.WSL)
+    arch_on_wsl = dc.replace(coordinates.PLATFORM_BUNDLES['archlinux'], virtualization=coordinates.Virtualization.WSL)
 
     assert coordinates.platform_label(arch_on_wsl) == 'archlinux'
-    assert machines.load(MACHINE).platform_label == coordinates.platform_label(LINUX)
-
-
-def test_the_machine_is_read_from_the_env_file_when_the_environment_is_bare(
-    quiet: None,
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`Session.resolve` reads `~/.env` as well as the environment, for a reason it
-    states: a systemd user timer, a launchd agent, `docker exec` and cron inherit
-    none. `apply` had a second resolver that never learned it, so `dotfiles apply`
-    with no `--machine` failed with "MACHINE is not set" on a machine whose
-    `~/.env` said exactly what it was — found by the e2e idempotence assertion,
-    which is a bare `docker exec`. There is one resolver now.
-    """
-    monkeypatch.delenv('MACHINE', raising=False)
-    monkeypatch.setenv('HOME', str(tmp_path))
-    (tmp_path / '.env').write_text(f'MACHINE={MACHINE}\n')
-    walk = walked(monkeypatch, Walk(drift('ripgrep'), outcomes=(done('ripgrep'),)))
-    monkeypatch.delenv('MACHINE', raising=False)
-
-    assert reconcile.apply_machine(engine.Selection.everything()) is ExitCode.CONVERGED
-    assert walk.acted, 'it resolved the machine but never reached the walk'
-
-
-def test_a_machine_named_nowhere_at_all_is_a_usage_error(quiet: None, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv('MACHINE', raising=False)
-    monkeypatch.setenv('HOME', str(tmp_path))
-
-    assert reconcile.apply_machine(engine.Selection.everything()) is ExitCode.USAGE
+    assert box('linux-box').platform_label == coordinates.platform_label(LINUX)
 
 
 def test_the_declaration_is_read_once_however_much_a_run_asks_of_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -634,7 +621,7 @@ def test_the_declaration_is_read_once_however_much_a_run_asks_of_it(monkeypatch:
 
     The seventeen phases each held a `Session` that was a plain property, so one
     `apply --owner` parsed the 258-entry packages.yml seven times and resolved
-    seven manifests. There is one `Session` per run now and nothing left to get
+    the machine seven times. There is one `Session` per run now and nothing left to get
     this wrong.
     """
     reads = {'catalog': 0, 'machine': 0}
@@ -647,7 +634,7 @@ def test_the_declaration_is_read_once_however_much_a_run_asks_of_it(monkeypatch:
 
         monkeypatch.setattr(module, name, counted)
 
-    session = reconcile.Session.resolve(MACHINE, owner=OWNER)
+    session = reconcile.Session.resolve(owner=OWNER)
     for _ in range(len(registry.PROVIDERS)):
         _ = session.plan
 
@@ -872,7 +859,7 @@ GATING = [
     ('github_releases', ('symlinks',), False, 'and not one aimed only at symlinks'),
     ('symlinks', ('symlinks',), True, 'a collision stops the run that would deploy it'),
     ('symlinks', ('packages',), False, 'and not one aimed only at packages'),
-    ('manifest', ('symlinks',), True, 'a manifest nothing can load stops everything'),
+    ('tool-set', ('symlinks',), True, 'a tool set nothing can load stops everything'),
 ]
 
 
@@ -886,7 +873,7 @@ def test_a_declaration_error_stops_the_runs_it_concerns(section: str, resources:
     is the thing that is never wanted.
 
     A `packages.yml` fault carries that file's *section* rather than a resource
-    name, and the map between them is read off `registry.PROVIDERS`. `manifest`
+    name, and the map between them is read off `registry.PROVIDERS`. `tool-set`
     maps to neither, and gates every run because it was traced to no resource
     rather than to all of them.
     """
@@ -901,7 +888,7 @@ def test_every_gated_section_is_one_something_really_emits() -> None:
     """Guards the table above: a section nothing produces would pass vacuously and
     say nothing about the rule."""
     emitted = {section for section, _ in ((p.section, p.resource) for p in registry.PROVIDERS if p.section)}
-    emitted |= {'manifest', 'gitconfig', 'registry', 'auth', 'symlinks'}
+    emitted |= {'tool-set', 'config', 'gitconfig', 'registry', 'auth', 'symlinks'}
 
     assert {case[0] for case in GATING} <= emitted
 
@@ -1002,7 +989,7 @@ class TestWhatANarrowedRunMatched:
     def test_a_row_with_no_detail_is_named_without_a_trailing_space(self) -> None:
         """An `Examined` detail is optional, and a bare item is still the answer to
         what the run looked at."""
-        planned = [Event('env', Summary('matches the manifest', examined=(Examined('~/.env'),)))]
+        planned = [Event('env', Summary('matches the profile', examined=(Examined('~/.env'),)))]
 
         assert reconcile.matched_under_entries(planned, frozenset({'anything'})) == ('~/.env',)
 
@@ -1065,7 +1052,7 @@ class TestTheDeclarationGate:
     @pytest.fixture(autouse=True)
     def broken_declaration(self, monkeypatch: pytest.MonkeyPatch) -> None:
         finding = validate.Finding('github_releases', validate.Severity.ERROR, 'lazygit names no asset')
-        monkeypatch.setattr(validate, 'declaration', lambda: (finding,))
+        monkeypatch.setattr(validate, 'declaration', lambda *_args, **_kwargs: (finding,))
 
     def test_it_closes_on_the_verdict_the_row_already_carried(
         self, quiet: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
@@ -1077,9 +1064,9 @@ class TestTheDeclarationGate:
 
         code = reconcile.apply_machine(engine.Selection.everything())
 
-        written = capsys.readouterr().err
+        written = ' '.join(capsys.readouterr().err.split())
         assert code is ExitCode.ISSUE
-        assert 'machines' in written
+        assert 'profile' in written
         assert 'lazygit names no asset' in written
         assert 'nothing safe to apply' in written
 

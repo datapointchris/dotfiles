@@ -39,6 +39,7 @@ from dotfiles import create_bundle
 from dotfiles import engine
 from dotfiles import offline_bundle
 from dotfiles import output
+from dotfiles import profile as profiles
 from dotfiles import reconcile
 from dotfiles import registry
 from dotfiles import remote
@@ -975,9 +976,9 @@ def rendered_lines(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     reconcile.report_untouched([declined], [blind])
     untouched = buffer.getvalue()
 
-    monkeypatch.setattr(validate, 'declaration', lambda: (fatal,))
+    monkeypatch.setattr(validate, 'declaration', lambda *_args, **_kwargs: (fatal,))
     monkeypatch.setattr(reconcile.checkout, 'report_stray_branch', lambda: None)
-    reconcile.apply_machine(engine.Selection.everything(), 'archlinux')
+    reconcile.apply_machine(engine.Selection.everything(), profiles.default_path())
     gated = buffer.getvalue().removeprefix(untouched)
 
     return {

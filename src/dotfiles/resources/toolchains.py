@@ -104,6 +104,9 @@ class Observed:
     machine that already had Go, the setting was never written and nothing looked.
     """
 
+    module_env_wanted: str = ''
+    """What `GONOSUMDB` should be: `toolchain.gonosumdb` over the catalog's Go rows."""
+
     examined: tuple[Examined, ...] = ()
     """Every runtime that answered, keyed by the plan address `diff` uses.
 
@@ -194,6 +197,7 @@ class ToolchainsResource:
             uv_awaits_bundle=awaits,
             python_pin=toolchain.pinned_python() if UV_RUNTIME in reported else None,
             module_env=module_env,
+            module_env_wanted=toolchain.gonosumdb(session.catalog),
             examined=tuple(examined),
         )
 
@@ -254,7 +258,7 @@ class ToolchainsResource:
                     )
                 )
 
-        if observed.module_env is not None and observed.module_env != toolchain.GONOSUMDB:
+        if observed.module_env is not None and observed.module_env != observed.module_env_wanted:
             changes.append(
                 Change(
                     NAME,
@@ -263,7 +267,7 @@ class ToolchainsResource:
                     Verdict.STALE,
                     repair=Repair.AUTOMATIC,
                     detail=f'{GONOSUMDB_VAR} is {observed.module_env or "unset"}, so a private module in the namespace will not verify',
-                    advice=f'`go env -w {GONOSUMDB_VAR}={toolchain.GONOSUMDB}`, which an apply does for you',
+                    advice=f'`go env -w {GONOSUMDB_VAR}={observed.module_env_wanted}`, which an apply does for you',
                     observed=observed.module_env,
                 )
             )
@@ -289,7 +293,7 @@ class ToolchainsResource:
         `registry.install` cannot answer for.
         """
         if change.item == GO_ENV_ITEM:
-            return Outcome.from_result(change, toolchain.set_go_env())
+            return Outcome.from_result(change, toolchain.set_go_env(toolchain.gonosumdb(session.catalog)))
         if change.item == UV_PYTHON_ITEM:
             return Outcome.from_result(change, toolchain.pin_default_python())
         return registry.install(session, change, privilege)

@@ -24,7 +24,6 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from dotfiles import coordinates as axes
 from dotfiles import paths
 from dotfiles import publishing
 from dotfiles import reconcile
@@ -49,8 +48,8 @@ class Composed:
     document: dict[str, object]
     results: tuple[ResourceResult, ...]
     machine: str
-    trust: axes.NetworkTrust
-    """Which answer `discriminator` gives, resolved here because the session is here.
+    hostname: publishing.Hostname
+    """Which answer `discriminator` gives, read once here.
 
     Carried rather than re-read at the two call sites, so the name a document is
     published under and the name reported afterwards cannot come from different
@@ -62,7 +61,7 @@ class Composed:
         return ', '.join(publishing.PUBLISHABLE)
 
 
-def composed(machine: str | None) -> Composed:
+def composed(profile: Path | None) -> Composed:
     """The publishable document, and the machine it is about.
 
     Composed by walking with everything outside `publishing.PUBLISHABLE` skipped,
@@ -78,7 +77,7 @@ def composed(machine: str | None) -> Composed:
     is what the gate refuses — so an unrooted document refuses itself. A builder
     wants the version rather than which home it sat in, so nothing is lost.
     """
-    session = Session.resolve(machine, offline=True)
+    session = Session.resolve(profile, offline=True)
     named = session.machine_name
     withheld = frozenset(vocabulary.RESOURCES) - frozenset(publishing.PUBLISHABLE)
     # No run record, as in the resource-scoped read doors in `commands/resources.py`.
@@ -91,9 +90,9 @@ def composed(machine: str | None) -> Composed:
     # on a firewalled box those lookups fail and the rows a builder diffs against
     # vanish.
     walked = reconcile.survey(Lens.PLAN, withheld, session, announce_bundle=False, report=None)
-    trust = session.machine.coordinates.network_trust
-    composition = document(walked.results, named, began, verb='plan', written_by=publishing.discriminator(trust))
-    return Composed(publishing.rooted(composition, str(Path.home())), tuple(walked.results), named, trust)
+    hostname = publishing.configured_hostname()
+    composition = document(walked.results, named, began, verb='plan', written_by=publishing.discriminator(hostname))
+    return Composed(publishing.rooted(composition, str(Path.home())), tuple(walked.results), named, hostname)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -106,14 +105,14 @@ class Published:
     withheld: tuple[str, ...]
 
 
-def publish(where: transport.Remote, machine: str | None) -> Published:
+def publish(where: transport.Remote, profile: Path | None) -> Published:
     """Compose, screen and upload this machine's status.
 
     The gate runs before anything moves, so a refusal leaves nothing on the server.
     """
-    found = composed(machine)
-    screen = publishing.publishable(found.document, found.trust)
-    name = publishing.filename(found.machine, dt.datetime.now(dt.UTC), found.trust)
+    found = composed(profile)
+    screen = publishing.publishable(found.document, found.hostname)
+    name = publishing.filename(found.machine, dt.datetime.now(dt.UTC), found.hostname)
     directory = transport.statuses_for(where, found.machine)
     with tempfile.TemporaryDirectory() as workspace:
         local = Path(workspace) / name

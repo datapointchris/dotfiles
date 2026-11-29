@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 import yaml
+from resolved_profiles import resolved
 
 from dotfiles import envfile
 from dotfiles import machine as machines
@@ -32,7 +33,7 @@ from dotfiles.session import Session
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-MANIFEST: dict[str, Any] = {'machine': 'box', 'platform': 'macos'}
+PROFILE: dict[str, Any] = {'machine': 'box', 'platform': 'macos'}
 
 FLAGS: dict[str, Any] = {
     'flags': [
@@ -42,27 +43,27 @@ FLAGS: dict[str, Any] = {
 }
 
 
-def build(root: Path, manifest: dict[str, Any] | None = None, flags: dict[str, Any] | None = None) -> Path:
+def build(root: Path, declared: dict[str, Any] | None = None, flags: dict[str, Any] | None = None) -> Path:
     install = root / 'install'
-    (install / 'manifests').mkdir(parents=True, exist_ok=True)
-    (install / 'manifests' / 'box.yml').write_text(yaml.safe_dump(manifest or MANIFEST, sort_keys=False))
+    install.mkdir(parents=True, exist_ok=True)
+    (root / 'profile.yml').write_text('schema_version: 1\n' + yaml.safe_dump(declared or PROFILE, sort_keys=False))
     (install / 'flags.yml').write_text(yaml.safe_dump(flags or FLAGS, sort_keys=False))
     (install / 'packages.yml').write_text('{}')
     return root
 
 
-def machine(root: Path, manifest: dict[str, Any] | None = None, flags: dict[str, Any] | None = None) -> machines.Machine:
-    return machines.load('box', build(root, manifest, flags))
+def machine(root: Path, declared: dict[str, Any] | None = None, flags: dict[str, Any] | None = None) -> machines.Machine:
+    return session(root, declared, flags).machine
 
 
-def session(root: Path, manifest: dict[str, Any] | None = None, flags: dict[str, Any] | None = None) -> Session:
+def session(root: Path, declared: dict[str, Any] | None = None, flags: dict[str, Any] | None = None) -> Session:
     """A run rooted entirely in tmp_path — its repo *and* its home.
 
     `home` is the injection point rather than a patched `Path.home`, so nothing
     in `src/dotfiles/` is monkeypatched to make these run.
     """
-    build(root, manifest, flags)
-    return Session(machine_name='box', repo=root, home=root)
+    build(root, declared, flags)
+    return Session(profile_path=root / 'profile.yml', repo=root, home=root)
 
 
 def changes(root: Path, **kwargs: Any) -> tuple:
@@ -100,10 +101,11 @@ def env_file(tmp_path: Path) -> Path:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_the_generated_section_carries_identity_from_the_manifest(tmp_path: Path) -> None:
+def test_the_generated_section_never_names_the_machine(tmp_path: Path) -> None:
+    """Every run refuses while `MACHINE` is set, so a generated one would refuse the run that wrote it."""
     values = envfile.parse_env_assignments(envfile.render(machine(tmp_path)))
 
-    assert values['MACHINE'] == 'box'
+    assert 'MACHINE' not in values
 
 
 def test_every_declared_flag_is_written_explicitly(tmp_path: Path) -> None:
@@ -115,8 +117,8 @@ def test_every_declared_flag_is_written_explicitly(tmp_path: Path) -> None:
     assert values['BETA_FLAG'] == 'false'
 
 
-def test_a_manifest_flag_overrides_the_declared_default(tmp_path: Path) -> None:
-    values = envfile.parse_env_assignments(envfile.render(machine(tmp_path, {**MANIFEST, 'flags': {'ALPHA_FLAG': False}})))
+def test_a_profile_flag_overrides_the_declared_default(tmp_path: Path) -> None:
+    values = envfile.parse_env_assignments(envfile.render(machine(tmp_path, {**PROFILE, 'flags': {'ALPHA_FLAG': False}})))
 
     assert values['ALPHA_FLAG'] == 'false'
     assert values['BETA_FLAG'] == 'false'
@@ -129,7 +131,6 @@ def test_generated_lines_let_the_ambient_environment_win(tmp_path: Path) -> None
     these through `vim.env`, which a shell-local variable never reaches."""
     section = envfile.render(machine(tmp_path))
 
-    assert 'export MACHINE="${MACHINE:-box}"' in section
     assert 'export ALPHA_FLAG="${ALPHA_FLAG:-true}"' in section
 
 
@@ -137,10 +138,10 @@ def test_the_ambient_override_actually_wins_in_a_real_shell(tmp_path: Path, env_
     envfile.write(env_file, machine(tmp_path))
 
     result = subprocess.run(
-        ['bash', '-c', f'source "{env_file}"; echo "$MACHINE"'],
+        ['bash', '-c', f'source "{env_file}"; echo "$ALPHA_FLAG"'],
         capture_output=True,
         text=True,
-        env={**os.environ, 'MACHINE': 'elsewhere'},
+        env={**os.environ, 'ALPHA_FLAG': 'elsewhere'},
         check=True,
     )
 
@@ -172,7 +173,7 @@ REQUIRED_FILES = {
 
 def test_the_generated_section_names_a_required_value_without_valuing_it(tmp_path: Path) -> None:
     """The repo must say a machine needs one, and must never hold what it is."""
-    section = envfile.render(machine(tmp_path, MANIFEST, REQUIRED))
+    section = envfile.render(machine(tmp_path, PROFILE, REQUIRED))
 
     assert 'WINDOWS_USER - Windows account name' in section
     assert 'OTHER_PLATFORM_ONLY' not in section
@@ -188,7 +189,7 @@ def test_the_generated_section_omits_the_block_when_nothing_applies(tmp_path: Pa
 def test_the_generated_section_names_where_a_restored_file_goes(tmp_path: Path) -> None:
     """A rebuild reads `~/.env`, so this is the only place saying where safekeep
     should put a file the repo never contains."""
-    section = envfile.render(machine(tmp_path, MANIFEST, REQUIRED_FILES))
+    section = envfile.render(machine(tmp_path, PROFILE, REQUIRED_FILES))
 
     assert '~/.local/shell/local.sh - Employer shell code' in section
     assert 'elsewhere.sh' not in section
@@ -200,9 +201,9 @@ def test_the_generated_section_omits_the_file_block_when_nothing_applies(tmp_pat
     assert 'safekeep restores' not in section
 
 
-def test_the_wsl_manifest_really_declares_windows_user() -> None:
+def test_a_wsl_box_really_requires_windows_user() -> None:
     """The live wiring rather than a fixture: `wsl.sh` builds $winchris from it."""
-    assert 'WINDOWS_USER' in {entry.name for entry in machines.load('wsl-work-workstation', REPO_ROOT).required_values}
+    assert 'WINDOWS_USER' in {entry.name for entry in resolved('wsl', base=REPO_ROOT).required_values}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -217,7 +218,7 @@ def test_a_hand_written_file_is_preserved_in_full(tmp_path: Path, env_file: Path
     values = envfile.read(env_file)
     assert values['OPENAI_API_KEY'] == 'sk-secret'
     assert values['GMAIL_APP_PASSWORD'] == 'hunter2'
-    assert values['MACHINE'] == 'box'
+    assert values['ALPHA_FLAG'] == 'true'
 
 
 def test_writing_is_idempotent(tmp_path: Path, env_file: Path) -> None:
@@ -234,7 +235,7 @@ def test_a_refresh_replaces_the_generated_section_and_nothing_else(tmp_path: Pat
     env_file.write_text('export OPENAI_API_KEY=sk-secret\n')
     envfile.write(env_file, machine(tmp_path))
 
-    envfile.write(env_file, machine(tmp_path, {**MANIFEST, 'flags': {'ALPHA_FLAG': False}}))
+    envfile.write(env_file, machine(tmp_path, {**PROFILE, 'flags': {'ALPHA_FLAG': False}}))
 
     values = envfile.read(env_file)
     assert values['ALPHA_FLAG'] == 'false'
@@ -288,7 +289,7 @@ def test_an_absent_file_is_one_change_naming_the_file(tmp_path: Path) -> None:
 
 
 def test_a_flag_the_machine_never_received_is_missing(tmp_path: Path) -> None:
-    live = session(tmp_path, MANIFEST, {'flags': FLAGS['flags'][:1]})
+    live = session(tmp_path, PROFILE, {'flags': FLAGS['flags'][:1]})
     envfile.write(live.env_file, live.machine)
 
     assert items(changes(tmp_path))['BETA_FLAG'] is Verdict.MISSING
@@ -307,12 +308,12 @@ WAS_OFF: dict[str, Any] = {'flags': [{'name': 'ALPHA_FLAG', 'default': False}]}
 NOW_ON: dict[str, Any] = {'flags': [{'name': 'ALPHA_FLAG', 'default': True}]}
 
 
-def test_a_generated_flag_that_no_longer_says_what_the_manifest_says_is_stale(tmp_path: Path) -> None:
+def test_a_generated_flag_that_no_longer_says_what_the_profile_says_is_stale(tmp_path: Path) -> None:
     """The drift nothing else reports. A default that moves in the repo reaches an
     existing machine only through a regeneration, and `true` and `false` are both
     perfectly parseable — so the file keeps the superseded answer and `check` calls
     the machine converged."""
-    stale = session(tmp_path, MANIFEST, WAS_OFF)
+    stale = session(tmp_path, PROFILE, WAS_OFF)
     envfile.write(stale.env_file, stale.machine)
 
     found = [change for change in changes(tmp_path, flags=NOW_ON) if change.item == 'ALPHA_FLAG']
@@ -326,9 +327,9 @@ def test_applying_converges_a_flag_whose_value_drifted(tmp_path: Path, unprivile
     """Reporting it is only half. A finding `apply` cannot settle is one `check`
     repeats forever, which is why the comparison is made against the half a
     regeneration actually rewrites."""
-    stale = session(tmp_path, MANIFEST, WAS_OFF)
+    stale = session(tmp_path, PROFILE, WAS_OFF)
     envfile.write(stale.env_file, stale.machine)
-    live = session(tmp_path, MANIFEST, NOW_ON)
+    live = session(tmp_path, PROFILE, NOW_ON)
     drifted = [change for change in changes(tmp_path, flags=NOW_ON) if change.item == 'ALPHA_FLAG']
 
     env_resource.RESOURCE.perform(live, drifted[0], unprivileged)
@@ -338,7 +339,7 @@ def test_applying_converges_a_flag_whose_value_drifted(tmp_path: Path, unprivile
 
 def test_a_comment_naming_a_dropped_requirement_is_rewritten(tmp_path: Path, unprivileged: Privilege) -> None:
     """Every value still matches, so only the section's text shows the drift."""
-    stale = session(tmp_path, MANIFEST, REQUIRED)
+    stale = session(tmp_path, PROFILE, REQUIRED)
     envfile.write(stale.env_file, stale.machine)
     live = session(tmp_path)
     found = changes(tmp_path)
@@ -362,59 +363,6 @@ def test_a_hand_edited_override_below_the_marker_is_not_drift(tmp_path: Path) ->
     assert changes(tmp_path) == ()
 
 
-def test_identity_drift_from_the_manifest_is_stale(tmp_path: Path, env_file: Path) -> None:
-    """A generated section naming another machine, written by the real renderer.
-    `MACHINE` selects the manifest every other resource resolves against, so the
-    machine is measuring itself against someone else's declaration."""
-    build(tmp_path)
-    (tmp_path / 'install' / 'manifests' / 'other.yml').write_text(yaml.safe_dump({'machine': 'other', 'platform': 'linux'}))
-    envfile.write(env_file, machines.load('other', tmp_path))
-
-    found = [change for change in changes(tmp_path) if change.item == 'MACHINE']
-
-    assert found[0].verdict is Verdict.STALE
-    assert found[0].observed == 'other'
-    assert found[0].actionable
-
-
-def test_an_overridden_identity_is_named_but_is_not_ours_to_write(tmp_path: Path) -> None:
-    """`MACHINE` selects the manifest, so an override is the machine saying it is a
-    different machine than the one it was installed as — worth naming, unlike the
-    flag override a marker exists to allow. Not repairable: the assignment is below
-    the marker and `apply` owns only what is above it."""
-    live = session(tmp_path)
-    envfile.write(live.env_file, live.machine)
-    with live.env_file.open('a') as target:
-        target.write('export MACHINE="elsewhere"\n')
-
-    found = [change for change in changes(tmp_path) if change.item == 'MACHINE']
-
-    assert found[0].verdict is Verdict.STALE
-    assert found[0].observed == 'elsewhere'
-    assert found[0].repair is Repair.BY_HAND
-    assert not found[0].actionable
-    assert str(live.env_file) in found[0].advice
-
-
-def test_an_overridden_identity_settles_rather_than_being_rewritten_each_run(tmp_path: Path, unprivileged: Privilege) -> None:
-    """The loop a whole-file comparison produces: STALE, apply, DONE, STALE again,
-    every round rewriting a file that has not moved. `perform`'s re-observation
-    guard never fires, because the finding stays actionable however many times it
-    is repaired."""
-    live = session(tmp_path)
-    envfile.write(live.env_file, live.machine)
-    with live.env_file.open('a') as target:
-        target.write('export MACHINE="elsewhere"\n')
-    settled = live.env_file.read_text()
-
-    for _ in range(3):
-        for change in [found for found in changes(tmp_path) if found.actionable]:
-            env_resource.RESOURCE.perform(session(tmp_path), change, unprivileged)
-
-    assert live.env_file.read_text() == settled
-    assert envfile.read(live.env_file)['MACHINE'] == 'elsewhere'
-
-
 def test_a_flag_nothing_declares_is_undeclared_and_unrepairable(tmp_path: Path, env_file: Path) -> None:
     """The NVIM_AI_ENABLED case: set on every machine, read by nothing, invisible
     until someone went looking. Named, never rewritten — a machine may carry a
@@ -430,7 +378,7 @@ def test_a_flag_nothing_declares_is_undeclared_and_unrepairable(tmp_path: Path, 
 def test_an_unset_required_value_is_reported_but_not_ours_to_write(tmp_path: Path) -> None:
     """Unset it expands to the empty string and silently builds a wrong path at
     the point of use, which is nowhere anyone would look."""
-    live = session(tmp_path, MANIFEST, REQUIRED)
+    live = session(tmp_path, PROFILE, REQUIRED)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=REQUIRED) if change.item == 'WINDOWS_USER']
@@ -441,7 +389,7 @@ def test_an_unset_required_value_is_reported_but_not_ours_to_write(tmp_path: Pat
 
 
 def test_an_empty_required_value_counts_as_unset(tmp_path: Path) -> None:
-    live = session(tmp_path, MANIFEST, REQUIRED)
+    live = session(tmp_path, PROFILE, REQUIRED)
     envfile.write(live.env_file, live.machine)
     with live.env_file.open('a') as target:
         target.write('export WINDOWS_USER=\nexport EVERYWHERE=yes\n')
@@ -450,7 +398,7 @@ def test_an_empty_required_value_counts_as_unset(tmp_path: Path) -> None:
 
 
 def test_a_set_required_value_reports_nothing(tmp_path: Path) -> None:
-    live = session(tmp_path, MANIFEST, REQUIRED)
+    live = session(tmp_path, PROFILE, REQUIRED)
     envfile.write(live.env_file, live.machine)
     with live.env_file.open('a') as target:
         target.write('export WINDOWS_USER=someone\nexport EVERYWHERE=yes\n')
@@ -461,7 +409,7 @@ def test_a_set_required_value_reports_nothing(tmp_path: Path) -> None:
 def test_a_missing_required_file_is_reported_with_its_remedy(tmp_path: Path) -> None:
     """Expected between `dotfiles apply` and the restore step of a rebuild: the
     remedy is a safekeep restore, not creating the file by hand."""
-    live = session(tmp_path, MANIFEST, REQUIRED_FILES)
+    live = session(tmp_path, PROFILE, REQUIRED_FILES)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=REQUIRED_FILES) if 'local.sh' in change.item]
@@ -474,7 +422,7 @@ def test_a_present_required_file_reports_nothing(tmp_path: Path) -> None:
     present = tmp_path / 'local.sh'
     present.write_text('# machine-local\n')
     declared = {**FLAGS, 'required_files': [{'name': 'local.sh', 'path': str(present), 'machine': 'box'}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
 
     assert changes(tmp_path, flags=declared) == ()
@@ -495,7 +443,7 @@ def test_a_present_file_whose_declared_value_is_unset_is_stale(tmp_path: Path) -
     present = tmp_path / 'local.sh'
     present.write_text('# machine-local\n')
     declared = declared_with_precondition(present, value_applies=True)
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=declared) if change.item == str(present)]
@@ -513,7 +461,7 @@ def test_a_precondition_this_machine_does_not_declare_does_not_apply(tmp_path: P
     present = tmp_path / 'local.sh'
     present.write_text('# machine-local\n')
     declared = declared_with_precondition(present, value_applies=False)
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
 
     assert changes(tmp_path, flags=declared) == ()
@@ -523,7 +471,7 @@ def test_a_satisfied_precondition_reports_nothing(tmp_path: Path) -> None:
     present = tmp_path / 'local.sh'
     present.write_text('# machine-local\n')
     declared = declared_with_precondition(present, value_applies=True)
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
     with live.env_file.open('a') as target:
         target.write('export WINDOWS_USER=someone\n')
@@ -537,7 +485,7 @@ def test_a_value_naming_a_file_that_is_not_there_is_stale(tmp_path: Path, env_fi
     time, which is later than a check that fails now."""
     monkeypatch.delenv('HOMELAB_HOSTS_JSON', raising=False)
     declared = {**FLAGS, 'required': [{'name': 'HOMELAB_HOSTS_JSON', 'description': 'Fleet host inventory', 'file_must_exist': True}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
     with live.env_file.open('a') as target:
         target.write(f'export HOMELAB_HOSTS_JSON={tmp_path / "nowhere.json"}\n')
@@ -554,7 +502,7 @@ def test_a_value_naming_a_file_that_is_there_reports_nothing(tmp_path: Path, env
     present = tmp_path / 'hosts.json'
     present.write_text('{}\n')
     declared = {**FLAGS, 'required': [{'name': 'HOMELAB_HOSTS_JSON', 'description': 'Fleet host inventory', 'file_must_exist': True}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
     with live.env_file.open('a') as target:
         target.write(f'export HOMELAB_HOSTS_JSON={present}\n')
@@ -571,7 +519,7 @@ def test_a_value_naming_home_resolves_to_the_file_it_points_at(tmp_path: Path, u
     present = tmp_path / 'hosts.json'
     present.write_text('{}\n')
     declared = {**FLAGS, 'required': [{'name': 'HOMELAB_HOSTS_JSON', 'description': 'Fleet host inventory', 'file_must_exist': True}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
     with live.env_file.open('a') as target:
         target.write('export HOMELAB_HOSTS_JSON="$HOME/hosts.json"\n')
@@ -586,7 +534,7 @@ def test_an_unset_value_that_names_a_file_is_missing_rather_than_stale(
     remedy is to answer — the file question does not arise yet."""
     monkeypatch.delenv('HOMELAB_HOSTS_JSON', raising=False)
     declared = {**FLAGS, 'required': [{'name': 'HOMELAB_HOSTS_JSON', 'description': 'Fleet host inventory', 'file_must_exist': True}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=declared) if change.item == 'HOMELAB_HOSTS_JSON']
@@ -598,7 +546,7 @@ def test_an_unset_value_that_names_a_file_is_missing_rather_than_stale(
 def test_a_value_that_names_no_file_is_never_tested_for_one(tmp_path: Path) -> None:
     """A Windows account name is not a path. Without the declaration nothing looks."""
     declared = {**FLAGS, 'required': [{'name': 'WINDOWS_USER', 'description': 'Windows account name'}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
     with live.env_file.open('a') as target:
         target.write('export WINDOWS_USER=someone\n')
@@ -613,7 +561,7 @@ def test_a_required_value_is_named_without_its_value_wherever_it_sits(tmp_path: 
     what makes it the case worth pinning."""
     monkeypatch.setenv('DOTFILES_HOMELAB_HOSTS_JSON', '/srv/hosts.json')
     declared = {**FLAGS, 'required': [{'name': 'HOMELAB_HOSTS_JSON', 'description': 'Fleet host inventory'}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
 
     assert 'HOMELAB_HOSTS_JSON' in envfile.read_generated(live.env_file), 'the generated half carries it, so the screen is load-bearing'
@@ -630,12 +578,12 @@ def test_a_value_only_a_shell_can_answer_is_never_written_above_the_marker(tmp_p
     The copy is also what an employee id gets printed out of."""
     monkeypatch.setenv('WINDOWS_USER', 'zz00000')
     declared = {**FLAGS, 'required': [{'name': 'WINDOWS_USER', 'description': 'Windows account name'}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
 
     generated = envfile.read_generated(live.env_file)
 
-    assert 'MACHINE' in generated, 'the generated half was written, so what it omits means something'
+    assert 'ALPHA_FLAG' in generated, 'the generated half was written, so what it omits means something'
     assert 'WINDOWS_USER' not in generated
     assert 'zz00000' not in live.env_file.read_text()
 
@@ -646,7 +594,7 @@ def test_the_same_machine_is_converged_with_and_without_a_shell(tmp_path: Path, 
     the generated line, so the two contexts each undid the other's write and one
     correct machine reported drift forever."""
     declared = {**FLAGS, 'required': [{'name': 'WINDOWS_USER', 'description': 'Windows account name'}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
     with live.env_file.open('a') as target:
         target.write('export WINDOWS_USER=zz00000\n')
@@ -680,7 +628,7 @@ def test_a_required_file_declared_through_a_variable_resolves(tmp_path: Path, mo
     present.write_text('{"repos": []}\n')
     monkeypatch.setenv('DECLARED_REGISTRY', str(present))
     declared = {**FLAGS, 'required_files': [{'name': 'repos.json', 'path': '$DECLARED_REGISTRY', 'machine': 'box'}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
 
     assert changes(tmp_path, flags=declared) == ()
@@ -692,7 +640,7 @@ def test_a_required_file_whose_variable_is_empty_is_reported_missing(tmp_path: P
     of the register; this is the one input that could have made it silent."""
     monkeypatch.setenv('DECLARED_REGISTRY', '')
     declared = {**FLAGS, 'required_files': [{'name': 'repos.json', 'path': '$DECLARED_REGISTRY', 'machine': 'box'}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=declared) if change.verdict is Verdict.MISSING]
@@ -743,7 +691,7 @@ def test_a_required_file_is_found_through_the_config_file_with_no_variable_set(t
     registry = tmp_path / 'repos.json'
     registry.write_text('{"repos": []}\n')
     name_registry(unshelled, registry)
-    live = session(tmp_path, MANIFEST, REGISTRY_FILE)
+    live = session(tmp_path, PROFILE, REGISTRY_FILE)
     envfile.write(live.env_file, live.machine)
 
     assert changes(tmp_path, flags=REGISTRY_FILE) == ()
@@ -752,7 +700,7 @@ def test_a_required_file_is_found_through_the_config_file_with_no_variable_set(t
 def test_a_required_value_is_answered_by_the_config_file(tmp_path: Path, unshelled: Path) -> None:
     registry = tmp_path / 'repos.json'
     name_registry(unshelled, registry)
-    live = session(tmp_path, MANIFEST, REGISTRY_VALUE)
+    live = session(tmp_path, PROFILE, REGISTRY_VALUE)
     envfile.write(live.env_file, live.machine)
 
     assert changes(tmp_path, flags=REGISTRY_VALUE) == ()
@@ -765,7 +713,7 @@ def test_a_value_the_config_answers_is_exported_so_a_shell_consumer_finds_it(tmp
     registry = tmp_path / 'repos.json'
     registry.write_text('{"repos": []}\n')
     name_registry(unshelled, registry)
-    live = session(tmp_path, MANIFEST, REGISTRY_VALUE)
+    live = session(tmp_path, PROFILE, REGISTRY_VALUE)
     envfile.write(live.env_file, live.machine)
 
     assert envfile.read_generated(live.env_file)['REPOS_REGISTRY'] == str(registry)
@@ -777,7 +725,7 @@ def test_an_env_missing_the_export_is_drift_apply_can_repair(tmp_path: Path, uns
     machine reports converged while ~/.env never gains the line."""
     registry = tmp_path / 'repos.json'
     registry.write_text('{"repos": []}\n')
-    live = session(tmp_path, MANIFEST, REGISTRY_VALUE)
+    live = session(tmp_path, PROFILE, REGISTRY_VALUE)
     envfile.write(live.env_file, live.machine)
     name_registry(unshelled, registry)
 
@@ -797,7 +745,7 @@ def test_an_exported_path_names_home_rather_than_the_account(tmp_path: Path, uns
     config = unshelled / 'dotfiles' / 'config.toml'
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text('repos_registry = "~/repos.json"\n')
-    live = session(tmp_path, MANIFEST, REGISTRY_VALUE)
+    live = session(tmp_path, PROFILE, REGISTRY_VALUE)
     envfile.write(live.env_file, live.machine)
 
     assert envfile.read_generated(live.env_file)['REPOS_REGISTRY'] == '$HOME/repos.json'
@@ -810,7 +758,7 @@ def test_a_config_answer_still_defers_to_one_set_by_hand(tmp_path: Path, unshell
     registry = tmp_path / 'repos.json'
     registry.write_text('{"repos": []}\n')
     name_registry(unshelled, registry)
-    live = session(tmp_path, MANIFEST, REGISTRY_VALUE)
+    live = session(tmp_path, PROFILE, REGISTRY_VALUE)
     envfile.write(live.env_file, live.machine)
 
     assert f'${{REPOS_REGISTRY:-{registry}}}' in live.env_file.read_text()
@@ -820,7 +768,7 @@ def test_a_named_file_that_is_not_there_is_reported_rather_than_resolved_and_tru
     """Resolving a name is not finding what it names. A default that answers is
     only safe because this row fires when the path is empty."""
     name_registry(unshelled, tmp_path / 'gone.json')
-    live = session(tmp_path, MANIFEST, FLAGS)
+    live = session(tmp_path, PROFILE, FLAGS)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=FLAGS) if change.item == 'REPOS_REGISTRY']
@@ -833,14 +781,14 @@ def test_a_named_file_that_is_there_is_no_finding(tmp_path: Path, unshelled: Pat
     registry = tmp_path / 'repos.json'
     registry.write_text('{"repos": []}\n')
     name_registry(unshelled, registry)
-    live = session(tmp_path, MANIFEST, FLAGS)
+    live = session(tmp_path, PROFILE, FLAGS)
     envfile.write(live.env_file, live.machine)
 
     assert [change for change in changes(tmp_path, flags=FLAGS) if change.item == 'REPOS_REGISTRY'] == []
 
 
 def test_a_required_value_nothing_answers_is_advised_at_every_rung(tmp_path: Path, unshelled: Path) -> None:
-    live = session(tmp_path, MANIFEST, REGISTRY_VALUE)
+    live = session(tmp_path, PROFILE, REGISTRY_VALUE)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=REGISTRY_VALUE) if change.item == 'REPOS_REGISTRY']
@@ -852,7 +800,7 @@ def test_a_required_value_nothing_answers_is_advised_at_every_rung(tmp_path: Pat
 def test_a_registry_nothing_names_is_not_advised_as_a_restore(tmp_path: Path, unshelled: Path) -> None:
     """The wrong half of the old report. Nothing named the file, so there is no path
     for safekeep to restore to and the remedy is to name one."""
-    live = session(tmp_path, MANIFEST, REGISTRY_FILE)
+    live = session(tmp_path, PROFILE, REGISTRY_FILE)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=REGISTRY_FILE) if change.verdict is Verdict.MISSING]
@@ -865,7 +813,7 @@ def test_a_registry_named_but_absent_is_still_advised_as_a_restore(tmp_path: Pat
     """The right half. The machine answered and has no file there, which is exactly
     the state between an install and safekeep's restore."""
     name_registry(unshelled, tmp_path / 'gone.json')
-    live = session(tmp_path, MANIFEST, REGISTRY_FILE)
+    live = session(tmp_path, PROFILE, REGISTRY_FILE)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=REGISTRY_FILE) if change.verdict is Verdict.MISSING]
@@ -879,7 +827,7 @@ def test_a_named_but_absent_registry_reports_the_path_and_the_rung(tmp_path: Pat
     chose the path, so the finding carries both — as fields, because the two file
     findings share a verdict and nothing else could tell them apart."""
     monkeypatch.setenv('DOTFILES_REPOS_REGISTRY', str(tmp_path / 'gone.json'))
-    live = session(tmp_path, MANIFEST, REGISTRY_FILE)
+    live = session(tmp_path, PROFILE, REGISTRY_FILE)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=REGISTRY_FILE) if change.verdict is Verdict.MISSING]
@@ -892,7 +840,7 @@ def test_a_literal_declaration_carries_no_resolved_path(tmp_path: Path, unshelle
     """Nothing chose it, so there is no rung to attribute — and an entry naming a
     literal path reads worse with its own `~` expanded back at it."""
     declared = {**FLAGS, 'required_files': [{'name': 'local', 'path': '~/.local/shell/local.sh', 'machine': 'box'}]}
-    live = session(tmp_path, MANIFEST, declared)
+    live = session(tmp_path, PROFILE, declared)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=declared) if change.verdict is Verdict.MISSING]
@@ -905,7 +853,7 @@ def test_the_prefixed_variable_answers_the_register(tmp_path: Path, unshelled: P
     declared = tmp_path / 'declared.json'
     declared.write_text('{"repos": []}\n')
     monkeypatch.setenv('DOTFILES_REPOS_REGISTRY', str(declared))
-    live = session(tmp_path, MANIFEST, REGISTRY_FILE)
+    live = session(tmp_path, PROFILE, REGISTRY_FILE)
     envfile.write(live.env_file, live.machine)
 
     assert changes(tmp_path, flags=REGISTRY_FILE) == ()
@@ -918,7 +866,7 @@ def test_the_unprefixed_variable_answers_nothing_in_the_register(tmp_path: Path,
     present = tmp_path / 'repos.json'
     present.write_text('{"repos": []}\n')
     monkeypatch.setenv('REPOS_JSON', str(present))
-    live = session(tmp_path, MANIFEST, REGISTRY_FILE)
+    live = session(tmp_path, PROFILE, REGISTRY_FILE)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=REGISTRY_FILE) if change.verdict is Verdict.MISSING]
@@ -933,7 +881,7 @@ def test_a_config_file_that_cannot_be_parsed_reports_itself(tmp_path: Path, unsh
     config = unshelled / 'dotfiles' / 'config.toml'
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text('repos_registry = "unterminated\n')
-    live = session(tmp_path, MANIFEST, REGISTRY_VALUE)
+    live = session(tmp_path, PROFILE, REGISTRY_VALUE)
     envfile.write(live.env_file, live.machine)
 
     found = [change for change in changes(tmp_path, flags=REGISTRY_VALUE) if change.item == str(settings.config_file())]
@@ -952,7 +900,7 @@ def test_one_report_never_both_rejects_the_config_file_and_resolves_through_it(t
     config = unshelled / 'dotfiles' / 'config.toml'
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text('repos_registry = "unterminated\n')
-    live = session(tmp_path, MANIFEST, REGISTRY_FILE)
+    live = session(tmp_path, PROFILE, REGISTRY_FILE)
     envfile.write(live.env_file, live.machine)
     observed = env_resource.RESOURCE.observe(live, live.plan)
 
@@ -982,7 +930,7 @@ def test_applying_writes_the_file_and_converges(tmp_path: Path, unprivileged: Pr
 def test_a_second_change_in_one_run_skips_rather_than_rewriting(tmp_path: Path, unprivileged: Privilege) -> None:
     """N drifted flags are one write. `perform` re-reads live rather than trusting
     what `diff` saw, which is what collapses them."""
-    live = session(tmp_path, MANIFEST, {'flags': [{'name': f'FLAG_{index}', 'default': True} for index in range(3)]})
+    live = session(tmp_path, PROFILE, {'flags': [{'name': f'FLAG_{index}', 'default': True} for index in range(3)]})
     live.env_file.write_text(f'{envfile.MARKER}\n')
     found = env_resource.RESOURCE.diff(live.plan, env_resource.RESOURCE.observe(live, live.plan))
 

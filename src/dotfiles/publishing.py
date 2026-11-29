@@ -7,9 +7,9 @@ back, and this is the one narrow exception to it. Narrow has to be a property of
 the code rather than of whoever is looking.
 
 **Two leaks decide the shape, and both are real on that machine.**
-`resources/identity.py` examines `user.name` and `user.email`, and its own
-docstring records that a nonfleet box defaults to its non-personal identity — so
-`check --json` there contains an address that is not the personal one.
+`resources/identity.py` examines `user.name` and `user.email`, and a work box's
+identity is its own — so `check --json` there contains an address that is not
+the personal one.
 `resources/env.py` examines every `~/.env` key, `WINDOWS_DOMAIN` among them.
 
 So the document is composed over an **allowlist** and never filtered down to one.
@@ -33,11 +33,11 @@ into its own banner.
 row to drop refuses the document. `screened` is that, and the reasoning for
 per-row rather than per-document is there.
 
-**Which names those are is the trust coordinate's answer, and it is one answer
-for the whole exchange.** Off the fleet the hostname is an owner's asset tag: it
+**Which names those are is `[publishing] hostname`'s answer, and it is one answer
+for the whole exchange.** By default the hostname is an owner's asset tag: it
 is what `written_by` deliberately reduces to a digest, and it is what a row is
-withheld for carrying. On the fleet the hostname is published on purpose, in the
-filename and in `written_by`, so screening rows against it would drop a row to
+withheld for carrying. Where the key is `named`, the hostname is published on
+purpose, in the filename and in `written_by`, so screening rows against it would drop a row to
 hide a string traveling one key over — costing the builder a tool and protecting
 nothing. `identifying` is where that single decision lives. The account name is
 never published anywhere, so it is on the list on every machine.
@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import dataclasses as dc
 import datetime as dt
+import enum
 import getpass
 import hashlib
 import json
@@ -62,9 +63,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from dotfiles import coordinates as axes
 from dotfiles import envfile
 from dotfiles import paths
+from dotfiles import settings
 from dotfiles.refusal import Refusal
 from dotfiles.vocabulary import ExitCode
 
@@ -125,33 +126,49 @@ confused with, so a key there would be a fact with no question behind it.
 """
 
 
-def discriminator(trust: axes.NetworkTrust) -> str:
-    """What tells this box apart from the others sharing its manifest.
+class Hostname(enum.StrEnum):
+    """What `[publishing] hostname` in `config.toml` lets a published document carry for this box."""
 
-    Two machines legitimately share one, so a filename keyed on the manifest alone
+    NAMED = 'named'
+    """The bare hostname, for a network where it is no secret and is what a reader wants."""
+
+    DIGEST = 'digest'
+    """A blake2b digest of it, the default, which is the direction a privacy boundary has to fail in."""
+
+
+def configured_hostname(config: settings.Config | None = None) -> Hostname:
+    """`[publishing] hostname` from this box's deployed `config.toml`: `named`, or `digest` for any other value or none."""
+    table = (config or settings.read_config()).values.get('publishing')
+    return Hostname.NAMED if isinstance(table, dict) and table.get('hostname') == Hostname.NAMED else Hostname.DIGEST
+
+
+def discriminator(hostname: Hostname) -> str:
+    """What tells this box apart from the others sharing its profile's `machine:`.
+
+    Two machines legitimately share one, so a filename keyed on the machine alone
     has one overwrite the other. Every machine writing its own file is what makes
     that collision unreachable, because a shelf has no merge step.
 
-    **The trust coordinate decides which answer**, because the constraint does. On
-    the fleet the hostname is not a secret and is what a reader wants. Anything
-    that is not `FLEET` gets a blake2b digest, which is the direction a privacy
-    boundary has to fail in.
+    **`[publishing] hostname` decides which answer**, because the constraint does.
+    `named` gives the hostname, which the fleet overlay's `config.toml` sets. Every
+    other box gets a blake2b digest, which is the direction a privacy boundary has
+    to fail in.
 
     A hostname carrying a hyphen also falls back, since `wrote` recovers this by
-    splitting on the last one and manifest names are full of them.
+    splitting on the last one and machine names are full of them.
 
     **Here rather than in `status.py`, because this is the decision `identifying`
     makes** — which name may leave this box — and the two must not disagree.
     """
     named = paths.machine_id()
-    if trust is axes.NetworkTrust.FLEET and '-' not in named:
+    if hostname is Hostname.NAMED and '-' not in named:
         return named
     return hashlib.blake2b(named.encode(), digest_size=4).hexdigest()
 
 
-def filename(machine: str, when: dt.datetime, trust: axes.NetworkTrust) -> str:
+def filename(machine: str, when: dt.datetime, hostname: Hostname) -> str:
     stamped = when.astimezone(dt.UTC).strftime('%Y%m%dT%H%M%SZ')
-    return f'{PREFIX}{stamped}-{machine}-{discriminator(trust)}{SUFFIX}'
+    return f'{PREFIX}{stamped}-{machine}-{discriminator(hostname)}{SUFFIX}'
 
 
 def wrote(name: str) -> str:
@@ -296,16 +313,16 @@ def masking(value: Any, named: list[tuple[str, str]]) -> Any:
     return value
 
 
-def identifying(trust: axes.NetworkTrust) -> dict[str, str]:
+def identifying(hostname: Hostname) -> dict[str, str]:
     """The names that must not leave, read off the machine this is running on.
 
     Two names and not a pattern: a general "does this look like an identifier"
     test would refuse half the package names in a document.
 
     **The hostname is on this list only where publishing it is not already the
-    decision.** `discriminator` puts it in `written_by` on a `FLEET` box
-    deliberately, so screening rows against it there withholds a row to hide a
-    string the same document carries one key over. One coordinate decides both
+    decision.** `discriminator` puts it in `written_by` where `[publishing]
+    hostname` is `named`, so screening rows against it there withholds a row to
+    hide a string the same document carries one key over. One answer decides both
     halves. The account name is on the list everywhere.
 
     Separate from `redacted` so the decision is pure and the reads sit at the edge,
@@ -313,7 +330,7 @@ def identifying(trust: axes.NetworkTrust) -> dict[str, str]:
     gate, it can only be tested against the machine the suite runs on.
     """
     named = {'the account this runs as': getpass.getuser()}
-    if trust is axes.NetworkTrust.FLEET:
+    if hostname is Hostname.NAMED:
         return named
     return {
         'this machine name': paths.machine_id(),
@@ -450,7 +467,7 @@ def named(row: Any) -> str:
     return str(row.get('item') or row.get('section') or row.get('resource') or 'an unnamed row')
 
 
-def publishable(document: Any, trust: axes.NetworkTrust) -> Screened:
+def publishable(document: Any, hostname: Hostname) -> Screened:
     """The document as it may travel, or a refusal naming every reason at once.
 
     Called before the bytes move, because everything that can refuse runs before
@@ -459,7 +476,7 @@ def publishable(document: Any, trust: axes.NetworkTrust) -> Screened:
     **Answers the screened document rather than checking the caller's**, or a caller
     publishing the one it already held sends the rows this took out.
     """
-    found = screened(document, identifying(trust))
+    found = screened(document, identifying(hostname))
     if found.problems:
         raise Unpublishable(
             'this document carries more than packages and versions, so it stays here:\n' + '\n'.join(found.problems),

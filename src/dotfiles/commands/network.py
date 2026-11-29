@@ -40,6 +40,7 @@ from dotfiles import paths
 from dotfiles import registry
 from dotfiles import resolve
 from dotfiles import routing
+from dotfiles.commands import ProfileOption
 from dotfiles.commands import QuietOption
 from dotfiles.commands import VerboseOption
 from dotfiles.commands import verbosity
@@ -50,7 +51,6 @@ from dotfiles.output import Phrase
 from dotfiles.output import console
 from dotfiles.output import elapsed
 from dotfiles.output import emit_json
-from dotfiles.output import error
 from dotfiles.output import hint
 from dotfiles.output import render_advice
 from dotfiles.output import render_row
@@ -68,7 +68,6 @@ app = typer.Typer(
     epilog='Examples:\n\ndotfiles network check — which install sources this network blocks',
 )
 
-MachineOption = typer.Option(None, '--machine', '-m', help='Measure what this manifest would install, not this machine')
 OutputOption = typer.Option(None, '--output', '-o', help='Write the results file a bundle is planned from')
 JsonOption = typer.Option(False, '--json', help='Emit machine-readable output on stdout')
 
@@ -78,12 +77,12 @@ JsonOption = typer.Option(False, '--json', help='Emit machine-readable output on
     epilog=(
         'Examples:\n\n'
         'dotfiles network check — which install sources this network blocks\n\n'
-        'dotfiles network check -m NAME — measured for what another manifest installs\n\n'
+        'dotfiles network check --profile other.yml — measured for what another profile installs\n\n'
         'dotfiles network check -o reach.json — and keep the results a bundle plans from'
     ),
 )
 def check(
-    machine_name: str | None = MachineOption,
+    profile: Path | None = ProfileOption,
     output: Path | None = OutputOption,
     as_json: bool = JsonOption,
     verbose: int = VerboseOption,
@@ -96,13 +95,7 @@ def check(
     real finding: it means an install here would fail, or would need a bundle.
     """
     verbosity(verbose, quiet)
-    try:
-        machine = machines.load(machine_name) if machine_name else Session.resolve().machine
-    except machines.NoSuchMachine as unknown:
-        raise typer.BadParameter(str(unknown)) from unknown
-    except (machines.MachineError, FileNotFoundError) as unresolved:
-        error(str(unresolved))
-        raise typer.Exit(ExitCode.ISSUE) from unresolved
+    machine = Session.resolve(profile).machine
 
     # Clocked, because the report says what the wait bought. Forty-odd hosts at a
     # timeout each is the one command here that a reader sits through, and every
@@ -254,7 +247,7 @@ def declared(machine: machines.Machine, measurement: network.Measurement) -> Dec
     Read through `registry.hosts`, the same answer an apply routes by, so the two
     cannot name different hosts for one item.
     """
-    routes = routing.read(offline=False, declared_at=routing.trust_copy(paths.REPO_ROOT, machine.coordinates.network_trust))
+    routes = routing.read(offline=False, declared_at=routing.stacked_copy(paths.REPO_ROOT, machine.overlays))
     refused = {verdict.landed or verdict.probe.host for verdict in measurement.verdicts if not verdict.reachable}
     answered = {host for verdict in measurement.verdicts if verdict.reachable for host in (verdict.probe.host, verdict.landed) if host}
     target = coordinates.target_for(machine.coordinates)

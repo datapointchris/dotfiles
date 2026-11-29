@@ -246,7 +246,7 @@ class Change:
         warning about a password would promise one on every row.
 
         `desired` is absent. `__post_init__` pins `item` to `desired.address`, and
-        the rest of it is the declaration `machines show --json` answers for.
+        the rest of it is the declaration `profile show --json` answers for.
         """
         return {
             'resource': self.resource,

@@ -54,7 +54,7 @@ class Phrase(StrEnum):
     **Not "the wordings that follow a count", which five members are not.**
     `NOTHING_WRONG`, `NOTHING_TO_CHANGE` and `NOTHING_FOR_APPLY_TO_CHANGE` replace
     the counted clause rather than following one, `NOT_MEASURABLE` names a
-    section, and `SEE_MACHINES_CHECK` follows a count and says where to read the
+    section, and `SEE_PROFILE_CHECK` follows a count and says where to read the
     warnings rather than what is true of them. The boundary is the report a
     wording appears in, so the test for whether a new phrase belongs is whether
     one of those four verbs prints it.
@@ -179,7 +179,7 @@ class Phrase(StrEnum):
     IN_THE_DECLARATION = 'in the declaration'
     """Where a validation problem is, counted the same way by both doors onto it."""
 
-    SEE_MACHINES_CHECK = '— see machines check'
+    SEE_PROFILE_CHECK = '— see profile check'
     """Where a warning the sound-declaration row does not print can be read."""
 
     NOTHING_WRONG = 'nothing wrong'
@@ -369,7 +369,7 @@ def section_line(mark: str, name: str, detail: str, color: str = '', trailer: st
 
     Returned rather than printed, because the reports sharing this geometry do not
     share a stream — a read verb's heading is stdout, an `apply`'s is stderr, and
-    `machines show`'s is data. Color is optional: a listing has no verdict, and an
+    `profile show`'s is data. Color is optional: a listing has no verdict, and an
     empty style tag renders as one.
     """
     marked = f'[{color}]{mark}[/]' if color else mark
@@ -656,7 +656,7 @@ def render_note(text: str) -> None:
 def render_finding(section: str, message: str) -> None:
     """One declaration finding, on stderr, in the same column as a change.
 
-    Evidence for the `machines` row the way a Change is for a resource's, so the
+    Evidence for the `profile` row the way a Change is for a resource's, so the
     two read as one list.
     """
     render_row('invalid', section, message, 'red')

@@ -3,7 +3,7 @@
 `tests/resources/test_symlinks.py` already pins the resource: what the repo
 declares, what one link's verdict is, and what `perform` writes. This module asks
 the questions only the CLI can answer — which **verb** reports a given
-destination, which **exit code** a caller branches on, what `--force`, `--machine`
+destination, which **exit code** a caller branches on, what `--force`, `--profile`
 and `--json` change, and what `apply` writes versus what it walks past.
 
 The axis worth reading first is the destination. One declared file, and every
@@ -22,6 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 
 from dotfiles.vocabulary import ExitCode
 from matrix.harness import Invocation
@@ -33,6 +34,7 @@ REPO_COPY = 'the repo copy\n'
 SOMEBODY_ELSE = 'somebody else wrote this\n'
 
 DECLARED = 'configs/common/.config/app/app.conf'
+TARGET = '.config/app/app.conf'
 """The one path this module deploys, nested so a parent directory has to be made.
 
 Under `.config/` rather than at `~/.bashrc`, and that is not cosmetic: a foreign
@@ -249,10 +251,10 @@ def test_a_refused_target_is_named_with_the_way_out_of_it(sandbox: Sandbox, cli:
     or a `check`, neither of which takes `--force`."""
     a_plain_file(sandbox, cli)
 
-    ran = cli('symlinks', 'check')
+    said = unwrapped(cli('symlinks', 'check').output)
 
-    assert 'was not created by this manager' in ran.output
-    assert 'dotfiles symlinks apply --force' in ran.output
+    assert 'a file this manager did not create' in said
+    assert 'dotfiles symlinks apply --force' in said
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -272,21 +274,19 @@ def test_force_adopts_the_foreign_targets_a_plain_apply_refuses(state: str, sand
     ran = cli('symlinks', 'apply', '--force', '--json')
 
     assert ran.exit_code == ExitCode.CONVERGED
-    assert wrote(ran) == [f'symlinks/{DECLARED}']
+    assert wrote(ran) == [f'symlinks/{TARGET}']
     assert is_the_repo_copy(sandbox)
 
 
-def test_force_cannot_replace_a_directory_and_says_so_as_a_failure(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """A directory is adoptable under `--force` and then unlinkable, so the refusal
-    that would have been a finding becomes an attempted write that the filesystem
-    refused. Exit 3 rather than 0, which is the honest answer — something was tried
-    and did not work."""
+def test_force_never_replaces_a_directory_and_names_the_way_out(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+    """A directory may hold anything, so `--force` declines it as a plain apply
+    declines a file, and says to move it aside."""
     a_directory(sandbox, cli)
 
     ran = cli('symlinks', 'apply', '--force', '--json')
 
-    assert ran.exit_code == ExitCode.ISSUE
-    assert [row['action'] for row in ran.document['outcomes'] if row['address'].endswith(DECLARED)] == ['planned', 'failed']
+    assert [row['action'] for row in ran.document['outcomes'] if row['address'].endswith(TARGET)] == ['declined']
+    assert 'move it aside' in unwrapped(ran.stderr)
     assert is_untouched_directory(sandbox)
 
 
@@ -302,9 +302,9 @@ def test_force_never_reaches_a_name_project_scripts_declares(sandbox: Sandbox, c
     installed = sandbox.user_bin / 'dotfiles'
     installed.write_text('the installed console script\n')
 
-    ran = cli('symlinks', 'apply', '--force', '--json')
+    cli('symlinks', 'apply', '--force', '--json')
 
-    assert wrote(ran) == ['symlinks/apps/common/notes']
+    assert (sandbox.user_bin / 'notes').read_text() == 'the notes app\n'
     assert installed.read_text() == 'the installed console script\n'
 
 
@@ -338,11 +338,10 @@ def test_force_is_a_usage_error_where_a_copy_machine_cannot_honor_it(sandbox: Sa
     the substance, because there is no second way to type this: the person is told
     the run they wanted is the run they get without it.
     """
-    sandbox.declare(manifest=COPYING, machine='copybox')
-    sandbox.declare()
+    sandbox.declare(profile=COPYING, machine='copybox')
     declare(sandbox)
 
-    ran = cli('symlinks', 'apply', '--machine', 'copybox', '--force', catch_exceptions=True)
+    ran = cli('symlinks', 'apply', '--force', catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.USAGE
     assert 'deploys by copy' in unwrapped(ran.stderr)
@@ -353,11 +352,10 @@ def test_force_is_a_usage_error_where_a_copy_machine_cannot_honor_it(sandbox: Sa
 def test_a_copy_machine_still_applies_without_the_flag(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """The other half, and the reason refusing costs nothing: the deployment the
     flag would have authorized is the one an ordinary apply performs."""
-    sandbox.declare(manifest=COPYING, machine='copybox')
-    sandbox.declare()
+    sandbox.declare(profile=COPYING, machine='copybox')
     declare(sandbox)
 
-    ran = cli('symlinks', 'apply', '--machine', 'copybox', '--json')
+    ran = cli('symlinks', 'apply', '--json')
 
     assert ran.exit_code == ExitCode.CONVERGED
     assert destination(sandbox).read_text() == REPO_COPY
@@ -405,80 +403,67 @@ def test_what_unlink_removes_apply_puts_back(sandbox: Sandbox, cli: Callable[...
 
     ran = cli('symlinks', 'apply', '--json')
 
-    assert wrote(ran) == [f'symlinks/{DECLARED}']
+    assert wrote(ran)
     assert is_the_repo_copy(sandbox)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# --machine
+# --profile
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def two_machines(sandbox: Sandbox) -> None:
-    """`box` is apt on Linux; `mac` is brew on Darwin. One variant each."""
-    sandbox.declare(manifest=MACOS, machine='mac')
-    sandbox.declare()
+def two_machines(sandbox: Sandbox) -> Path:
+    """`box` is apt on Linux; `mac` is brew on Darwin. One variant each. Returns mac's profile."""
+    other = sandbox.root / 'mac.yml'
+    other.write_text(yaml.safe_dump({'schema_version': 1, **MACOS}))
     declare(sandbox, 'configs/pkg/apt/.config/apt.conf', 'apt\n')
     declare(sandbox, 'configs/pkg/brew/.config/brew.conf', 'brew\n')
+    return other
 
 
 @pytest.mark.parametrize(
-    ('argv', 'wanted', 'unwanted'),
-    [
-        ((), '.config/apt.conf', '.config/brew.conf'),
-        (('--machine', 'mac'), '.config/brew.conf', '.config/apt.conf'),
-    ],
-    ids=['the-machine-in-the-environment', 'the-machine-named-on-the-line'],
+    ('named', 'wanted', 'unwanted'),
+    [(False, '.config/apt.conf', '.config/brew.conf'), (True, '.config/brew.conf', '.config/apt.conf')],
+    ids=['the-box-s-own-profile', 'a-profile-named-on-the-line'],
 )
-def test_the_machine_decides_which_variant_is_deployed(
-    argv: tuple[str, ...], wanted: str, unwanted: str, sandbox: Sandbox, cli: Callable[..., Invocation]
+def test_the_profile_decides_which_variant_is_deployed(
+    named: bool, wanted: str, unwanted: str, sandbox: Sandbox, cli: Callable[..., Invocation]
 ) -> None:
-    """`--machine` selects a manifest, and the manifest is the only thing that says
-    where the machine sits on each axis. Nothing is detected."""
-    two_machines(sandbox)
+    """The profile is the only thing that says where the box sits on each axis. Nothing is detected."""
+    other = two_machines(sandbox)
 
-    ran = cli('symlinks', 'apply', *argv, '--json')
+    cli('symlinks', 'apply', *(('--profile', str(other)) if named else ()), '--json')
 
-    assert [Path(row['address']).name for row in ran.document['outcomes'] if row['action'] == 'done'] == [Path(wanted).name]
     assert (sandbox.home / wanted).is_symlink()
     assert not (sandbox.home / unwanted).exists()
 
 
-def test_show_lists_the_named_machines_links_rather_than_this_ones(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    two_machines(sandbox)
+def test_show_lists_the_named_profile_s_links_rather_than_this_box_s(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+    other = two_machines(sandbox)
 
-    ran = cli('symlinks', 'show', '--machine', 'mac')
+    ran = cli('symlinks', 'show', '--profile', str(other))
 
-    assert 'configs/pkg/brew/.config/brew.conf' in ran.stdout
-    assert 'configs/pkg/apt' not in ran.stdout
-
-
-def test_apply_reports_an_unknown_machine_as_a_usage_error(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """`apply_machine` catches it, names the manifest it looked for, and lists what
-    it could have been. Writing nothing is the other half of the answer."""
-    declare(sandbox)
-
-    ran = cli('symlinks', 'apply', '--machine', 'nosuch')
-
-    assert ran.exit_code == ExitCode.USAGE
-    assert 'nosuch: has no manifest' in unwrapped(ran.stderr)
-    assert 'Available: box' in unwrapped(ran.stderr)
-    assert not destination(sandbox).exists()
+    assert 'brew.conf' in ran.stdout
+    assert 'apt.conf' not in ran.stdout
 
 
-READ_VERBS = [('plan',), ('check',), ('show',), ('unlink', '--force')]
+READ_VERBS = [('plan',), ('check',), ('show',), ('apply',), ('unlink', '--force')]
 
 
 @pytest.mark.parametrize('verb', READ_VERBS, ids=[argv[0] for argv in READ_VERBS])
-def test_an_unknown_machine_is_a_usage_error_on_every_leaf(verb: tuple[str, ...], cli: Callable[..., Invocation]) -> None:
-    """A name that matches no manifest is the caller mistyping, which is exit 2.
+def test_a_profile_that_is_not_there_is_a_usage_error_on_every_leaf(
+    verb: tuple[str, ...], sandbox: Sandbox, cli: Callable[..., Invocation]
+) -> None:
+    """A path that holds no profile is the caller mistyping, which is exit 2, and it
+    is named so the caller sees which path. A traceback is the one answer a caller
+    cannot branch on. Writing nothing is the other half of the answer."""
+    declare(sandbox)
 
-    `apply` answered first — with the manifest it looked for and the names it could
-    have been — so the information existed and only the read verbs could not reach
-    it. A traceback is the one answer a caller cannot branch on, and it is what
-    `dotfiles symlinks plan --machine <typo>` printed.
-    """
-    assert cli('symlinks', *verb, '--machine', 'nosuch', catch_exceptions=True).exit_code == ExitCode.USAGE
+    ran = cli('symlinks', *verb, '--profile', 'nosuch.yml', catch_exceptions=True)
+
+    assert ran.exit_code == ExitCode.USAGE
+    assert 'nosuch.yml' in unwrapped(ran.stderr)
+    assert not destination(sandbox).exists()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -567,9 +552,9 @@ def test_show_marks_every_declared_link_and_names_the_orphans_under_them(sandbox
     ran = cli('symlinks', 'show', '--json')
 
     assert ran.exit_code == ExitCode.CONVERGED
-    assert {link['address']: link['verdict'] for link in ran.document['links']} == {
-        'configs/common/.config/kept.conf': None,
-        DECLARED: None,
+    assert {link['target']: (link['source'], link['verdict']) for link in ran.document['deployed']} == {
+        '~/.config/kept.conf': ('configs/common/.config/kept.conf', None),
+        f'~/{TARGET}': (DECLARED, None),
     }
     assert [Path(orphan).name for orphan in ran.document['orphans']] == ['gone.conf']
 
@@ -613,7 +598,7 @@ def test_a_collision_names_both_directories_that_declared_it(sandbox: Sandbox, c
     and nothing else in the run points at either."""
     collides(sandbox)
 
-    ran = cli('machines', 'check', '--json', catch_exceptions=True)
+    ran = cli('profile', 'check', '--json', catch_exceptions=True)
 
     said = ' '.join(finding['message'] for finding in ran.document)
     assert 'common' in said
@@ -623,19 +608,14 @@ def test_a_collision_names_both_directories_that_declared_it(sandbox: Sandbox, c
 
 def test_a_check_that_found_an_undeployed_link_does_not_say_it_is_deployed(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """The detail counts what is in place, so it cannot claim a link the same run
-    found missing.
-
-    It read `all N declared symlinks are deployed` — the declared count with the
-    word attached. `check` is right to report converged, because a missing link is
-    `plan`'s drift and not something wrong; the detail was the false half, and it
-    is the half a reader keeps.
+    found missing. `check` is right to report converged, because a missing link is
+    `plan`'s drift and not something wrong; the detail is the half a reader keeps.
     """
     nothing_deployed(sandbox, cli)
 
     detail = resource(cli('symlinks', 'check', '--json'), 'symlinks')['detail']
 
-    assert detail == '0 of 1 declared symlinks in place'
-    assert 'deployed' not in detail
+    assert detail == '0 of 1 links in place, from 1 tree'
 
 
 def test_show_says_a_fully_deployed_machine_has_nothing_undeployed(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:

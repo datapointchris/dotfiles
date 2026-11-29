@@ -21,9 +21,6 @@ from collections.abc import Sequence
 from typing import Any
 
 from dotfiles import profile
-from dotfiles.coordinates import PLATFORM_BUNDLES
-from dotfiles.coordinates import VIRTUALIZATION_OF_HOST
-from dotfiles.coordinates import NetworkTrust
 
 SWITCHED_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
     'primary_workstation': {'user_timers': ('exemplar-pull', 'indy-index', 'worker-health')},
@@ -65,6 +62,12 @@ KEPT_KEYS = frozenset(
     }
 )
 """Manifest keys that a profile carries under the same name and the same value."""
+
+FLEET_TRUSTED_BUNDLES = frozenset({'macos', 'archlinux', 'linux'})
+"""The manifest platform bundles that set `network_trust: fleet`. `wsl` set `nonfleet`."""
+
+VIRTUALIZATION_OF_HOST = {'native': 'none', 'wsl': 'wsl'}
+"""A manifest's `host` axis value, as the profile's `virtualization` writes it."""
 
 TOP_LEVEL_KEY = re.compile(r'^([A-Za-z_][A-Za-z0-9_-]*)\s*:')
 
@@ -134,9 +137,7 @@ def trusted_by_fleet(manifest: Mapping[str, Any]) -> bool:
     coordinates = manifest.get('coordinates')
     if isinstance(coordinates, Mapping):
         return coordinates.get('network_trust') == 'fleet'
-    platform = manifest.get('platform')
-    bundle = PLATFORM_BUNDLES.get(platform) if isinstance(platform, str) else None
-    return bundle is not None and bundle.network_trust is NetworkTrust.FLEET
+    return manifest.get('platform') in FLEET_TRUSTED_BUNDLES
 
 
 def profile_key_of(key: str, value: Any) -> str:

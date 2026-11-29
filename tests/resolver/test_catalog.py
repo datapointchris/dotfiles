@@ -103,27 +103,12 @@ def test_every_section_in_a_declaration_file_has_a_class(file: str, known: dict[
     )
 
 
-def test_a_row_can_narrow_on_the_trust_axis() -> None:
-    """`faillock-deny` is why the field exists, and what it protects is a machine.
+def test_a_row_narrowing_on_a_value_its_axis_does_not_have_is_refused() -> None:
+    """A typo'd value narrows to nothing and the row silently applies to no machine,
+    which reads as a repo that simply never had the setting."""
+    row = catalog.ManagedFile(name='fonts', path='/etc/fonts/local.conf', append_line='x', virtualization='wsl2')
 
-    Loosening an authentication control is a defensible choice on a box on its own
-    network and is somebody else's decision on a managed one. Without an axis to
-    say so, the row rewrites `/etc/security/faillock.conf` on the work machine —
-    this repo weakening a security control on hardware it does not own.
-    """
-    row = catalog.ManagedFile(name='faillock-deny', path='/etc/security/faillock.conf', append_line='deny = 5', network_trust='fleet')
-
-    assert row.narrowing['network_trust'] == 'fleet'
-    assert row.problems() == ()
-
-
-def test_a_row_narrowing_on_a_trust_value_that_does_not_exist_is_refused() -> None:
-    """The same load-time refusal the other three axes get. A typo'd value narrows
-    to nothing and the row silently applies to no machine, which reads as a repo
-    that simply never had the setting."""
-    row = catalog.ManagedFile(name='faillock-deny', path='/etc/security/faillock.conf', append_line='deny = 5', network_trust='corporate')
-
-    assert any('network_trust' in problem for problem in row.problems())
+    assert any("declares virtualization 'wsl2'" in problem for problem in row.problems())
 
 
 def test_a_section_is_read_out_of_exactly_one_file() -> None:
@@ -216,13 +201,13 @@ def test_a_system_package_naming_no_manager_is_refused(tmp_path: Path) -> None:
     assert_named(found, 'names no package under any of apt, pacman, brew, aur')
 
 
-def test_a_package_excluding_a_host_that_does_not_exist_is_refused(tmp_path: Path) -> None:
+def test_a_package_excluding_a_virtualization_that_does_not_exist_is_refused(tmp_path: Path) -> None:
     """A misspelled exclusion silently excludes nothing, which is the failure mode
-    a negative narrowing has and a positive one does not: `host: wsl2` plans for
-    no machine and is noticed, `excludes_host: wsl2` plans for every machine and
-    is not."""
-    found = issues(tmp_path, {'system_packages': [{'name': 'docker', 'apt': 'docker-ce', 'excludes_host': 'wsl2'}]})
-    assert_named(found, "excludes host 'wsl2', which is not a host")
+    a negative narrowing has and a positive one does not: `virtualization: wsl2`
+    plans for no machine and is noticed, `excludes_virtualization: wsl2` plans for
+    every machine and is not."""
+    found = issues(tmp_path, {'system_packages': [{'name': 'docker', 'apt': 'docker-ce', 'excludes_virtualization': 'wsl2'}]})
+    assert_named(found, "excludes virtualization 'wsl2'")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -241,8 +226,8 @@ def test_an_unquoted_version_is_refused_rather_than_stringified(tmp_path: Path) 
 
 
 def test_a_flag_declared_as_a_string_is_refused(tmp_path: Path) -> None:
-    found = issues(tmp_path, {'github_releases': [{'name': 'win32yank', 'repo': 'x/y', 'requires_wsl_host': 'yes'}]})
-    assert_named(found, "declares 'requires_wsl_host' as 'yes'")
+    found = issues(tmp_path, {'go_tools': [{'name': 'mine', 'package': 'github.com/x/mine', 'requires_github_auth': 'yes'}]})
+    assert_named(found, "declares 'requires_github_auth' as 'yes'")
 
 
 def test_a_bare_tag_string_is_refused_where_a_list_is_read(tmp_path: Path) -> None:

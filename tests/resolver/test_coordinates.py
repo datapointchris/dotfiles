@@ -1,4 +1,4 @@
-"""The six axes, the four bundles, and what the machine can say about itself."""
+"""The four axes, the platform bundles, and what the machine can say about itself."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def test_axes_and_the_dataclass_agree() -> None:
     loading, on whichever machine first declares the new axis.
 
     Order as well as membership: `machine._from_axes` fills a dict by axis name,
-    but `tests/symlinks/test_coordinate_directories.py` names the six enums
+    but `tests/symlinks/test_coordinate_directories.py` names the four enums
     positionally, and a reordered dataclass would silently pair each value with
     its neighbor's type.
     """
@@ -47,9 +47,7 @@ def test_the_windows_point_selects_the_winget_family() -> None:
         axes.PackageManager.WINGET,
         axes.OSFamily.WINDOWS,
         axes.DisplayStack.NONE,
-        axes.Host.NATIVE,
-        axes.NetworkTrust.NONFLEET,
-        axes.Capacity.WORKSTATION,
+        axes.Virtualization.NONE,
     )
 
     assert windows.installers == ('winget',)
@@ -83,38 +81,33 @@ def test_a_machine_selects_one_directory_per_axis_in_axis_order() -> None:
         'pkg/pacman',
         'os/linux',
         'display/wayland',
-        'host/native',
-        'trust/fleet',
-        'capacity/workstation',
+        'virtualization/none',
     )
 
 
 @pytest.mark.parametrize(
     ('point', 'expected_problem'),
     [
-        (('pacman', 'darwin', 'aqua', 'native', 'fleet', 'workstation'), 'not a macOS package manager'),
-        (('brew', 'darwin', 'aqua', 'wsl', 'fleet', 'workstation'), 'wsl hosts Linux'),
-        (('brew', 'darwin', 'wayland', 'native', 'fleet', 'workstation'), 'wayland is a Linux display stack'),
-        (('pacman', 'linux', 'aqua', 'native', 'fleet', 'workstation'), 'aqua is the macOS display stack'),
-        (('apt', 'windows', 'none', 'native', 'nonfleet', 'workstation'), 'apt is a Unix package manager'),
-        (('winget', 'linux', 'none', 'native', 'nonfleet', 'workstation'), 'winget is a Windows Store client'),
-        (('winget', 'windows', 'none', 'wsl', 'nonfleet', 'workstation'), 'Windows is what it runs inside'),
-        (('winget', 'windows', 'wayland', 'native', 'nonfleet', 'workstation'), 'wayland is a Linux display stack'),
+        (('pacman', 'darwin', 'aqua', 'none'), 'not a macOS package manager'),
+        (('brew', 'darwin', 'aqua', 'wsl'), 'wsl runs Linux'),
+        (('brew', 'darwin', 'wayland', 'none'), 'wayland is a Linux display stack'),
+        (('pacman', 'linux', 'aqua', 'none'), 'aqua is the macOS display stack'),
+        (('apt', 'windows', 'none', 'none'), 'apt is a Unix package manager'),
+        (('winget', 'linux', 'none', 'none'), 'winget is a Windows Store client'),
+        (('winget', 'windows', 'none', 'wsl'), 'Windows is what it runs inside'),
+        (('winget', 'windows', 'wayland', 'none'), 'wayland is a Linux display stack'),
     ],
 )
-def test_a_point_no_machine_can_be_is_named_as_such(point: tuple[str, str, str, str, str, str], expected_problem: str) -> None:
-    """Six independent axes is what makes a fifth machine cheap, and also what
-    lets a manifest name a machine that cannot exist. `platform:` could not — it
-    was four hand-written tuples — so nothing has ever had to check this."""
-    manager, family, display, host, trust, capacity = point
+def test_a_point_no_machine_can_be_is_named_as_such(point: tuple[str, str, str, str], expected_problem: str) -> None:
+    """Independent axes are what make a new machine cheap, and also what let a
+    profile name a machine that cannot exist."""
+    manager, family, display, virtualization = point
     found = axes.incoherent(
         axes.Coordinates(
             axes.PackageManager(manager),
             axes.OSFamily(family),
             axes.DisplayStack(display),
-            axes.Host(host),
-            axes.NetworkTrust(trust),
-            axes.Capacity(capacity),
+            axes.Virtualization(virtualization),
         )
     )
 
@@ -130,9 +123,7 @@ def test_a_second_os_family_does_not_shadow_the_aqua_rule() -> None:
         axes.PackageManager.WINGET,
         axes.OSFamily.WINDOWS,
         axes.DisplayStack.AQUA,
-        axes.Host.NATIVE,
-        axes.NetworkTrust.NONFLEET,
-        axes.Capacity.WORKSTATION,
+        axes.Virtualization.NONE,
     )
 
     assert any('aqua is the macOS display stack' in problem for problem in axes.incoherent(windows_on_aqua))
@@ -146,24 +137,24 @@ def test_every_bundle_is_a_machine_that_can_exist() -> None:
 @pytest.mark.parametrize(
     ('version_text', 'expected'),
     [
-        ('Linux version 6.6.87.2-microsoft-standard-WSL2', axes.Host.WSL),
-        ('Linux version 7.1.4-arch1-1', axes.Host.NATIVE),
+        ('Linux version 6.6.87.2-microsoft-standard-WSL2', axes.Virtualization.WSL),
+        ('Linux version 7.1.4-arch1-1', axes.Virtualization.NONE),
     ],
 )
-def test_the_host_is_read_from_proc_version(tmp_path: Path, version_text: str, expected: axes.Host, monkeypatch) -> None:
+def test_virtualization_is_read_from_proc_version(tmp_path: Path, version_text: str, expected: axes.Virtualization, monkeypatch) -> None:
     """`$WSL_DISTRO_NAME` is absent under any process WSL did not start — a
     container, a systemd unit — which is why the file is read as well."""
     monkeypatch.delenv('WSL_DISTRO_NAME', raising=False)
     (tmp_path / 'proc').mkdir()
     (tmp_path / 'proc' / 'version').write_text(version_text)
 
-    assert axes.detect(tmp_path).host is expected
+    assert axes.detect(tmp_path).virtualization is expected
 
 
 def test_the_distro_name_is_enough_on_its_own(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv('WSL_DISTRO_NAME', 'Ubuntu')
 
-    assert axes.detect(tmp_path).host is axes.Host.WSL
+    assert axes.detect(tmp_path).virtualization is axes.Virtualization.WSL
 
 
 @pytest.mark.parametrize('system', ['Windows', 'MSYS_NT-10.0-26100', 'MINGW64_NT-10.0-26100', 'CYGWIN_NT-10.0-26100'])
@@ -191,15 +182,17 @@ def test_a_declared_axis_disagreeing_with_the_machine_is_reported() -> None:
     """A manifest declaring pacman on an apt box currently installs nothing and
     says nothing. The declaration still wins — this only makes it visible."""
     declared = axes.PLATFORM_BUNDLES['archlinux']
-    detected = axes.Detected(os_family=axes.OSFamily.LINUX, package_manager=axes.PackageManager.APT, host=axes.Host.NATIVE)
+    detected = axes.Detected(
+        os_family=axes.OSFamily.LINUX, package_manager=axes.PackageManager.APT, virtualization=axes.Virtualization.NONE
+    )
 
-    assert axes.disagreements(declared, detected) == ['manifest declares pacman, this machine has apt']
+    assert axes.disagreements(declared, detected) == ['profile declares pacman, this machine has apt']
 
 
 def test_an_undetectable_package_manager_is_not_a_disagreement() -> None:
     """A fresh box has no package manager on PATH yet, which is not evidence the
     manifest is wrong — it is the state an install starts from."""
     declared = axes.PLATFORM_BUNDLES['linux']
-    detected = axes.Detected(os_family=axes.OSFamily.LINUX, package_manager=None, host=axes.Host.NATIVE)
+    detected = axes.Detected(os_family=axes.OSFamily.LINUX, package_manager=None, virtualization=axes.Virtualization.NONE)
 
     assert axes.disagreements(declared, detected) == []

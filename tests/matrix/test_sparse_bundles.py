@@ -199,7 +199,7 @@ class TestWhatTheTargetDecides:
     """The three-way verdict, measured through `plan --offline` on the target."""
 
     def staged(self, sandbox: Sandbox, carried: dict[str, str], **described: object) -> None:
-        sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+        sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
         sandbox.stage_bundle(carried, **described)  # type: ignore[arg-type]
 
     def test_a_carried_tool_is_measured_against_the_row(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
@@ -250,7 +250,7 @@ class TestWhatTheTargetDecides:
         `apply --offline` repairs that by reinstalling the older binary the full
         bundle still holds.
         """
-        sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+        sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
         sandbox.stage_bundle({'lazygit': '0.44.0'}, name='dotfiles-offline-v20260101T000000Z-box-linux-x86_64')
         sandbox.stage_bundle(
             {},
@@ -322,7 +322,7 @@ class TestNamingWhereTheFigureCameFrom:
         """The sentence that hid a real downgrade. A fortnight-old bundle staged
         under a newer one that never unpacked took broot from 1.59.0 back to
         1.58.0, and the plan above it read as an ordinary repair."""
-        sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+        sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
         sandbox.stage_bundle({'lazygit': '0.44.0'})
         sandbox.installed('lazygit', INSTALLED)
 
@@ -334,7 +334,7 @@ class TestNamingWhereTheFigureCameFrom:
         assert 'applying installs that older build' in found['detail']
 
     def test_behind_the_bundle_names_the_bundle_rather_than_upstream(self, sandbox: Sandbox, cli) -> None:
-        sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+        sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
         sandbox.stage_bundle({'lazygit': '0.46.0'})
         sandbox.installed('lazygit', INSTALLED)
 
@@ -345,7 +345,7 @@ class TestNamingWhereTheFigureCameFrom:
 
     def test_online_the_wording_still_names_the_release(self, sandbox: Sandbox, cli) -> None:
         """The online sentence is correct and stays. Two sources, two sentences."""
-        sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+        sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
         sandbox.installed('lazygit', INSTALLED)
         sandbox.upstream({'jesseduffield/lazygit': '0.46.0'})
 
@@ -366,7 +366,7 @@ class TestWhatNoBundleEverCarries:
 
     def staged(self, sandbox: Sandbox) -> None:
         """A tool behind its upstream, on a machine with a bundle that cannot say so."""
-        sandbox.declare(packages=SYNCER, manifest=DECLARES_SYNCER)
+        sandbox.declare(packages=SYNCER, profile=DECLARES_SYNCER)
         sandbox.stage_bundle({'lazygit': '0.46.0'})
         sandbox.installed('syncer')
         sandbox.uv_installed('syncer', pin='v11.3.2')
@@ -406,7 +406,7 @@ class TestWhatNoBundleEverCarries:
         """`custom_installers` answers per entry, so a machine's bundle can carry
         five of them and miss this one. Naming the section states something false
         about the five, and the row offers no fix either way."""
-        sandbox.declare(packages=VENDOR_INSTALLER, manifest=DECLARES_VENDOR_INSTALLER)
+        sandbox.declare(packages=VENDOR_INSTALLER, profile=DECLARES_VENDOR_INSTALLER)
         sandbox.stage_bundle({'lazygit': '0.46.0'})
         sandbox.installed('terraform-ls', '0.39.0')
 
@@ -432,7 +432,7 @@ class TestWhatBundleCheckReports:
     def test_a_measured_tool_is_neither_covered_nor_a_gap(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
         """Counting it covered reports a bundle as able to repair something it does
         not hold; counting it uncovered reports a working machine as missing it."""
-        sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+        sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
         sandbox.stage_bundle({}, sparse=True, current={'binary/lazygit': INSTALLED}, built_from='a-status.json')
 
         ran = cli('bundle', 'check', '--json', catch_exceptions=True)
@@ -443,7 +443,7 @@ class TestWhatBundleCheckReports:
         assert ran.document['sparse'] is True
 
     def test_an_unconsidered_tool_is_still_a_gap(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-        sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+        sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
         sandbox.stage_bundle({}, sparse=True, current={'binary/somethingelse': '1.0.0'}, built_from='a-status.json')
 
         ran = cli('bundle', 'check', '--json', catch_exceptions=True)

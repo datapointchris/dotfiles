@@ -4,11 +4,11 @@
 # The one file in this repo that runs before anything is installed, which is why
 # it is POSIX sh, sources nothing, and is short enough to read in full before
 # running it. It stages an offline bundle if one is present, puts uv on the box,
-# installs this repo as a uv tool, and stops — printing the `dotfiles` commands
+# installs the engine as a uv tool, and stops — printing the `dotfiles` commands
 # that converge the machine rather than running one.
 #
-#   ./install.sh --machine archlinux-personal-workstation
-#   ./install.sh --machine wsl-work-workstation --offline
+#   ./install.sh
+#   ./install.sh --offline
 #
 # It ended in `exec dotfiles apply` until a bare `./install.sh` on a WSL box whose
 # `~/.env` already named it went straight into a half-hour networked run nobody
@@ -16,11 +16,11 @@
 # ever having been shown. Getting the CLI onto a machine and converging that
 # machine are separate decisions, so they are separate commands.
 #
-# It validates the manifest name itself, unlike every other check in the system,
-# because the CLI that would answer the question does not exist yet.
+# What the box is lives in ~/.config/dotfiles/profile.yml, which the CLI reads
+# and checks. This script parses no YAML: where the profile is absent, the hand-off
+# prints the command that writes it.
 set -eu
 
-MACHINE="${MACHINE:-}"
 OFFLINE=""
 STAGING="${DOTFILES_BUNDLE:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/staged}"
 BUNDLE=""
@@ -32,14 +32,6 @@ die() {
 
 require() {
   command -v "$1" >/dev/null || die "$1 is required — install it with the OS package manager, then re-run"
-}
-
-manifest_names() {
-  for path in "$DOTFILES_DIR"/install/manifests/*.yml; do
-    [ -f "$path" ] || continue
-    name="${path##*/}"
-    printf '  %s\n' "${name%.yml}"
-  done
 }
 
 # Stamped names sort as time does, so the last match across every directory is
@@ -77,13 +69,12 @@ bundle_stem() {
 
 usage() {
   cat <<'EOF'
-Usage: ./install.sh --machine NAME [--offline]
+Usage: ./install.sh [--offline]
 
 Puts uv and the dotfiles CLI on this machine and stops. Converging the machine
 is `dotfiles apply`, which this prints and never runs; selectors and every other
 flag belong to the CLI: `dotfiles apply --help`.
 
-  --machine NAME   Which manifest this machine is (or set MACHINE)
   --offline        Stage the bundle from ./ or ~/ and install uv and the CLI from it
                    with no network, then print the apply line with --offline
 EOF
@@ -92,11 +83,6 @@ EOF
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --machine)
-      MACHINE="${2:-}"
-      [ -n "$MACHINE" ] || die "--machine needs a manifest name"
-      shift 2
-      ;;
     # The one flag that is genuinely the bootstrap's: it decides where uv and the
     # wheels come from, which is decided before any CLI exists to be told. Every
     # other flag names something about converging the machine, and that command
@@ -114,20 +100,12 @@ if [ "$(id -u)" -eq 0 ] && [ "${DOTFILES_DOCKER_TEST:-}" != "true" ]; then
   die "do not run this as root"
 fi
 
-require git
 require tar
-DOTFILES_DIR=$(git -C "$(dirname -- "$0")" rev-parse --show-toplevel)
-
-if [ -z "$MACHINE" ]; then
-  echo "install.sh: --machine is required. Available manifests:" >&2
-  manifest_names >&2
-  exit 1
-fi
-if [ ! -f "$DOTFILES_DIR/install/manifests/$MACHINE.yml" ]; then
-  echo "install.sh: no manifest named '$MACHINE'. Available:" >&2
-  manifest_names >&2
-  exit 1
-fi
+# The checkout this script sits in, or the base a bundle carries, which holds no
+# git history.
+DOTFILES_DIR=$(git -C "$(dirname -- "$0")" rev-parse --show-toplevel 2>/dev/null) || DOTFILES_DIR=$(dirname -- "$0")
+[ -f "$DOTFILES_DIR/install/packages.yml" ] || die "$DOTFILES_DIR is neither a dotfiles checkout nor a bundle's base"
+PROFILE="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/profile.yml"
 
 # Unpacked here rather than by `dotfiles bundle stage`, because the CLI that
 # would run that verb is the thing the bundle exists to install.
@@ -172,19 +150,12 @@ if [ -n "$OFFLINE" ]; then
       die "$archive carries no manifest.txt, so it is not a dotfiles bundle"
     fi
 
-    # The same refusal `offline_bundle.stage` makes, and this is the path that
-    # needs it most: after the bootstrap something is always staged, so the CLI's
-    # own check never runs again on this machine. A bundle naming no machine
-    # stages, which is the rebuild state and the one that most needs to unpack.
-    built_manifest=$(sed -n 's/.*"machine"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$member/bundle.json" 2>/dev/null | head -n 1)
-    if [ -n "$built_manifest" ] && [ "$built_manifest" != "$MACHINE" ]; then
-      rm -rf "$STAGING/.unpacking"
-      die "$archive was built for $built_manifest and this machine is $MACHINE"
-    fi
-
-    # A sparse bundle omits what its premise says the target already had, and the
-    # manifest above cannot check that premise: two machines share one, so the
-    # comparison passes for the twin. The CLI compares `built_for` against this
+    # Whether the bundle was built for this box is the engine's check, which
+    # compares bundle.json's machine with the profile's on the first apply.
+    #
+    # A sparse bundle omits what its premise says the target already had, and its
+    # machine cannot check that premise: two boxes share one, so the comparison
+    # passes for the twin. The CLI compares `built_for` against this
     # box's discriminator, which is a hostname or a blake2b digest depending on a
     # coordinate declared in YAML — not a thing to resolve in POSIX sh.
     #
@@ -314,6 +285,26 @@ else
   set --
 fi
 
+# The engine is the bundle's wheel where the bundle carries one, beside the base it
+# deploys, which the CLI then reads from the data directory. Otherwise it is built
+# from this checkout.
+WHEEL=""
+if [ -n "$OFFLINE" ]; then
+  for candidate in "$BUNDLE"/engine/dotfiles-*.whl; do
+    if [ -f "$candidate" ]; then WHEEL="$candidate"; fi
+  done
+fi
+if [ -n "$WHEEL" ]; then
+  [ -d "$BUNDLE/base" ] || die "offline: $BUNDLE carries an engine and no base"
+  BASE="${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles/base"
+  rm -rf "$BASE.unpacking"
+  mkdir -p "$BASE.unpacking"
+  cp -R "$BUNDLE/base/." "$BASE.unpacking/"
+  rm -rf "$BASE"
+  mv "$BASE.unpacking" "$BASE"
+  DOTFILES_DIR="$BASE"
+fi
+
 # `uv tool install` never reads uv.lock, so the lock CI tests is handed over as
 # constraints. A pinned URL goes in as an override instead, because uv refuses a
 # constraint whose URL differs from the one the package declares. The flags are
@@ -332,7 +323,20 @@ for held in constraints overrides; do
   fi
 done
 
-uv tool install "$@" --force --editable "$DOTFILES_DIR"
+# A tool install rather than an editable one, so a commit reaching the checkout
+# changes nothing until an apply rebuilds the engine from it. The engine names
+# its commit through src/dotfiles/built_from.txt, written for the build and
+# removed after it, because uv_build has no dynamic version.
+if [ -n "$WHEEL" ]; then
+  uv tool install "$@" --force "$WHEEL"
+else
+  require git
+  STAMP="$DOTFILES_DIR/src/dotfiles/built_from.txt"
+  git -C "$DOTFILES_DIR" rev-parse HEAD >"$STAMP"
+  trap 'rm -rf "$LOCKED" "$STAMP"' EXIT
+  uv tool install "$@" --force "$DOTFILES_DIR"
+  rm -f "$STAMP"
+fi
 
 # uv reports success having written the entry point somewhere this shell cannot
 # see it, when XDG_BIN_HOME points elsewhere. Catching it here names the cause;
@@ -341,9 +345,9 @@ uv tool install "$@" --force --editable "$DOTFILES_DIR"
 ENTRY_POINT=$(command -v dotfiles) || die "installed, but 'dotfiles' is not on PATH — check \`uv tool dir --bin\`"
 BIN_DIR=$(dirname -- "$ENTRY_POINT")
 
-APPLY="--machine $MACHINE"
+APPLY=""
 if [ -n "$OFFLINE" ]; then
-  APPLY="$APPLY --offline"
+  APPLY=" --offline"
 fi
 
 echo
@@ -358,8 +362,12 @@ case ":$INHERITED_PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "  export PATH=\"$BIN_DIR:\$PATH\"" ;;
 esac
-echo "  dotfiles plan  --machine $MACHINE"
-echo "  dotfiles apply $APPLY"
+# The profile says what the box is, and nothing converges without it.
+if [ ! -f "$PROFILE" ]; then
+  echo "  dotfiles profile init --machine <this box's name> --platform <its platform bundle>"
+fi
+echo "  dotfiles plan$APPLY"
+echo "  dotfiles apply$APPLY"
 echo
 echo "plan says what apply would change, and neither needs this script again."
-echo "Stop part way with --through STAGE; dotfiles machines show $MACHINE names them."
+echo "Stop part way with --through STAGE; dotfiles profile show names them."

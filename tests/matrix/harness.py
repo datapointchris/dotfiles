@@ -1,7 +1,7 @@
 """One synthetic machine, built from files, and the front door driven against it.
 
 Every knob here is one the code already honors. The declaration is a real
-`packages.yml` and a real manifest on disk; the installed tools are real
+`packages.yml` and a real profile on disk; the installed tools are real
 executables on a real `PATH`; the upstream versions are a real release cache under
 a real `$XDG_CACHE_HOME`; the uv tools are real receipts under a real
 `$UV_TOOL_DIR`. Nothing in `src/dotfiles/` is stubbed, so what a matrix test
@@ -43,7 +43,6 @@ from typer.testing import CliRunner
 from dotfiles import checkout
 from dotfiles import deploy
 from dotfiles import envfile
-from dotfiles import machine as machines
 from dotfiles import paths
 from dotfiles import registry
 from dotfiles import releases
@@ -51,6 +50,7 @@ from dotfiles.coordinates import PackageManager
 from dotfiles.main import app
 from dotfiles.providers import bundle
 from dotfiles.providers import toolchain
+from dotfiles.refusal import Refusal
 from dotfiles.session import Session
 from dotfiles.symlinks import core
 
@@ -71,11 +71,9 @@ class ReachedTheNetwork(BaseException):
 
 
 MACHINE = 'box'
-"""The manifest every synthetic repo carries, unless a test writes another.
+"""The `machine:` every synthetic profile names, unless a test writes another.
 
-Named once because it is three things at the same address — the file
-`install/manifests/box.yml`, the `machine:` key inside it, and the `$MACHINE` the
-sandbox exports so a leaf resolves without `--machine`.
+Named once because a staged bundle's name and a shelf's directory carry it too.
 """
 
 STAGED_BUNDLE = 'dotfiles-offline-v20260814T190203Z-box-linux-x86_64'
@@ -86,7 +84,7 @@ subject is the stack orders a second bundle against it by writing an earlier or
 later stamp rather than by inventing a naming scheme of its own.
 """
 
-MINIMAL_MANIFEST: dict[str, Any] = {'machine': MACHINE, 'platform': 'linux'}
+MINIMAL_PROFILE: dict[str, Any] = {'schema_version': 1, 'machine': MACHINE, 'platform': 'linux'}
 """A machine that declares nothing, on the one platform every CI runner can be.
 
 `linux` is apt on a native host with no display stack, per
@@ -107,8 +105,8 @@ is `jesseduffield`, and a module inventing its own repo silently stops testing t
 same thing its neighbor does.
 """
 
-DECLARES_LAZYGIT: dict[str, Any] = {**MINIMAL_MANIFEST, 'github_releases': ['lazygit']}
-"""The manifest subscribing to it. Separate because declaring and subscribing are
+DECLARES_LAZYGIT: dict[str, Any] = {**MINIMAL_PROFILE, 'github_releases': ['lazygit']}
+"""The profile subscribing to it. Separate because declaring and subscribing are
 the two halves a matrix row varies independently."""
 
 SYNCER: dict[str, Any] = {'git_uv_tools': [{'name': 'syncer', 'repo': 'https://github.com/datapointchris/syncer.git'}]}
@@ -118,7 +116,7 @@ The counterpart to `LAZYGIT` across the `providers.bundle.bundlable` line: both 
 a repo to ask about, and only this one is unanswerable when the upstream in hand is
 a staged tarball."""
 
-DECLARES_SYNCER: dict[str, Any] = {**MINIMAL_MANIFEST, 'git_uv_tools': ['syncer']}
+DECLARES_SYNCER: dict[str, Any] = {**MINIMAL_PROFILE, 'git_uv_tools': ['syncer']}
 
 VENDOR_INSTALLER: dict[str, Any] = {
     'custom_installers': [{'name': 'terraform-ls', 'repo': 'hashicorp/terraform-ls', 'description': 'a vendor installer'}]
@@ -130,7 +128,7 @@ A `custom_installers` entry is staged only where it declares
 outside it. A sentence blaming the section is false on that machine, which is why
 this fixture declares no script and `LAZYGIT` cannot stand in for it."""
 
-DECLARES_VENDOR_INSTALLER: dict[str, Any] = {**MINIMAL_MANIFEST, 'custom_installers': ['terraform-ls']}
+DECLARES_VENDOR_INSTALLER: dict[str, Any] = {**MINIMAL_PROFILE, 'custom_installers': ['terraform-ls']}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -259,24 +257,35 @@ def git_checkout(path: Path, files: dict[str, str] | None = None, branch: str = 
     return path
 
 
+def profile_path_beside(repo: Path) -> Path:
+    """Where a synthetic repo's profile goes when no sandbox names its config directory."""
+    return repo.parent / 'profile.yml'
+
+
 def write_declaration(
     repo: Path,
     packages: dict[str, Any] | None = None,
-    manifest: dict[str, Any] | None = None,
+    profile: dict[str, Any] | None = None,
     flags: dict[str, Any] | None = None,
     machine: str = MACHINE,
+    *,
+    profile_path: Path | None = None,
 ) -> Path:
     """The three files every resolution reads, the pyproject the symlink pass wants,
     and the hook config uv's pin is read from.
 
     Whole files rather than a merge into what is already there: a declaration is
     the input under test, and a test that appended to one could not express "this
-    machine declares nothing".
+    machine declares nothing". A profile that names no `schema_version` or
+    `machine` is given both, so a case states only what it varies.
     """
-    (repo / 'install' / 'manifests').mkdir(parents=True, exist_ok=True)
+    (repo / 'install').mkdir(parents=True, exist_ok=True)
     (repo / 'install' / 'packages.yml').write_text(yaml.safe_dump(packages or {}, sort_keys=False))
     (repo / 'install' / 'flags.yml').write_text(yaml.safe_dump(flags or {}, sort_keys=False))
-    (repo / 'install' / 'manifests' / f'{machine}.yml').write_text(yaml.safe_dump(manifest or MINIMAL_MANIFEST, sort_keys=False))
+    written = {'schema_version': 1, 'machine': machine, **(profile or MINIMAL_PROFILE)}
+    target = profile_path or profile_path_beside(repo)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(yaml.safe_dump(written, sort_keys=False))
     # `symlinks.core.console_script_names` reads it to learn which names
     # `[project.scripts]` has already claimed in ~/.local/bin. Absent, it answers
     # the empty set — which is right, and writing one makes that a measured answer
@@ -290,7 +299,7 @@ def write_declaration(
     return repo
 
 
-def session(tmp_path: Path, packages_yml: dict[str, Any], manifest: dict[str, Any]) -> Session:
+def session(tmp_path: Path, packages_yml: dict[str, Any], profile: dict[str, Any]) -> Session:
     """A Session over a synthetic declaration, for a test that drives a resource directly.
 
     Deliberately not the sandbox: this builds no home, sets no variable and rebinds
@@ -299,10 +308,10 @@ def session(tmp_path: Path, packages_yml: dict[str, Any], manifest: dict[str, An
     and cannot be handed one.
     """
     repo = tmp_path / 'repo'
-    write_declaration(repo, packages_yml, manifest)
+    write_declaration(repo, packages_yml, profile)
     home = tmp_path / 'home'
     home.mkdir(exist_ok=True)
-    return Session(machine_name=manifest.get('machine', MACHINE), repo=repo, home=home)
+    return Session(profile_path=profile_path_beside(repo), repo=repo, home=home)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -324,6 +333,11 @@ class Sandbox:
     state: Path
     runs: Path
     uv_tools: Path
+
+    @property
+    def profile_path(self) -> Path:
+        """Where this box's profile is, which `profile.default_path()` names under the sandbox's config directory."""
+        return self.config / 'dotfiles' / 'profile.yml'
 
     bundle: Path
     """One staged bundle, inside the staging directory that holds every one.
@@ -405,17 +419,17 @@ class Sandbox:
     def declare(
         self,
         packages: dict[str, Any] | None = None,
-        manifest: dict[str, Any] | None = None,
+        profile: dict[str, Any] | None = None,
         flags: dict[str, Any] | None = None,
         machine: str | None = None,
     ) -> Path:
         """Replace this machine's declaration, and settle again. Returns the repo root.
 
         Settling afterwards rather than leaving it to the caller, because `~/.env`
-        is *rendered from* the manifest — a declaration written after the file was
+        is *rendered from* the profile — a declaration written after the file was
         settled leaves it stale, and `env` would report drift no test asked for.
         """
-        written = write_declaration(self.repo, packages, manifest, flags, machine or self.machine)
+        written = write_declaration(self.repo, packages, profile, flags, machine or self.machine, profile_path=self.profile_path)
         self.settle()
         return written
 
@@ -442,7 +456,7 @@ class Sandbox:
         `(sandbox.user_bin / 'uv').unlink()`.
 
         Silent when the declaration will not load. A matrix test writing a broken
-        manifest on purpose is measuring the refusal, and a settle that raised
+        profile on purpose is measuring the refusal, and a settle that raised
         would take the test out before the command ran.
         """
         self.installed('uv', f'uv {UV_RELEASE}')
@@ -454,8 +468,8 @@ class Sandbox:
         entry.write_text('[user]\n\tname = Synthetic Box\n\temail = box@example.invalid\n')
 
         try:
-            declared = machines.load(self.machine, self.repo)
-        except machines.MachineError:
+            declared = Session(profile_path=self.profile_path, repo=self.repo, home=self.home).machine
+        except Refusal:
             return
         envfile.write(self.env_file, declared)
 
@@ -598,7 +612,7 @@ def build(root: Path, monkeypatch: pytest.MonkeyPatch) -> Sandbox:
     monkeypatch.chdir(box.root)
     name_the_directories(box, monkeypatch)
     silence_the_ambient_environment(monkeypatch)
-    write_declaration(box.repo, machine=box.machine)
+    write_declaration(box.repo, machine=box.machine, profile_path=box.profile_path)
     rebind(box, monkeypatch)
     # An absolute path, so an offline run would otherwise accept this desk's `/usr/bin/node`.
     monkeypatch.setattr(registry, 'PACKAGED_NODE', {manager: (root / 'packaged' / 'node',) for manager in PackageManager})
@@ -630,7 +644,7 @@ def name_the_directories(box: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('UV_TOOL_DIR', str(box.uv_tools))
     monkeypatch.setenv('DOTFILES_DIR', str(box.repo))
     monkeypatch.setenv('DOTFILES_BUNDLE', str(box.staging))
-    monkeypatch.setenv('MACHINE', box.machine)
+    monkeypatch.delenv('MACHINE', raising=False)
     monkeypatch.setenv('PATH', f'{box.bin}{os.pathsep}{box.user_bin}{os.pathsep}/usr/bin{os.pathsep}/bin')
 
 
@@ -701,7 +715,7 @@ def rebind_default(monkeypatch: pytest.MonkeyPatch, function: Any, parameter: st
     object — so `paths.REPO_ROOT = x` after the fact changes nothing about a
     signature that read it at import. Setting the class attribute does not either:
     a dataclass bakes the value into the generated `__init__`'s defaults tuple, and
-    `Session(machine_name='box').repo` still answers the old path.
+    `Session().repo` still answers the old path.
 
     The position is computed from the signature rather than written down, so a
     parameter added before this one cannot silently move the value onto its

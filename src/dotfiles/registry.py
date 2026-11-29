@@ -84,7 +84,7 @@ class Provider:
     """
 
     name: str
-    """What `--skip`, `machines show` and the run record call it."""
+    """What `--skip`, `profile show` and the run record call it."""
 
     resource: str
     """The CLI noun that groups it.
@@ -1202,7 +1202,12 @@ class GoToolchain(ToolchainProvider):
         )
 
     def converge(self, session: MachineContext, privilege: Escalates) -> providers.Result:
-        return toolchain.install_go(coordinates.target_for(session.machine.coordinates), privilege, offline=self.routed(session).bundled)
+        return toolchain.install_go(
+            coordinates.target_for(session.machine.coordinates),
+            privilege,
+            offline=self.routed(session).bundled,
+            module_env=toolchain.gonosumdb(session.catalog),
+        )
 
     def needs_root(self, item: DesiredItem, machine: machines.Machine) -> bool:
         return True
@@ -1835,18 +1840,15 @@ def precondition_of(entry: catalogs.Entry) -> planning.Precondition:
 
 def selector_of(section: str, machine: machines.Machine, name: str) -> str:
     subscription = machine.subscription(section)
-    if subscription.tier:
-        return f'tier:{subscription.tier}'
-    _, key = machines.SUBSCRIPTIONS[section]
-    if profile := machine.profile_declaring(key or '', name) or machine.profile_declaring(key or ''):
-        return f'profile:{profile}'
+    if tool_set := machine.tool_set_declaring(section, name) or machine.tool_set_declaring(section):
+        return f'tool-set:{tool_set}'
     if subscription.declared:
-        return f'manifest:{section}'
+        return f'profile:{section}'
     return f'catalog:{section}'
 
 
 def decided_by(entry: catalogs.SystemConfig) -> str:
-    """What put this row in the plan, for `machines show` to print."""
-    narrowings = {'package': entry.requires_package, **entry.narrowing, 'feature': entry.feature}
+    """What put this row in the plan, for `profile show` to print."""
+    narrowings = {'package': entry.requires_package, **entry.narrowing, 'opt_in': entry.section if entry.opt_in else ''}
     named_by = ', '.join(f'{key}:{value}' for key, value in narrowings.items() if value)
     return named_by or 'every machine'

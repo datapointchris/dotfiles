@@ -65,15 +65,15 @@ def test_an_unreadable_catalog_stops_the_phase_rather_than_installing_latest(tmp
     difference installed latest over a pin nobody could see. A raise cannot be
     confused with an empty answer."""
     repo = tmp_path / 'repo'
-    (repo / 'install' / 'manifests').mkdir(parents=True)
+    (repo / 'install').mkdir(parents=True, exist_ok=True)
     (repo / 'install' / 'packages.yml').write_text('github_releases: [unclosed\n')
     (repo / 'install' / 'flags.yml').write_text('{}')
-    (repo / 'install' / 'manifests' / 'box.yml').write_text('machine: box\nplatform: linux\n')
+    (repo / 'profile.yml').write_text('schema_version: 1\n' + 'machine: box\nplatform: linux\n')
 
     # Asked of `Session.catalog`, which is the one reading of packages.yml a run
     # has — so this is the parse every phase depends on, not a second one that
     # could raise while the real one did not.
-    live = Session(machine_name='box', repo=repo, home=tmp_path / 'home')
+    live = Session(profile_path=repo / 'profile.yml', repo=repo, home=tmp_path / 'home')
 
     with pytest.raises(Exception, match='unclosed|expected|while parsing'):
         _ = live.catalog

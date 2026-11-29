@@ -8,8 +8,8 @@ What an unpinned version costs is a whole apply spending the network it was told
 not to: GitHub per declared release, a fetch per plugin clone, and every manager
 in `syspkg.NETWORKED`.
 
-The session is also the one place that resolves which machine a run is about,
-and a walk over the package holds every other module to it.
+The session is also the one place that looks `MACHINE` up, to refuse a box that
+still sets it, and a walk over the package holds every other module to it.
 """
 
 from __future__ import annotations
@@ -18,11 +18,13 @@ import ast
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
 import dotfiles
+from dotfiles import profile as profiles
+from dotfiles.main import app
 from dotfiles.session import Session
-
-MACHINE = 'linux-lxc-server'
+from dotfiles.vocabulary import ExitCode
 
 PACKAGE = Path(dotfiles.__file__).parent
 
@@ -58,18 +60,18 @@ def machine_reads() -> list[str]:
     return found
 
 
-def test_only_the_session_resolves_which_machine_this_is() -> None:
-    """`session.resolve_machine` reads the argument, then `$MACHINE`, then `~/.env`.
+def test_only_the_session_looks_machine_up() -> None:
+    """`session.refuse_retired_machine` reads `$MACHINE`, then `~/.env`.
 
-    A second resolver reading only the environment answers differently under a
-    systemd timer, launchd or `docker exec`, none of which inherit `~/.env`: one
-    command finds the machine while another reports it unset. The session's own
-    reads are asserted too, so a walk that finds nothing cannot pass.
+    A second reader of only the environment answers differently under a systemd
+    timer, launchd or `docker exec`, none of which inherit `~/.env`: one command
+    refuses while another converges what the profile says. The session's own reads
+    are asserted too, so a walk that finds nothing cannot pass.
     """
     reads = machine_reads()
 
     assert reads, 'the walk found no read of MACHINE at all, so it proves nothing'
-    assert all(read.startswith('session.py:') for read in reads), f'resolve the machine through session.resolve_machine: {reads}'
+    assert all(read.startswith('session.py:') for read in reads), f'look MACHINE up only in session.py: {reads}'
 
 
 @pytest.mark.parametrize(
@@ -82,7 +84,7 @@ def test_only_the_session_resolves_which_machine_this_is() -> None:
     ],
 )
 def test_refresh_survives_only_when_the_run_has_a_network(offline: bool, asked: bool, carried: bool) -> None:
-    session = Session.resolve(MACHINE, offline=offline, refresh=asked)
+    session = Session.resolve(offline=offline, refresh=asked)
 
     assert session.refresh is carried
     assert session.offline is offline
@@ -92,7 +94,7 @@ def test_an_apply_asking_to_refresh_offline_is_narrowed_rather_than_refused() ->
     """`apply_machine` passes `refresh=True` unconditionally, so the narrowing is
     what stops `apply --offline` reaching the network. A refusal here would make
     the flag pair unusable rather than redundant."""
-    session = Session.resolve(MACHINE, offline=True, refresh=True)
+    session = Session.resolve(offline=True, refresh=True)
 
     assert session.refresh is False
 
@@ -101,6 +103,32 @@ def test_direct_construction_keeps_the_pair_a_caller_set() -> None:
     """The narrowing is a guarantee of the front door, not of the dataclass. A
     test building the contradictory pair on purpose still gets it, which is what
     makes the assertions above measure `resolve` rather than `__init__`."""
-    session = Session(machine_name=MACHINE, offline=True, refresh=True)
+    session = Session(offline=True, refresh=True)
 
     assert session.refresh is True
+
+
+@pytest.mark.parametrize(
+    ('profile_written', 'step'),
+    [
+        (True, "perl -i -ne 'print unless /^export MACHINE=/' ~/.env"),
+        (False, 'install/manifests/old-box.yml | dotfiles profile init --from-manifest - --local-overlay-from'),
+    ],
+    ids=['with-a-profile', 'before-the-profile'],
+)
+def test_a_machine_still_named_in_the_env_file_is_refused_with_the_step_that_ends_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile_written: bool, step: str
+) -> None:
+    """A box configured for a manifest still exports `MACHINE`, and reading a profile
+    there would converge something other than what the box was set up as."""
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
+    (tmp_path / '.env').write_text('export MACHINE=old-box\n')
+    if profile_written:
+        profiles.default_path().parent.mkdir(parents=True)
+        profiles.default_path().write_text('schema_version: 1\nmachine: old-box\nplatform: linux\n')
+
+    ran = CliRunner().invoke(app, ['plan'])
+
+    assert ran.exit_code == ExitCode.USAGE, ran.output
+    assert step in ' '.join(ran.output.split())

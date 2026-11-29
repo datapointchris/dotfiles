@@ -347,13 +347,13 @@ def test_a_sparse_bundle_built_against_this_machine_reports_its_omissions_curren
     assert status, f'the upload named no status: {uploaded.stderr[-2000:]}'
 
     # The status this machine just sent, by name. A kept builder still has every
-    # earlier machine's status for this manifest, and `latest` refuses to pick one.
-    manifest = machine.environment.manifest
+    # earlier box's status for this machine, and `latest` refuses to pick one.
+    named = machine.environment.machine
     fetched = exchange.ran(
         builder,
-        f'cd {builder.environment.home}/dotfiles && uv run dotfiles status download --machine {manifest} --status {status[1]} --print-path',
+        f'cd {builder.environment.home}/dotfiles && uv run dotfiles status download --machine {named} --status {status[1]} --print-path',
     )
-    built = exchange.build_bundle_in(builder, manifest, against=fetched.splitlines()[-1])
+    built = exchange.build_bundle_in(builder, machine.environment, against=fetched.splitlines()[-1])
     name = built.rsplit('/', 1)[-1]
     assert name.endswith('-sparse.tar.gz'), f'a sparse build has to say so in its own name: {name}'
     exchange.ran(builder, f'cd {builder.environment.home}/dotfiles && uv run dotfiles bundle upload')
@@ -389,7 +389,7 @@ def test_one_apply_asks_a_builder_for_the_blocked_tool_no_bundle_carries_and_ins
     machine, builder = exchanging
     home = machine.environment.home
     aside = f'{home}/bundles-set-aside'
-    requests = f'{exchange.SHELF_ROOT}/requests/{machine.environment.manifest}'
+    requests = f'{exchange.SHELF_ROOT}/requests/{machine.environment.machine}'
     exchange.declare_transport(machine, builder, extra='request_bundle_when_blocked_items_are_behind = true\n')
     machine.exec(
         f'mkdir -p {aside} && mv {home}/.cache/dotfiles/staged {home}/.cache/dotfiles/bundles {home}/dotfiles-offline-*.tar.gz {aside}/',

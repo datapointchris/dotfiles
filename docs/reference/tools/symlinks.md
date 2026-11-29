@@ -2,7 +2,7 @@
 
 Deploys this repo into `$HOME`: a common base, plus one `<axis>/<value>`
 directory per coordinate axis the machine sits on. `dotfiles symlinks --help`
-lists the verbs, and `dotfiles machines show` prints the point a machine sits at.
+lists the verbs, and `dotfiles profile show` prints the point a machine sits at.
 
 ## Two of the three trees do not mirror into `$HOME`
 
@@ -70,8 +70,8 @@ where comparing bytes answers it.
 
 The module docstring in `src/dotfiles/resources/symlinks.py` carries the rest of
 what copy retires and why each was given up in the open.
-`install/manifests/windows-work-workstation.yml` says why the boolean is
-declared rather than derived from `os_family`.
+A profile's `deploy_by_copy: true` declares it, rather than `os_family`
+deriving it, because the refusal is a box's policy and not its platform's.
 
 ## A template carries a per-machine value into a file that cannot read one
 
@@ -83,7 +83,7 @@ its environment reaches only processes that sourced `~/.env`, and an
 and the write.
 
 Every placeholder is a `required:` entry in `install/flags.yml`.
-`dotfiles machines check` fails a template whose placeholder some machine
+`dotfiles tool-sets check` fails a template whose placeholder some machine
 selecting it is never asked for. On that machine only the template's own row
 would name the value. The env check and the generated block in `~/.env` list
 only the machine's `required:` entries. An unset value is named twice by

@@ -27,8 +27,8 @@ from pathlib import PurePosixPath
 import pytest
 
 from dotfiles import catalog
+from dotfiles import coordinates as axes
 from dotfiles import github_release
-from dotfiles import machine as machines
 from dotfiles import plan as planning
 from dotfiles.coordinates import Arch
 from dotfiles.coordinates import OSFamily
@@ -109,11 +109,10 @@ def families_asked_for() -> dict[str, frozenset[OSFamily]]:
     """
     declared = catalog.load()
     found: dict[str, set[OSFamily]] = {}
-    for name in machines.names(REPO_ROOT):
-        machine = machines.load(name, REPO_ROOT)
+    for point in axes.PLATFORM_BUNDLES.values():
         for entry in declared.section('github_releases'):
-            if machine.subscription('github_releases').wants(entry) and planning.available(entry, machine.coordinates):
-                found.setdefault(entry.name, set()).add(machine.coordinates.os_family)
+            if planning.available(entry, point):
+                found.setdefault(entry.name, set()).add(point.os_family)
     return {entry: frozenset(families) for entry, families in found.items()}
 
 

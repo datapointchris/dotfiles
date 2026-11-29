@@ -22,7 +22,6 @@ import pytest
 from relay import declare
 from relay import install_relay
 
-from dotfiles import coordinates as axes
 from dotfiles import paths
 from dotfiles import publishing
 from dotfiles import publishing as status_commands
@@ -59,7 +58,7 @@ class TestWhatTheDocumentCovers:
     def test_it_carries_no_resource_outside_the_allowlist(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
         """`identity` is the one that matters and the one this is really about: its
         rows are `user.name` and `user.email`, and a nonfleet box defaults to the
-        employer identity."""
+        identity its administrator set."""
         ran = cli('status', 'show', '--json')
         covered = {vocabulary.parse_address(str(row['address']))[0] for row in ran.document['resources']}
 
@@ -180,7 +179,7 @@ class TestTheGate:
         monkeypatch.setenv('WINDOWS_USER', 'zz00000')
         monkeypatch.setenv('WINDOWS_DOMAIN', 'corp')
 
-        assert publishing.identifying(axes.NetworkTrust.NONFLEET) == {
+        assert publishing.identifying(publishing.Hostname.DIGEST) == {
             'this machine name': paths.machine_id(),
             'the account this runs as': getpass.getuser(),
             'the Windows account': 'zz00000',
@@ -194,7 +193,7 @@ class TestTheGate:
         monkeypatch.delenv('WINDOWS_DOMAIN', raising=False)
         monkeypatch.setattr(publishing.Path, 'home', staticmethod(lambda: tmp_path))
 
-        named = publishing.identifying(axes.NetworkTrust.NONFLEET)
+        named = publishing.identifying(publishing.Hostname.DIGEST)
 
         assert named['the Windows account'] == ''
         assert publishing.redacted({'rows': ['nothing here']}, named) == ()
@@ -203,7 +202,7 @@ class TestTheGate:
         """`written_by` carries the bare hostname on `FLEET`, deliberately. Screening
         rows against it too withholds a row to hide a string traveling one key
         over — the builder loses a tool and the name ships regardless."""
-        assert publishing.identifying(axes.NetworkTrust.FLEET) == {'the account this runs as': getpass.getuser()}
+        assert publishing.identifying(publishing.Hostname.NAMED) == {'the account this runs as': getpass.getuser()}
 
 
 class TestMaskingKeepsTheEvidence:
@@ -286,7 +285,7 @@ class TestTheValuesSetByHand:
         account and records the answer, so the id reaches a run record in an
         `answer` and a `target` — matching no token shape and no credential word."""
         monkeypatch.setenv('WINDOWS_USER', 'zz00000')
-        named = publishing.identifying(axes.NetworkTrust.NONFLEET)
+        named = publishing.identifying(publishing.Hostname.DIGEST)
 
         problems = publishing.redacted({'rows': [{'target': '/mnt/c/Users/zz00000/AppData'}]}, named)
 
@@ -294,7 +293,7 @@ class TestTheValuesSetByHand:
 
     def test_the_refusal_carries_an_issue_and_names_what_would_have_been_sent(self) -> None:
         with pytest.raises(publishing.Unpublishable) as refused:
-            publishing.publishable({'scope': ['identity'], 'resources': []}, axes.NetworkTrust.NONFLEET)
+            publishing.publishable({'scope': ['identity'], 'resources': []}, publishing.Hostname.DIGEST)
 
         assert refused.value.code is ExitCode.ISSUE
         assert 'dotfiles status show --json' in refused.value.advice
@@ -356,7 +355,7 @@ class TestWithholdingARowRatherThanRefusingTheDocument:
         use the machine the suite is running on."""
         banner = f'syncthing v2.1.3 syncthing@{paths.machine_id()}'
 
-        screen = publishing.publishable(relayed(banner), axes.NetworkTrust.NONFLEET)
+        screen = publishing.publishable(relayed(banner), publishing.Hostname.DIGEST)
 
         assert screen.withheld == ('ghrelease/syncthing',)
         assert screen.problems == ()
@@ -409,29 +408,33 @@ class TestPublishing:
     def test_a_fleet_machine_names_itself_in_the_filename(
         self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Two machines share `macos-personal-workstation`, so the manifest alone
-        would have one overwrite the other. On the fleet the hostname is not a
-        secret and it is what a reader of the shelf wants.
+        """Two machines can share one profile name, so the name alone would have one
+        overwrite the other. Where `[publishing] hostname = "named"`, the hostname
+        is no secret and it is what a reader of the shelf wants.
 
         The hostname is pinned to one without a hyphen. A hyphenated one falls back
         to the digest, so the real one would decide the outcome on whichever box ran this."""
         monkeypatch.setattr(paths, 'machine_id', lambda: 'workstation')
+        config = sandbox.profile_path.parent / 'config.toml'
+        config.write_text(
+            config.read_text() + '\n[publishing]\nhostname = "named"\n' if config.exists() else '[publishing]\nhostname = "named"\n'
+        )
         cli('status', 'upload')
         published = next(iter(shelf(server).iterdir())).name
 
         assert status_commands.wrote(published) == 'workstation'
 
     def test_off_the_fleet_the_discriminator_names_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The hostname is an employer asset tag on the machine this exists for, so
+        """The hostname is a managed asset tag on the machine this exists for, so
         anything that is not FLEET gets a digest — the direction a privacy boundary
         has to fail in. Pinned to a hostname without a hyphen, the only kind the
         FLEET answer names rather than digests."""
         named = 'workstation'
         monkeypatch.setattr(paths, 'machine_id', lambda: named)
 
-        assert status_commands.discriminator(axes.NetworkTrust.FLEET) == named
-        assert status_commands.discriminator(axes.NetworkTrust.NONFLEET) != named
-        assert len(status_commands.discriminator(axes.NetworkTrust.NONFLEET)) == 8
+        assert status_commands.discriminator(publishing.Hostname.NAMED) == named
+        assert status_commands.discriminator(publishing.Hostname.DIGEST) != named
+        assert len(status_commands.discriminator(publishing.Hostname.DIGEST)) == 8
 
     def test_a_hyphenated_hostname_falls_back_to_the_digest(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """`wrote` recovers the discriminator by splitting on the last hyphen, and
@@ -439,10 +442,10 @@ class TestPublishing:
         monkeypatch.setattr(paths, 'machine_id', lambda: 'my-laptop')
         stamped = dt.datetime(2026, 9, 9, 12, tzinfo=dt.UTC)
 
-        name = status_commands.filename(MACHINE, stamped, axes.NetworkTrust.FLEET)
+        name = status_commands.filename(MACHINE, stamped, publishing.Hostname.NAMED)
 
-        assert status_commands.discriminator(axes.NetworkTrust.FLEET) != 'my-laptop'
-        assert status_commands.wrote(name) == status_commands.discriminator(axes.NetworkTrust.FLEET)
+        assert status_commands.discriminator(publishing.Hostname.NAMED) != 'my-laptop'
+        assert status_commands.wrote(name) == status_commands.discriminator(publishing.Hostname.NAMED)
 
     def test_composing_a_document_writes_no_run_record(self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]) -> None:
         """`runs.write` re-points `latest` at whatever it wrote. Composing after an

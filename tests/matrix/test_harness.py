@@ -59,7 +59,7 @@ def test_the_machine_resolves_without_being_named(sandbox: Sandbox) -> None:
 
 
 def test_a_declared_section_reaches_the_resolved_plan(sandbox: Sandbox) -> None:
-    sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+    sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
 
     assert [item.name for item in Session.resolve().plan.items] == ['uv', 'lazygit']
 
@@ -111,7 +111,7 @@ def test_a_json_run_puts_the_document_on_stdout_and_nothing_else(cli: Callable[.
 def test_a_declared_release_that_is_absent_is_what_plan_reports(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """The whole harness in one line: a declaration written by the test, an empty
     `PATH`, and a verdict that could only have come from those two."""
-    sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+    sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
 
     ran = cli('packages', 'plan', '--json')
 
@@ -128,7 +128,7 @@ def test_an_installed_tool_at_the_newest_release_reports_nothing_pending(sandbox
     whatever GitHub published this morning — and the test would be asserting about
     lazygit rather than about the harness.
     """
-    sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+    sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
     sandbox.installed('lazygit', 'lazygit version 0.45.0')
     sandbox.upstream({'jesseduffield/lazygit': 'v0.45.0'})
 
@@ -139,7 +139,7 @@ def test_an_installed_tool_at_the_newest_release_reports_nothing_pending(sandbox
 
 
 def test_an_installed_tool_behind_the_release_cache_is_pending(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+    sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
     sandbox.installed('lazygit', 'lazygit version 0.44.0')
     sandbox.upstream({'jesseduffield/lazygit': 'v0.45.0'})
 
@@ -152,7 +152,7 @@ def test_an_installed_tool_behind_the_release_cache_is_pending(sandbox: Sandbox,
 def test_an_expired_cache_entry_is_unmeasured_rather_than_current(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """`age` is the knob for the rule the cache exists to keep: it may be out of
     date, it may not lie."""
-    sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+    sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
     sandbox.installed('lazygit', 'lazygit version 0.44.0')
     sandbox.upstream({'jesseduffield/lazygit': 'v0.45.0'}, age=releases.TTL + dt.timedelta(hours=1))
 
@@ -245,7 +245,7 @@ def test_an_env_apply_writes_the_sandbox_env_file(sandbox: Sandbox, cli: Callabl
     cli('env', 'apply')
 
     assert sandbox.env_file.is_file()
-    assert 'export MACHINE="${MACHINE:-box}"' in sandbox.env_file.read_text()
+    assert '# Generated for box from its profile' in sandbox.env_file.read_text()
 
 
 def test_a_shadowed_binary_wins_over_the_real_one(sandbox: Sandbox) -> None:
@@ -266,7 +266,7 @@ def test_an_apply_that_would_install_is_stopped_rather_than_recorded_as_a_failur
     """
     sandbox.declare(
         packages={'uv_tools': {'lint': [{'name': 'ruff'}]}},
-        manifest={'machine': 'box', 'platform': 'linux', 'uv_tools': ['ruff']},
+        profile={'machine': 'box', 'platform': 'linux', 'uv_tools': ['ruff']},
     )
 
     with pytest.raises(BaseException, match='would install on this machine'):
@@ -304,7 +304,7 @@ def test_a_refresh_that_would_measure_upstream_is_stopped_rather_than_answered(s
     The tool has to be *installed* for the question to be asked at all: presence is
     measured first, and a tool that is not there has no currency to have.
     """
-    sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+    sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
     sandbox.installed('lazygit', 'lazygit version 0.44.0')
 
     with pytest.raises(ReachedTheNetwork):
@@ -315,7 +315,7 @@ def test_a_default_run_never_consults_the_network_at_all(sandbox: Sandbox, cli: 
     """The guard proves nothing went out; this proves nothing tried. `check` runs at
     a prompt and on a timer, and the default must not spend an API call per
     release."""
-    sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+    sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
 
     ran = cli('packages', 'check', '--json')
 

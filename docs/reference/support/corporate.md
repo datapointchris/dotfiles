@@ -99,8 +99,8 @@ blocked items from it and contacts no remote.
 
 ## The config names what this network blocks, and one apply routes around it
 
-This box is only partly blocked. Its config, deployed from
-`configs/trust/nonfleet/.config/dotfiles/config.toml`, lists the hosts it refuses
+This box is only partly blocked. Its config, deployed from the box's local
+overlay at `~/.config/dotfiles/local-overlay/`, lists the hosts it refuses
 under `[network] blocked`. `dotfiles network check` probes the hosts the plan
 reaches. It names a refused host the list leaves out, and a listed host that
 answers.

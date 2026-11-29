@@ -85,7 +85,7 @@ def test_a_status_reaches_the_shelf_over_the_transport(builder: Machine) -> None
 
     assert published.returncode == 0, published.stderr or published.stdout
 
-    shelf = f'{exchange.SHELF_ROOT}/status/{builder.environment.manifest}'
+    shelf = f'{exchange.SHELF_ROOT}/status/{builder.environment.machine}'
     listed = builder.read(f'{exchange.TRANSPORT} list {shelf}')
 
     assert listed.strip(), f'nothing landed on {shelf}'
@@ -112,7 +112,7 @@ def test_a_request_is_built_by_serve_and_staged_by_the_box_that_asked(builder: M
     status and uploads, and the waiting request stages the bundle naming it.
     """
     cli = f'cd {builder.environment.home}/dotfiles && uv run dotfiles'
-    requests = f'{exchange.SHELF_ROOT}/requests/{builder.environment.manifest}'
+    requests = f'{exchange.SHELF_ROOT}/requests/{builder.environment.machine}'
 
     def listed() -> set[str]:
         return set(builder.read(f'{exchange.TRANSPORT} list {requests} 2>/dev/null').split())

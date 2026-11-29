@@ -176,7 +176,7 @@ the whole matrix exists to keep. All three verbs carry it for that one reason, a
 
 def machine(sandbox: Sandbox, relation: Against, packages: dict | None = None) -> None:
     """A machine standing in this relation to its upstream."""
-    sandbox.declare(packages=packages or DECLARED, manifest=SUBSCRIBES)
+    sandbox.declare(packages=packages or DECLARED, profile=SUBSCRIBES)
     sandbox.installed(TOOL, relation.reported)
     if relation.upstream is not None:
         sandbox.upstream({REPO: relation.upstream}, age=relation.age)
@@ -330,7 +330,7 @@ def test_a_release_the_loader_refuses_is_stale_and_left_to_a_person(
 ) -> None:
     """The refusal is a measurement, so the row is drift rather than unknown, and no
     verb plans it: a reinstall would write the same build."""
-    sandbox.declare(packages=DECLARED, manifest=SUBSCRIBES)
+    sandbox.declare(packages=DECLARED, profile=SUBSCRIBES)
     sandbox.unloadable(TOOL, REFUSED)
     sandbox.upstream({REPO: 'v0.45.0'})
 
@@ -345,7 +345,7 @@ def test_a_release_the_loader_refuses_is_stale_and_left_to_a_person(
 
 def test_an_offline_apply_leaves_a_release_the_loader_refuses(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """Acting would reinstall the bytes the loader just refused, and report that as a repair."""
-    sandbox.declare(packages=DECLARED, manifest=SUBSCRIBES)
+    sandbox.declare(packages=DECLARED, profile=SUBSCRIBES)
     sandbox.unloadable(TOOL, REFUSED)
     sandbox.stage_bundle({TOOL: '0.45.0'})
 
@@ -427,7 +427,7 @@ same comparison means the opposite and is therefore silent.
 
 def offline_machine(sandbox: Sandbox, relation: Staged, packages: dict | None = None) -> None:
     """A machine with a bundle staged, standing in this relation to it."""
-    sandbox.declare(packages=packages or DECLARED, manifest=SUBSCRIBES)
+    sandbox.declare(packages=packages or DECLARED, profile=SUBSCRIBES)
     sandbox.installed(TOOL, relation.reported)
     sandbox.stage_bundle({TOOL: relation.bundled} if relation.bundled else {'other-tool': '1.0.0'})
 
@@ -488,7 +488,7 @@ def test_offline_needs_a_bundle_before_it_measures_anything(sandbox: Sandbox, cl
     rather than a machine full of unmeasurable rows: an offline run with no bundle
     could install nothing whatever it found.
     """
-    sandbox.declare(packages=DECLARED, manifest=SUBSCRIBES)
+    sandbox.declare(packages=DECLARED, profile=SUBSCRIBES)
     sandbox.installed(TOOL, 'lazygit version 0.44.0')
 
     ran = cli('packages', 'apply', '--offline')

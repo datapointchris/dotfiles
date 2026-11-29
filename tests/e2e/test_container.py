@@ -106,11 +106,9 @@ def test_the_shadow_names_whoever_called_it(container: Machine) -> None:
 
 
 def test_the_machine_declares_itself_before_anything_runs(fresh_container: Machine) -> None:
-    """`~/.env` either was written here or is deliberately absent so `install.sh`
-    generates it — and generating it is the step being rehearsed."""
+    """A box is its profile before it applies, so the profile is there before any command runs."""
     home = fresh_container.environment.home
-    exists = fresh_container.succeeds(f'test -f {home}/.env')
-    assert exists == (fresh_container.environment.env_file is not None)
+    assert fresh_container.succeeds(f'test -f {home}/.config/dotfiles/profile.yml')
 
 
 def test_the_network_is_the_one_the_work_box_measured(container: Machine) -> None:

@@ -181,7 +181,7 @@ def test_an_apply_publishes_nothing_unless_the_machine_asked(
     sandbox: Sandbox, server: Path, named: str, cli: Callable[..., Invocation]
 ) -> None:
     """Off by default. A converge that reaches a server unasked is a change in
-    posture on an employer network, so the flag is the whole permission."""
+    posture on a managed network, so the flag is the whole permission."""
     ran = cli('apply')
 
     assert ran.exit_code in {ExitCode.CONVERGED, ExitCode.DRIFT}

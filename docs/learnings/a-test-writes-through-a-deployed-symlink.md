@@ -10,7 +10,7 @@ nothing names a registry: set repos_registry in /home/chris/.config/dotfiles/con
 ```
 
 Two things had happened. The tracked source
-`configs/trust/fleet/.config/dotfiles/config.toml` was cut from 57 lines to 2,
+`.config/dotfiles/config.toml` in the fleet's config tree was cut from 57 lines to 2,
 uncommitted on `main`, and the deployed `~/.config/dotfiles/config.toml` had stopped
 being a symlink and was a regular 27-byte file. Every other deployed config was still
 a link into the repo, and the run records name the only two applies in the window, so
@@ -67,7 +67,7 @@ path into the checkout.
 Two repairs, because there are two ends and one is not enough:
 
 ```bash
-git restore -- configs/trust/fleet/.config/dotfiles/config.toml
+git -C <the tree that holds it> restore -- configs/common/.config/dotfiles/config.toml
 dotfiles symlinks apply --force
 ```
 

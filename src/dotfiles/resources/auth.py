@@ -5,7 +5,7 @@ installed, every symlink deployed and every flag set while the CLIs that do the
 work all sit logged out. Without this resource `dotfiles check` prints a screen of
 converged rows while the data CLIs cannot answer a single request between them.
 
-**The manifest names which; this module says how.** A machine's `auth:` list is
+**The profile names which; this module says how.** A profile's `logged_in_clis:` list is
 the roster, and the table below is the probe for each name. That is the shape
 `custom_installers` and `steps` settled on, and it is forced here for a reason
 neither of them had: half the roster is installed outside this repo entirely —
@@ -108,14 +108,14 @@ class Observed:
         the summary contradicting its own evidence.
         """
         if not self.found:
-            return 'this machine declares nothing under `auth:`'
+            return 'this profile names nothing under `logged_in_clis:`'
         return f'{self.present} of {len(self.found)} declared tool(s) authenticated'
 
     @property
     def inventory(self) -> tuple[Examined, ...]:
         """The tools that showed a credential, each with what was found.
 
-        Declaration order rather than sorted, matching the manifest's `auth:` list,
+        Declaration order rather than sorted, matching the profile's `logged_in_clis:` list,
         so the rows read as the roster with the logged-out ones lifted out of it.
         """
         return tuple(Examined(tool, credential.detail) for tool, credential in self.found.items() if credential.verdict is Verdict.MATCHED)
@@ -123,10 +123,10 @@ class Observed:
 
 class AuthResource:
     name = NAME
-    help = 'the tools declared under `auth:`, and whether each can log in'
+    help = 'the tools named under `logged_in_clis:`, and whether each can log in'
 
     def observe(self, session: Session, plan: Plan) -> Observed:
-        return Observed({tool: asked(tool, session) for tool in session.machine.auth})
+        return Observed({tool: asked(tool, session) for tool in session.machine.logged_in_clis})
 
     def diff(self, plan: Plan, observed: Observed) -> tuple[Change, ...]:
         """One row per tool that could not show a credential.

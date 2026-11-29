@@ -24,7 +24,7 @@ be scenery. The day it starts reading a third, this file should move.
 - **A machine that declared no remote is a fault here and nowhere else.** Every
   other verb treats an absent `[remote]` as an ordinary state — `config show`
   reports `declared: false` and exits 0, which
-  `tests/matrix/test_machines_config_repo.py` already pins. This verb exists to be
+  `tests/matrix/test_profile_config_repo.py` already pins. This verb exists to be
   asked that question, so it answers 3.
 - **An undeclared `mkdir` or `delete` is a fact, not a fault.** Backwards, every
   working remote that never needed one exits non-zero.

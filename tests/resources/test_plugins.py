@@ -35,7 +35,7 @@ PACKAGES: dict[str, Any] = {
     'yazi_plugins': [{'name': 'git', 'repo': 'https://github.com/yazi-rs/plugins', 'subdirectory': 'git.yazi'}],
 }
 
-MANIFEST: dict[str, Any] = {
+PROFILE: dict[str, Any] = {
     'machine': 'box',
     'platform': 'linux',
     'shell_plugins': True,
@@ -84,15 +84,15 @@ def monorepo(tmp_path: Path) -> Path:
     return origin
 
 
-def session(tmp_path: Path, packages: dict[str, Any] | None = None, manifest: dict[str, Any] | None = None) -> Session:
+def session(tmp_path: Path, packages: dict[str, Any] | None = None, profile: dict[str, Any] | None = None) -> Session:
     repo = tmp_path / 'repo'
-    (repo / 'install' / 'manifests').mkdir(parents=True, exist_ok=True)
+    (repo / 'install').mkdir(parents=True, exist_ok=True)
     (repo / 'install' / 'packages.yml').write_text(yaml.safe_dump(packages or PACKAGES, sort_keys=False))
     (repo / 'install' / 'flags.yml').write_text('{}')
-    (repo / 'install' / 'manifests' / 'box.yml').write_text(yaml.safe_dump(manifest or MANIFEST, sort_keys=False))
+    (repo / 'profile.yml').write_text('schema_version: 1\n' + yaml.safe_dump(profile or PROFILE, sort_keys=False))
     home = tmp_path / 'home'
     home.mkdir(exist_ok=True)
-    return Session(machine_name='box', repo=repo, home=home)
+    return Session(profile_path=repo / 'profile.yml', repo=repo, home=home)
 
 
 def changes(live: Session) -> tuple:
@@ -288,7 +288,7 @@ def test_a_private_plugin_is_gated_and_its_neighbor_is_not(tmp_path: Path, monke
                 {'name': 'inner', 'repo': 'https://github.com/datapointchris/inner', 'requires_github_auth': True},
             ]
         },
-        manifest={'machine': 'box', 'platform': 'linux', 'shell_plugins': True},
+        profile={'machine': 'box', 'platform': 'linux', 'shell_plugins': True},
     )
 
     found = {change.item: change for change in changes(live)}
@@ -306,7 +306,7 @@ def test_a_private_plugin_with_a_credential_is_apply_s_to_fix(tmp_path: Path, mo
     live = session(
         tmp_path,
         packages={'shell_plugins': [{'name': 'inner', 'repo': 'https://github.com/datapointchris/inner', 'requires_github_auth': True}]},
-        manifest={'machine': 'box', 'platform': 'linux', 'shell_plugins': True},
+        profile={'machine': 'box', 'platform': 'linux', 'shell_plugins': True},
     )
 
     (found,) = changes(live)
@@ -316,7 +316,7 @@ def test_a_private_plugin_with_a_credential_is_apply_s_to_fix(tmp_path: Path, mo
 
 
 def test_a_machine_declining_plugins_plans_none(tmp_path: Path) -> None:
-    live = session(tmp_path, manifest={'machine': 'box', 'platform': 'linux', 'shell_plugins': False, 'tmux_plugins': False})
+    live = session(tmp_path, profile={'machine': 'box', 'platform': 'linux', 'shell_plugins': False, 'tmux_plugins': False})
 
     assert changes(live) == ()
 
@@ -327,11 +327,11 @@ def test_a_machine_declining_plugins_plans_none(tmp_path: Path) -> None:
 
 
 def test_the_tpm_sync_is_planned_only_where_tpm_is(tmp_path: Path) -> None:
-    """The manifest gate on the clone gates the sync, rather than the sync reading
+    """The profile gate on the clone gates the sync, rather than the sync reading
     the same boolean a second time: TPM installs the plugins, so a machine without
     TPM has nothing to sync."""
     with_tpm = session(tmp_path / 'with')
-    without = session(tmp_path / 'without', manifest=CLONES_ONLY)
+    without = session(tmp_path / 'without', profile=CLONES_ONLY)
 
     assert [item.address for item in with_tpm.plan.for_provider('tmux-sync')] == ['tmux-sync/tpm']
     assert without.plan.for_provider('tmux-sync') == ()
@@ -347,10 +347,10 @@ def test_the_sync_is_planned_after_the_clone_that_provides_the_manager(tmp_path:
     assert ordered.index('tpm/tpm') < ordered.index('tmux-sync/tpm')
 
 
-def test_the_lazy_sync_follows_the_manifest_feature(tmp_path: Path) -> None:
+def test_the_lazy_sync_follows_the_profile_feature(tmp_path: Path) -> None:
     """`nvim_plugins` is a feature rather than a subscription because lazy
     bootstraps itself and there is no catalog section to subscribe to."""
-    wanted = session(tmp_path / 'wanted', manifest={**MANIFEST, 'nvim_plugins': True})
+    wanted = session(tmp_path / 'wanted', profile={**PROFILE, 'nvim_plugins': True})
     declined = session(tmp_path / 'declined')
 
     assert [item.address for item in wanted.plan.for_provider('nvim-sync')] == ['nvim-sync/lazy']
@@ -360,7 +360,7 @@ def test_the_lazy_sync_follows_the_manifest_feature(tmp_path: Path) -> None:
 def test_a_machine_lazy_has_never_run_on_is_a_change(tmp_path: Path) -> None:
     """The case the sync exists for. Without it the first `nvim` clones fifty
     repositories before drawing a window."""
-    live = session(tmp_path, manifest={**MANIFEST, 'nvim_plugins': True})
+    live = session(tmp_path, profile={**PROFILE, 'nvim_plugins': True})
 
     reported = {change.item: change.detail for change in changes(live)}
 
@@ -368,7 +368,7 @@ def test_a_machine_lazy_has_never_run_on_is_a_change(tmp_path: Path) -> None:
 
 
 def test_a_lazy_that_has_installed_its_record_reports_nothing(tmp_path: Path) -> None:
-    live = session(tmp_path, manifest={**MANIFEST, 'nvim_plugins': True})
+    live = session(tmp_path, profile={**PROFILE, 'nvim_plugins': True})
     lock = live.home / pluginsync.LAZY_LOCK
     lock.parent.mkdir(parents=True)
     lock.write_text('{"gitsigns.nvim": {"commit": "a"}}')
@@ -441,9 +441,9 @@ def test_skipping_a_sync_leaves_the_clone_that_feeds_it(tmp_path: Path) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def refreshing(tmp_path: Path, packages: dict[str, Any] | None = None, manifest: dict[str, Any] | None = None) -> Session:
+def refreshing(tmp_path: Path, packages: dict[str, Any] | None = None, profile: dict[str, Any] | None = None) -> Session:
     """The same session, permitted to spend the network measuring currency."""
-    live = session(tmp_path, packages, manifest)
+    live = session(tmp_path, packages, profile)
     return dc.replace(live, refresh=True)
 
 
@@ -455,11 +455,11 @@ def commit(repo: Path, message: str) -> None:
 def cloned(tmp_path: Path, upstream: Path, unprivileged: Privilege) -> Session:
     """One shell plugin, cloned from a real local repository that can then move."""
     packages = {'shell_plugins': [{'name': 'forgit', 'repo': str(upstream)}]}
-    manifest = {'machine': 'box', 'platform': 'linux', 'shell_plugins': True}
-    live = session(tmp_path, packages, manifest)
+    profile = {'machine': 'box', 'platform': 'linux', 'shell_plugins': True}
+    live = session(tmp_path, packages, profile)
     for change in changes(live):
         plugins.RESOURCE.perform(live, change, unprivileged)
-    return refreshing(tmp_path, packages, manifest)
+    return refreshing(tmp_path, packages, profile)
 
 
 def test_a_current_checkout_is_not_reported_behind(tmp_path: Path, upstream: Path, unprivileged: Privilege) -> None:
@@ -511,8 +511,8 @@ def test_a_subdirectory_plugin_is_never_reported_behind(tmp_path: Path, monorepo
     the monorepo moving is not drift this can measure, and reporting it would be a
     change nothing here could repair."""
     packages = {'yazi_plugins': [{'name': 'git', 'repo': str(monorepo), 'subdirectory': 'git.yazi'}]}
-    manifest = {'machine': 'box', 'platform': 'linux', 'yazi_plugins': True}
-    live = session(tmp_path, packages, manifest)
+    profile = {'machine': 'box', 'platform': 'linux', 'yazi_plugins': True}
+    live = session(tmp_path, packages, profile)
     for change in changes(live):
         plugins.RESOURCE.perform(live, change, unprivileged)
     (monorepo / 'git.yazi' / 'main.lua').write_text('-- git, newer\n')
@@ -521,7 +521,7 @@ def test_a_subdirectory_plugin_is_never_reported_behind(tmp_path: Path, monorepo
     item = live.plan.for_provider('yazi-plugin')[0]
 
     assert clone.tracked(item, live.home) is None
-    assert changes(refreshing(tmp_path, packages, manifest)) == ()
+    assert changes(refreshing(tmp_path, packages, profile)) == ()
 
 
 THREE = {'shell_plugins': [{'name': name, 'repo': f'https://github.com/x/{name}.git'} for name in ('alpha', 'beta', 'gamma')]}
@@ -553,7 +553,7 @@ def test_every_present_clone_is_asked_whether_it_is_behind(tmp_path: Path, monke
     it: `apply` leaves it alone and the next `plan` agrees. That is the failure a
     concurrent rewrite can introduce and a serial one cannot.
     """
-    live = refreshing(tmp_path, packages=THREE, manifest=SHELL_ONLY)
+    live = refreshing(tmp_path, packages=THREE, profile=SHELL_ONLY)
     all_present(live, 'alpha', 'beta', 'gamma')
     asked = recording(monkeypatch, behind='beta')
 
@@ -580,7 +580,7 @@ def test_a_remote_that_did_not_answer_is_unknown_rather_than_current(tmp_path: P
     def unreachable(item: Any, home: Path) -> bool | None:
         return None if item.name == 'beta' else False
 
-    live = refreshing(tmp_path, packages=THREE, manifest=SHELL_ONLY)
+    live = refreshing(tmp_path, packages=THREE, profile=SHELL_ONLY)
     all_present(live, 'alpha', 'beta', 'gamma')
     # Checkouts rather than bare directories: without `.git` these are `unmanaged`,
     # which `diff` reaches first and answers with its own row. The subject here is
@@ -602,7 +602,7 @@ def test_a_clone_that_is_not_there_is_not_fetched(tmp_path: Path, monkeypatch: p
     """Presence is measured first, so a plugin yet to be cloned has no currency to
     have — and a fetch against a directory that does not exist is a round trip
     spent to learn what `is_dir` already said."""
-    live = refreshing(tmp_path, packages=THREE, manifest=SHELL_ONLY)
+    live = refreshing(tmp_path, packages=THREE, profile=SHELL_ONLY)
     all_present(live, 'alpha')
     asked = recording(monkeypatch)
 
@@ -614,7 +614,7 @@ def test_a_clone_that_is_not_there_is_not_fetched(tmp_path: Path, monkeypatch: p
 def test_a_run_that_did_not_ask_to_spend_the_network_fetches_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`check` and `plan --cached` reach here too, and neither has permission to
     fetch. The pool must not turn "no items" into "start one anyway"."""
-    live = session(tmp_path, packages=THREE, manifest=SHELL_ONLY)
+    live = session(tmp_path, packages=THREE, profile=SHELL_ONLY)
     all_present(live, 'alpha', 'beta', 'gamma')
     asked = recording(monkeypatch, behind='beta')
 
@@ -652,7 +652,7 @@ def test_a_subdirectory_plugin_has_no_checkout_and_that_is_not_a_fault(tmp_path:
     live = session(
         tmp_path,
         packages={'yazi_plugins': [{'name': 'git', 'repo': str(monorepo), 'subdirectory': 'git.yazi'}]},
-        manifest={'machine': 'box', 'platform': 'linux', 'yazi_plugins': True},
+        profile={'machine': 'box', 'platform': 'linux', 'yazi_plugins': True},
     )
     installed = live.home / '.config' / 'yazi' / 'plugins' / 'git.yazi'
     installed.mkdir(parents=True)
@@ -666,7 +666,7 @@ def test_each_plugin_says_where_its_directory_came_from(tmp_path: Path, monorepo
     live = session(
         tmp_path,
         packages={'yazi_plugins': [{'name': 'git', 'repo': str(monorepo), 'subdirectory': 'git.yazi'}]},
-        manifest={'machine': 'box', 'platform': 'linux', 'yazi_plugins': True},
+        profile={'machine': 'box', 'platform': 'linux', 'yazi_plugins': True},
     )
     (live.home / '.config' / 'yazi' / 'plugins' / 'git.yazi').mkdir(parents=True)
 
@@ -682,7 +682,7 @@ def test_the_summary_no_longer_calls_every_declared_plugin_a_clone(tmp_path: Pat
     live = session(
         tmp_path,
         packages={'yazi_plugins': [{'name': 'git', 'repo': str(monorepo), 'subdirectory': 'git.yazi'}]},
-        manifest={'machine': 'box', 'platform': 'linux', 'yazi_plugins': True},
+        profile={'machine': 'box', 'platform': 'linux', 'yazi_plugins': True},
     )
     (live.home / '.config' / 'yazi' / 'plugins' / 'git.yazi').mkdir(parents=True)
 

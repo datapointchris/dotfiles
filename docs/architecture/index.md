@@ -140,7 +140,7 @@ the hook is what keeps a copy from landing.
 
 A profile names a tool for every machine that takes it, including one that cannot
 run it. The catalog row says where it cannot: `excludes_os_family` and
-`requires_wsl_host`, which `available()` in `src/dotfiles/plan.py` reads. atuin's
+`requires_virtualization`, which `available()` in `src/dotfiles/plan.py` reads. atuin's
 release is the case. Every shell takes it, and a Mac gets brew's bottle instead,
 because upstream ships no Intel-mac binary.
 
@@ -219,7 +219,7 @@ existing. `dotfiles symlinks apply` removes only links that resolve into the
 repo, so a real file there survives every run untouched.
 
 The split to hold to is mechanism versus values. Mounting a Windows share is a
-WSL capability, so `mount-cifs` lives in `shell/host/wsl/wsl.sh` and takes the
+WSL capability, so `mount-cifs` lives in `shell/virtualization/wsl/wsl.sh` and takes the
 share as an argument. Only the wrappers naming actual hosts go in `local.sh`.
 
 A second test sits beside it, and it is the one that is easy to miss. A
@@ -246,7 +246,7 @@ every process, including one that never sourced `~/.env`.
 
 `--safekeep` emits the files as the `[[back_up_paths]]` blocks safekeep's config
 wants. Blocks to paste rather than a generated config, and `safekeep_block` in
-`src/dotfiles/commands/machines.py` holds why that boundary is load-bearing.
+`src/dotfiles/commands/profile.py` holds why that boundary is load-bearing.
 
 ## Git builds its own layering on top of what arrived
 

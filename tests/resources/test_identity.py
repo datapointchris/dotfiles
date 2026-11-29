@@ -41,11 +41,11 @@ def session(tmp_path: Path) -> Session:
     ever has.
     """
     install = tmp_path / 'install'
-    (install / 'manifests').mkdir(parents=True)
+    install.mkdir()
     (install / 'packages.yml').write_text('{}')
     (install / 'flags.yml').write_text('{}')
-    (install / 'manifests' / 'box.yml').write_text('machine: box\nplatform: linux\n')
-    return Session(machine_name='box', repo=tmp_path, home=tmp_path)
+    (install.parent / 'profile.yml').write_text('schema_version: 1\n' + 'machine: box\nplatform: linux\n')
+    return Session(profile_path=tmp_path / 'profile.yml', repo=tmp_path, home=tmp_path)
 
 
 def changes(session: Session) -> tuple:

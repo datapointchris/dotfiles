@@ -122,7 +122,11 @@ def fixed_homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     packaged_node_at(monkeypatch, tmp_path / 'packaged' / 'node')
 
 
-def stub(directory: Path, name: str, prints: str | None = None, *, go_env: str = installers.GONOSUMDB) -> Path:
+KEPT_FROM_SUMDB = 'github.com/someone/*'
+"""What `GONOSUMDB` should be over PACKAGES: the owner of its one row that needs a GitHub login."""
+
+
+def stub(directory: Path, name: str, prints: str | None = None, *, go_env: str = KEPT_FROM_SUMDB) -> Path:
     """A runtime that answers `--version`, and — for go — `env <VAR>` as well.
 
     `go_env` defaults to the declared value so a stub is a *converged* runtime.
@@ -138,7 +142,10 @@ def stub(directory: Path, name: str, prints: str | None = None, *, go_env: str =
 
 PACKAGES: dict[str, Any] = {
     'runtimes': {'go': {'install_method': 'github_release', 'min_version': '1.23'}, 'rust': {'install_method': 'rustup'}},
-    'go_tools': [{'name': 'task', 'package': 'github.com/go-task/task/v3/cmd/task'}],
+    'go_tools': [
+        {'name': 'task', 'package': 'github.com/go-task/task/v3/cmd/task'},
+        {'name': 'mine', 'package': 'github.com/someone/mine/cmd/mine', 'requires_github_auth': True},
+    ],
     'cargo_packages': [{'name': 'ripgrep', 'command': 'rg'}],
     'npm_globals': {'lsp': [{'name': 'bash-language-server'}]},
 }
@@ -153,15 +160,15 @@ def session(
     uv_rev: str | None = UV_PIN,
 ) -> Session:
     repo = tmp_path / 'repo'
-    (repo / 'install' / 'manifests').mkdir(parents=True, exist_ok=True)
+    (repo / 'install').mkdir(parents=True, exist_ok=True)
     if uv_rev is not None:
         (repo / '.pre-commit-config.yaml').write_text(f'repos:\n  - repo: {installers.UV_HOOK_REPO}\n    rev: "{uv_rev}"\n')
     (repo / 'install' / 'packages.yml').write_text(yaml.safe_dump(packages or PACKAGES, sort_keys=False))
     (repo / 'install' / 'flags.yml').write_text('{}')
-    (repo / 'install' / 'manifests' / 'box.yml').write_text(yaml.safe_dump(manifest, sort_keys=False))
+    (repo / 'profile.yml').write_text('schema_version: 1\n' + yaml.safe_dump(manifest, sort_keys=False))
     home = tmp_path / 'home'
     home.mkdir(exist_ok=True)
-    return Session(machine_name='box', repo=repo, home=home, offline=offline)
+    return Session(profile_path=repo / 'profile.yml', repo=repo, home=home, offline=offline)
 
 
 def changes(live: Session) -> tuple:
@@ -312,7 +319,7 @@ def test_an_unset_go_module_env_is_stale_on_a_toolchain_that_is_otherwise_curren
     assert found[0].verdict is Verdict.STALE
     assert found[0].repair is Repair.AUTOMATIC, 'an apply can write this itself'
     assert 'GONOSUMDB is unset' in found[0].detail
-    assert installers.GONOSUMDB in found[0].advice, 'and says the command when a person wants to do it'
+    assert KEPT_FROM_SUMDB in found[0].advice, 'and says the command when a person wants to do it'
 
 
 def test_a_uv_with_no_global_python_pin_is_stale(tmp_path: Path, bin_dir: Path) -> None:

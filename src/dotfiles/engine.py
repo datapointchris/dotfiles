@@ -211,14 +211,14 @@ def validate(addresses: Iterable[str]) -> tuple[str, ...]:
 
 
 def stage_named(name: str) -> Stage:
-    """One stage by the name `machines show` and the run records already print.
+    """One stage by the name `profile show` and the run records already print.
 
     Here rather than in `vocabulary.py` for the reason address validation is: that
     module holds the closed grammar of nouns and verbs, and what a stage is called
     belongs to `plan.Stage`. Read off the enum rather than listed, so a stage
     added there is spellable the day it exists.
 
-    The names were already an *output* vocabulary — `machines show` groups by
+    The names were already an *output* vocabulary — `profile show` groups by
     `stage.name.lower()` — with nothing anywhere accepting one. That asymmetry is
     what left "everything up to the symlink pass" inexpressible except as `--skip`
     arithmetic over resources that do not line up with stages.
@@ -244,7 +244,7 @@ def valid(address: str) -> str:
     # this grammar exists to end.
     resource, provider = vocabulary.parse_address(address)
     if provider is None:
-        if resource in vocabulary.RESOURCES or resource == 'machines':
+        if resource in vocabulary.RESOURCES or resource == 'profile':
             return address
         raise UnknownAddress(f'unknown address {address}. Valid: {", ".join(vocabulary.RESOURCES)}')
 

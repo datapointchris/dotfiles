@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Sequence
 from itertools import chain
+from pathlib import Path
 
 import typer
 
@@ -32,6 +33,7 @@ from dotfiles import status
 from dotfiles.commands import EACH_PLUGIN_REMOTE
 from dotfiles.commands import RELEASES_AND_MANAGERS
 from dotfiles.commands import THE_MANAGERS
+from dotfiles.commands import ProfileOption
 from dotfiles.commands import QuietOption
 from dotfiles.commands import VerboseOption
 from dotfiles.commands import currency
@@ -92,7 +94,7 @@ def report_and_exit(
 
 def survey(
     address: str,
-    machine: str | None,
+    profile: Path | None,
     lens: Lens,
     as_json: bool,
     refresh: bool,
@@ -139,7 +141,7 @@ def survey(
     machine was `""` while the walk had correctly read `~/.env`.
     """
     began = dt.datetime.now(dt.UTC)
-    session = Session.resolve(machine, owner, entries=entries, offline=offline, refresh=refresh)
+    session = Session.resolve(profile, owner, entries=entries, offline=offline, refresh=refresh)
     if offline:
         reconcile.report_bundle(offline_bundle.describe(), session.machine_name)
     selection = reconcile.narrowed(engine.Selection.of(*selected(address, source, entries)), session)
@@ -291,7 +293,6 @@ SourceOption = typer.Option(
     autocompletion=available_sources,
     callback=validate_source,
 )
-MachineOption = typer.Option(None, '--machine', help='Machine manifest to use')
 JsonOption = typer.Option(False, '--json', help='Emit machine-readable output on stdout')
 OfflineOption = typer.Option(
     False,
@@ -316,11 +317,15 @@ PackageOption = typer.Option(
 The same narrowing underneath. The other nouns reach steps, units and runtimes,
 which is why they take `--entry`."""
 ReinstallOption = typer.Option(False, '--reinstall', help='Install again whatever measuring concludes, for everything this run covers')
+DiscardDriftOption = typer.Option(
+    False, '--discard-drift', help='Replace a generation edited through its links, keeping each edit in that generation until it is pruned'
+)
+GenerationOption = typer.Option(None, '--generation', min=1, help='Switch ~ to this kept generation rather than writing one')
 
 
 def apply_resource(
     resource: str,
-    machine: str | None,
+    profile: Path | None,
     offline: bool,
     source: str | None,
     owner: str | None = None,
@@ -328,6 +333,8 @@ def apply_resource(
     entries: frozenset[str] = frozenset(),
     force: bool = False,
     reinstall: bool = False,
+    discard_drift: bool = False,
+    generation: int | None = None,
     as_json: bool = False,
 ) -> None:
     """Converge this resource, or just what `--source` names and what that needs.
@@ -349,12 +356,14 @@ def apply_resource(
     raise typer.Exit(
         reconcile.apply_machine(
             engine.Selection.of(*addresses),
-            machine=machine,
+            profile=profile,
             offline=offline,
             owner=owner,
             entries=entries,
             force=force,
             reinstall=reinstall,
+            discard_drift=discard_drift,
+            generation=generation,
             as_json=as_json,
             request_bundle=bundle_requests.requester(offline=offline, forced=False),
             # The same three the composite records, for the same reason: a row is
@@ -368,6 +377,8 @@ def apply_resource(
                 'entry': sorted(entries),
                 'force': force,
                 'reinstall': reinstall,
+                'discard_drift': discard_drift,
+                **({'generation': generation} if generation is not None else {}),
             },
         )
     )
@@ -398,7 +409,7 @@ packages_app = typer.Typer(
     ),
 )
 def packages_plan(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     source: str = SourceOption,
     owner: str = OwnerOption,
     package: list[str] = PackageOption,
@@ -421,7 +432,7 @@ def packages_plan(
     verbosity(verbose, quiet)
     survey(
         'packages',
-        machine,
+        profile,
         Lens.PLAN,
         as_json,
         source=source,
@@ -442,7 +453,7 @@ def packages_plan(
     ),
 )
 def packages_check(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     offline: bool = OfflineOption,
     as_json: bool = JsonOption,
     refresh: bool | None = refresh_flag(RELEASES_AND_MANAGERS),
@@ -465,7 +476,7 @@ def packages_check(
     verbosity(verbose, quiet)
     survey(
         'packages',
-        machine,
+        profile,
         Lens.CHECK,
         as_json,
         offline=offline,
@@ -490,7 +501,7 @@ def packages_check(
     ),
 )
 def packages_apply(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     # The three scopes are adjacent because typer renders options in
     # declaration order, and a reader scanning for "how do I narrow this" has
     # only that order to go on. --offline sat between them and broke the run.
@@ -535,7 +546,7 @@ def packages_apply(
     verbosity(verbose, quiet)
     apply_resource(
         'packages',
-        machine,
+        profile,
         offline,
         source,
         owner,
@@ -551,11 +562,11 @@ def packages_apply(
     epilog=(
         'Examples:\n\n'
         'dotfiles packages resolve — the version each install here would take now\n\n'
-        'dotfiles packages resolve --machine fleet-run-image --json — the same for an image, before it installs anything'
+        'dotfiles packages resolve --profile image.yml --json — the same for an image, before it installs anything'
     ),
 )
 def packages_resolve(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     owner: str = OwnerOption,
     package: list[str] = PackageOption,
     as_json: bool = JsonOption,
@@ -566,7 +577,7 @@ def packages_resolve(
     measured, so a box with none of them installed gets every answer. `plan` asks
     upstream only about what is present. Exits 3 where a version cannot be named.
     """
-    session = Session.resolve(machine, owner, frozenset(package or ()))
+    session = Session.resolve(profile, owner, frozenset(package or ()))
     items = session.plan.for_resource('packages')
     if package and not items:
         error(f'{session.machine_name} declares no package named {", ".join(package)}')
@@ -664,7 +675,7 @@ toolchains_app = typer.Typer(
     ),
 )
 def toolchains_plan(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     entry: list[str] = EntryOption,
     offline: bool = OfflineOption,
     as_json: bool = JsonOption,
@@ -676,7 +687,7 @@ def toolchains_plan(
     `--entry` is `apply`'s, and means the same here.
     """
     verbosity(verbose, quiet)
-    survey('toolchains', machine, Lens.PLAN, as_json, entries=frozenset(entry or ()), refresh=False, offline=offline)
+    survey('toolchains', profile, Lens.PLAN, as_json, entries=frozenset(entry or ()), refresh=False, offline=offline)
 
 
 @toolchains_app.command(
@@ -688,7 +699,7 @@ def toolchains_plan(
     ),
 )
 def toolchains_check(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     offline: bool = OfflineOption,
     as_json: bool = JsonOption,
     verbose: int = VerboseOption,
@@ -696,7 +707,7 @@ def toolchains_check(
 ) -> None:
     """Report toolchain drift."""
     verbosity(verbose, quiet)
-    survey('toolchains', machine, Lens.CHECK, as_json, refresh=False, offline=offline)
+    survey('toolchains', profile, Lens.CHECK, as_json, refresh=False, offline=offline)
 
 
 @toolchains_app.command(
@@ -709,7 +720,7 @@ def toolchains_check(
     ),
 )
 def toolchains_apply(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     entry: list[str] = EntryOption,
     offline: bool = OfflineOption,
     as_json: bool = JsonOption,
@@ -722,7 +733,7 @@ def toolchains_apply(
     installing a missing node beside it.
     """
     verbosity(verbose, quiet)
-    apply_resource('toolchains', machine, offline, None, entries=frozenset(entry or ()), as_json=as_json)
+    apply_resource('toolchains', profile, offline, None, entries=frozenset(entry or ()), as_json=as_json)
 
 
 @toolchains_app.command(
@@ -772,7 +783,7 @@ plugins_app = typer.Typer(
     ),
 )
 def plugins_plan(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     offline: bool = OfflineOption,
     as_json: bool = JsonOption,
     refresh: bool | None = refresh_flag(EACH_PLUGIN_REMOTE),
@@ -787,7 +798,7 @@ def plugins_plan(
     what makes measuring here cost about as much as measuring one.
     """
     verbosity(verbose, quiet)
-    survey('plugins', machine, Lens.PLAN, as_json, offline=offline, refresh=currency(refresh, offline=offline))
+    survey('plugins', profile, Lens.PLAN, as_json, offline=offline, refresh=currency(refresh, offline=offline))
 
 
 @plugins_app.command(
@@ -799,7 +810,7 @@ def plugins_plan(
     ),
 )
 def plugins_check(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     offline: bool = OfflineOption,
     as_json: bool = JsonOption,
     refresh: bool | None = refresh_flag(EACH_PLUGIN_REMOTE),
@@ -808,7 +819,7 @@ def plugins_check(
 ) -> None:
     """Report plugin drift, including clones behind their remote."""
     verbosity(verbose, quiet)
-    survey('plugins', machine, Lens.CHECK, as_json, offline=offline, refresh=currency(refresh, offline=offline))
+    survey('plugins', profile, Lens.CHECK, as_json, offline=offline, refresh=currency(refresh, offline=offline))
 
 
 @plugins_app.command(
@@ -820,7 +831,7 @@ def plugins_check(
     ),
 )
 def plugins_apply(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     offline: bool = OfflineOption,
     as_json: bool = JsonOption,
     verbose: int = VerboseOption,
@@ -828,7 +839,7 @@ def plugins_apply(
 ) -> None:
     """Install or update the declared plugins."""
     verbosity(verbose, quiet)
-    apply_resource('plugins', machine, offline, None, as_json=as_json)
+    apply_resource('plugins', profile, offline, None, as_json=as_json)
 
 
 @plugins_app.command(
@@ -863,11 +874,11 @@ symlinks_app = typer.Typer(
     ),
 )
 def symlinks_plan(
-    machine: str = MachineOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
+    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
 ) -> None:
     """Show which declared links and rendered files `apply` would deploy, and what it would prune."""
     verbosity(verbose, quiet)
-    survey('symlinks', machine, Lens.PLAN, as_json, refresh=False)
+    survey('symlinks', profile, Lens.PLAN, as_json, refresh=False)
 
 
 @symlinks_app.command(
@@ -879,11 +890,11 @@ def symlinks_plan(
     ),
 )
 def symlinks_check(
-    machine: str = MachineOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
+    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
 ) -> None:
     """Report broken, missing or leftover symlinks and rendered files without touching any."""
     verbosity(verbose, quiet)
-    survey('symlinks', machine, Lens.CHECK, as_json, refresh=False)
+    survey('symlinks', profile, Lens.CHECK, as_json, refresh=False)
 
 
 @symlinks_app.command(
@@ -891,22 +902,27 @@ def symlinks_check(
     epilog=(
         'Examples:\n\n'
         'dotfiles symlinks apply — deploy after adding, moving or removing a file\n\n'
-        'dotfiles symlinks apply --force — adopt a machine with dotfiles of its own'
+        'dotfiles symlinks apply --force — adopt a machine with dotfiles of its own\n\n'
+        'dotfiles symlinks apply --generation 41 — switch ~ back to a kept generation'
     ),
 )
 def symlinks_apply(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     force: bool = typer.Option(False, '--force', help='Replace targets this manager did not create'),
+    discard_drift: bool = DiscardDriftOption,
+    generation: int | None = GenerationOption,
     as_json: bool = JsonOption,
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
 ) -> None:
-    """Deploy every declared symlink and rendered file, pruning broken links and unedited renderings of deleted templates.
+    """Write a generation of base and each overlay, and switch `~` to it.
 
     Only what differs is written. `--force` is the deliberate answer to a
     refusal, for adopting a machine that already had dotfiles of its own, and a
     machine that deploys by copy refuses it — there is no refusal to answer
-    where every target is overwritten anyway.
+    where every target is overwritten anyway. `--discard-drift` answers an edit
+    made through a link, and keeps the edit in the generation it replaced.
+    `--generation` switches to a kept generation instead of writing one.
 
     The stray-branch warning and `deploy.epilogue` are `apply_machine`'s, and
     were this command's own until it and the composite verb became one call. The
@@ -919,13 +935,13 @@ def symlinks_apply(
     # the command was typed, and the run it would authorize is the run that
     # happens anyway — so a record filed under it would answer for nothing.
     if force:
-        session = Session.resolve(machine)
+        session = Session.resolve(profile)
         if session.machine.wants(symlinks.DEPLOY_BY_COPY):
             raise core.ForceUnavailable(
                 f'--force decides nothing on {session.machine_name}, which deploys by copy rather than by symlink',
                 advice=core.FORCE_ADVICE,
             )
-    apply_resource('symlinks', machine, False, None, force=force, as_json=as_json)
+    apply_resource('symlinks', profile, False, None, force=force, discard_drift=discard_drift, generation=generation, as_json=as_json)
 
 
 @symlinks_app.command(
@@ -935,9 +951,9 @@ def symlinks_apply(
         '\n\ndotfiles symlinks show --json — each link, its target and its verdict, for a script'
     ),
 )
-def symlinks_show(machine: str = MachineOption, as_json: bool = JsonOption) -> None:
+def symlinks_show(profile: Path | None = ProfileOption, as_json: bool = JsonOption) -> None:
     """List every symlink this repo declares, and where each one stands."""
-    deploy.show(Session.resolve(machine), as_json=as_json)
+    deploy.show(Session.resolve(profile), as_json=as_json)
 
 
 @symlinks_app.command(
@@ -945,7 +961,7 @@ def symlinks_show(machine: str = MachineOption, as_json: bool = JsonOption) -> N
     epilog='Examples:\n\ndotfiles symlinks unlink --force — take everything this repo deployed off the machine',
 )
 def symlinks_unlink(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     force: bool = typer.Option(False, '--force', help='Required: this removes everything this repo deployed'),
 ) -> None:
     """Remove everything this repo deployed: symlinks, copies and rendered files.
@@ -960,7 +976,7 @@ def symlinks_unlink(
         hint('re-run with --force if that is what you want')
         raise typer.Exit(ExitCode.USAGE)
 
-    raise typer.Exit(ExitCode.CONVERGED if deploy.unlink(Session.resolve(machine)) else ExitCode.ISSUE)
+    raise typer.Exit(ExitCode.CONVERGED if deploy.unlink(Session.resolve(profile)) else ExitCode.ISSUE)
 
 
 env_app = typer.Typer(
@@ -979,10 +995,12 @@ env_app = typer.Typer(
     'plan',
     epilog=('Examples:\n\ndotfiles env plan — what apply would change in ~/.env\n\ndotfiles env plan --json — the same, for a script'),
 )
-def env_plan(machine: str = MachineOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption) -> None:
+def env_plan(
+    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
+) -> None:
     """Show what `apply` would write to ~/.env."""
     verbosity(verbose, quiet)
-    survey('env', machine, Lens.PLAN, as_json, refresh=False)
+    survey('env', profile, Lens.PLAN, as_json, refresh=False)
 
 
 @env_app.command(
@@ -993,29 +1011,33 @@ def env_plan(machine: str = MachineOption, as_json: bool = JsonOption, verbose: 
         'dotfiles env check --json — the same, for a script'
     ),
 )
-def env_check(machine: str = MachineOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption) -> None:
+def env_check(
+    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
+) -> None:
     """Report drift between the declared flags and this machine."""
     verbosity(verbose, quiet)
-    survey('env', machine, Lens.CHECK, as_json, refresh=False)
+    survey('env', profile, Lens.CHECK, as_json, refresh=False)
 
 
 @env_app.command(
     'apply',
     epilog='Examples:\n\ndotfiles env apply — rewrite ~/.env after a manifest or flag changed',
 )
-def env_apply(machine: str = MachineOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption) -> None:
+def env_apply(
+    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
+) -> None:
     """Write ~/.env from the manifest, preserving hand-edited overrides."""
     verbosity(verbose, quiet)
-    apply_resource('env', machine, False, None, as_json=as_json)
+    apply_resource('env', profile, False, None, as_json=as_json)
 
 
 @env_app.command(
     'show',
     epilog='Examples:\n\ndotfiles env show — the generated section, written nowhere',
 )
-def env_show(machine: str = MachineOption) -> None:
+def env_show(profile: Path | None = ProfileOption) -> None:
     """Print the generated section without writing anything."""
-    emit_text(envfile.render(Session.resolve(machine).machine))
+    emit_text(envfile.render(Session.resolve(profile).machine))
 
 
 system_app = typer.Typer(
@@ -1040,7 +1062,7 @@ system_app = typer.Typer(
     ),
 )
 def system_plan(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     source: str = SourceOption,
     entry: list[str] = EntryOption,
     offline: bool = OfflineOption,
@@ -1063,7 +1085,7 @@ def system_plan(
     verbosity(verbose, quiet)
     survey(
         'system',
-        machine,
+        profile,
         Lens.PLAN,
         as_json,
         source=source,
@@ -1082,7 +1104,7 @@ def system_plan(
     ),
 )
 def system_check(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     offline: bool = OfflineOption,
     as_json: bool = JsonOption,
     refresh: bool | None = refresh_flag(THE_MANAGERS),
@@ -1091,7 +1113,7 @@ def system_check(
 ) -> None:
     """Report system configuration drift, and which managers are behind."""
     verbosity(verbose, quiet)
-    survey('system', machine, Lens.CHECK, as_json, offline=offline, refresh=currency(refresh, offline=offline))
+    survey('system', profile, Lens.CHECK, as_json, offline=offline, refresh=currency(refresh, offline=offline))
 
 
 @system_app.command(
@@ -1104,7 +1126,7 @@ def system_check(
     ),
 )
 def system_apply(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     offline: bool = OfflineOption,
     source: str = SourceOption,
     entry: list[str] = EntryOption,
@@ -1122,7 +1144,7 @@ def system_apply(
     a unit as readily as a package.
     """
     verbosity(verbose, quiet)
-    apply_resource('system', machine, offline, source, entries=frozenset(entry or ()), as_json=as_json)
+    apply_resource('system', profile, offline, source, entries=frozenset(entry or ()), as_json=as_json)
 
 
 identity_app = typer.Typer(
@@ -1139,11 +1161,11 @@ identity_app = typer.Typer(
     epilog='Examples:\n\ndotfiles identity plan — whether apply would set a git identity',
 )
 def identity_plan(
-    machine: str = MachineOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
+    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
 ) -> None:
     """Show whether `apply` would set this machine's git identity."""
     verbosity(verbose, quiet)
-    survey('identity', machine, Lens.PLAN, as_json, refresh=False)
+    survey('identity', profile, Lens.PLAN, as_json, refresh=False)
 
 
 @identity_app.command(
@@ -1155,7 +1177,7 @@ def identity_plan(
     ),
 )
 def identity_check(
-    machine: str = MachineOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
+    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
 ) -> None:
     """Report whether this machine has a git identity.
 
@@ -1164,7 +1186,7 @@ def identity_check(
     rather than `~/.env`, which is why it is its own address and not part of env.
     """
     verbosity(verbose, quiet)
-    survey('identity', machine, Lens.CHECK, as_json, refresh=False)
+    survey('identity', profile, Lens.CHECK, as_json, refresh=False)
 
 
 @identity_app.command(
@@ -1214,7 +1236,9 @@ auth_app = typer.Typer(
     'plan',
     epilog='Examples:\n\ndotfiles auth plan — confirms apply leaves logins to a person',
 )
-def auth_plan(machine: str = MachineOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption) -> None:
+def auth_plan(
+    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
+) -> None:
     """Show what `apply` would do about a missing credential, which is nothing.
 
     Here because `plan` is the rehearsal of `apply` everywhere else and a resource
@@ -1223,14 +1247,16 @@ def auth_plan(machine: str = MachineOption, as_json: bool = JsonOption, verbose:
     every finding is `BY_HAND`, so there is nothing for the write half to keep.
     """
     verbosity(verbose, quiet)
-    survey('auth', machine, Lens.PLAN, as_json, refresh=False)
+    survey('auth', profile, Lens.PLAN, as_json, refresh=False)
 
 
 @auth_app.command(
     'check',
     epilog=('Examples:\n\ndotfiles auth check — which tools still need a login\n\ndotfiles auth check --json — the same, for a script'),
 )
-def auth_check(machine: str = MachineOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption) -> None:
+def auth_check(
+    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
+) -> None:
     """Report the tools declared under `auth:` that cannot show a credential.
 
     Check only, and deliberately: a login is interactive and personal — a browser
@@ -1239,14 +1265,14 @@ def auth_check(machine: str = MachineOption, as_json: bool = JsonOption, verbose
     runs unattended on a timer.
     """
     verbosity(verbose, quiet)
-    survey('auth', machine, Lens.CHECK, as_json, refresh=False)
+    survey('auth', profile, Lens.CHECK, as_json, refresh=False)
 
 
 @auth_app.command(
     'show',
     epilog=('Examples:\n\ndotfiles auth show — did that login work\n\ndotfiles auth show --json — each tool and its verdict, for a script'),
 )
-def auth_show(machine: str = MachineOption, as_json: bool = JsonOption) -> None:
+def auth_show(profile: Path | None = ProfileOption, as_json: bool = JsonOption) -> None:
     """List every tool this machine declares under `auth:` and what asking found.
 
     The whole roster rather than the findings alone, which is what `check` prints.
@@ -1257,7 +1283,7 @@ def auth_show(machine: str = MachineOption, as_json: bool = JsonOption) -> None:
     moving between this and a `check` row is reading the same verdicts — a second
     palette would make one of them mean something else.
     """
-    session = Session.resolve(machine)
+    session = Session.resolve(profile)
     found = auth.RESOURCE.observe(session, session.plan).found
     if as_json:
         emit_json({tool: {'verdict': str(credential.verdict), 'detail': credential.detail} for tool, credential in found.items()})
@@ -1286,7 +1312,7 @@ credentials_app = typer.Typer(
     epilog='Examples:\n\ndotfiles credentials plan — confirms apply leaves helpers to a person',
 )
 def credentials_plan(
-    machine: str = MachineOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
+    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
 ) -> None:
     """Show what `apply` would do about a broken credential helper, which is nothing.
 
@@ -1295,7 +1321,7 @@ def credentials_plan(
     `test_conformance.py` exists to catch.
     """
     verbosity(verbose, quiet)
-    survey('credentials', machine, Lens.PLAN, as_json, refresh=False)
+    survey('credentials', profile, Lens.PLAN, as_json, refresh=False)
 
 
 @credentials_app.command(
@@ -1307,7 +1333,7 @@ def credentials_plan(
     ),
 )
 def credentials_check(
-    machine: str = MachineOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
+    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
 ) -> None:
     """Report the configured credential helpers that will not run.
 
@@ -1316,7 +1342,7 @@ def credentials_check(
     where that lives.
     """
     verbosity(verbose, quiet)
-    survey('credentials', machine, Lens.CHECK, as_json, refresh=False)
+    survey('credentials', profile, Lens.CHECK, as_json, refresh=False)
 
 
 @credentials_app.command(
@@ -1328,7 +1354,7 @@ def credentials_check(
     ),
 )
 def credentials_show(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     probe: bool = typer.Option(False, '--probe', help='Also ask each helper for a real credential. Interactive; may contact a server.'),
     as_json: bool = JsonOption,
 ) -> None:
@@ -1342,7 +1368,7 @@ def credentials_show(
     credential request and reports whether one came back. Opt-in because that is
     what reaches the network and what a GUI helper answers with a window.
     """
-    session = Session.resolve(machine)
+    session = Session.resolve(profile)
     found = credentials.RESOURCE.observe(session, session.plan).found
     # Positional, not keyed. It was `{entry.helper.label: ...}`, and a label is the
     # scope or `every remote` — so two helpers on one scope, which is the ordinary

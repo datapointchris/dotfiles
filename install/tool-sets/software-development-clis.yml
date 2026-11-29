@@ -1,0 +1,24 @@
+# The CLIs Chris publishes that `software-development` carries on any network. An
+# overlay's tool set that takes every published CLI composes this file, so a CLI
+# added here reaches that box too.
+
+go_tools:
+  - projects
+  - prs
+  - tmux-tree-editor
+  - read-markdown
+
+github_releases:
+  - tuidrive
+  - dectl-tui
+
+custom_installers:
+  - theme
+  - font
+
+uv_tools:
+  - howto
+  - dectl
+  - sparkxray-cli
+  - doppeldata-cli
+  - safekeep

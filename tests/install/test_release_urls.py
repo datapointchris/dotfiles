@@ -35,9 +35,9 @@ import httpx2
 import pytest
 
 from dotfiles import catalog
+from dotfiles import coordinates as axes
 from dotfiles import create_bundle
 from dotfiles import github_release
-from dotfiles import machine as machines
 from dotfiles import plan as planning
 from dotfiles.coordinates import Arch
 from dotfiles.coordinates import OSFamily
@@ -100,11 +100,10 @@ def build_corpus() -> list[Case]:
     """
     declared = declaration()
     cases: set[Case] = set()
-    for name in machines.names(REPO_ROOT):
-        machine = machines.load(name, REPO_ROOT)
+    for point in axes.PLATFORM_BUNDLES.values():
         for entry in declared.section('github_releases'):
-            if machine.subscription('github_releases').wants(entry) and planning.available(entry, machine.coordinates):
-                cases.update((entry.name, *target) for target in OS_TARGETS[machine.coordinates.os_family])
+            if planning.available(entry, point):
+                cases.update((entry.name, *target) for target in OS_TARGETS[point.os_family])
     return sorted(cases)
 
 

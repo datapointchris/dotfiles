@@ -23,13 +23,10 @@ dotfiles apply --machine archlinux-personal-workstation
 commands back; `dotfiles plan` says what `apply` would change before it changes
 anything.
 
-The manifests this checkout carries are the files in `install/manifests/`, and
-`./install.sh --help` says what the bootstrap does. Once the CLI is on the box,
-`dotfiles machines list` names them and `dotfiles machines show <name>` says
-what one declares. `--machine` is required, but `MACHINE` in the environment
-substitutes for it — and every converged machine exports one, so a bare
-`./install.sh` there skips straight to reinstalling the CLI from whichever
-checkout the script sits in.
+A box's declaration is `~/.config/dotfiles/profile.yml`, outside this checkout.
+`dotfiles profile init --machine NAME --platform archlinux` writes one, and
+`dotfiles profile show` says what it resolves to. `./install.sh --help` says
+what the bootstrap does.
 
 A blocked download does not stop the run — the common case behind a corporate
 firewall. `apply` names what failed when it ends, and `dotfiles report latest`
@@ -39,7 +36,7 @@ See the [full documentation](https://datapointchris.github.io/dotfiles/) for det
 
 ## Structure
 
-`configs/`, `apps/`, and `shell/` all follow the same pattern: a `common/` base beside `<axis>/<value>/` directories, where the axes are the six a machine varies along (`src/dotfiles/coordinates.py`). They mean opposite things by it — `shell/` holds **layers** and sources every one a machine selects, while `configs/` and `apps/` hold **variants** and exactly one file arrives. `eza -1 -D configs apps shell` shows which directories exist, and most do not — an axis earns one only where something actually differs along it. `install/` handles provisioning — machine manifests in `install/manifests/`, the profiles they compose in `install/profiles/`, shared libraries in `install/common/`, and package definitions in `install/packages.yml`.
+`configs/`, `apps/`, and `shell/` all follow the same pattern: a `common/` base beside `<axis>/<value>/` directories, where the axes are the four a machine varies along (`src/dotfiles/coordinates.py`). They mean opposite things by it — `shell/` holds **layers** and sources every one a machine selects, while `configs/` and `apps/` hold **variants** and exactly one file arrives. `eza -1 -D configs apps shell` shows which directories exist, and most do not — an axis earns one only where something actually differs along it. `install/` handles provisioning — the tool sets a profile names in `install/tool-sets/`, shared libraries in `install/common/`, and package definitions in `install/packages.yml`.
 
 **External tools** (installed from their own repo or package index, not this one):
 

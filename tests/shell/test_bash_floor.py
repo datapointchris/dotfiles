@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 from shells import REPO
 
-from dotfiles import machine as machines
+from dotfiles import coordinates as axes
 from dotfiles.coordinates import OSFamily
 from dotfiles.symlinks import core
 
@@ -46,8 +46,7 @@ def scanned_directories() -> tuple[Path, ...]:
     the destination, which nothing in this file reads.
     """
     directories: dict[Path, None] = {}
-    for name in machines.names(REPO):
-        coordinates = machines.load(name, REPO).coordinates
+    for coordinates in axes.PLATFORM_BUNDLES.values():
         if coordinates.os_family is not OSFamily.DARWIN:
             continue
         for source, _destination, _origin in core.sources(REPO, coordinates, Path('/')):

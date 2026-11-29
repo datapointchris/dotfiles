@@ -82,26 +82,33 @@ import guards  # noqa: E402
 from guards import WouldInstall  # noqa: E402
 from guards import WroteOntoThisMachine  # noqa: E402
 
+from dotfiles import coordinates  # noqa: E402
 from dotfiles import machine as machines  # noqa: E402
+from dotfiles import session as sessions  # noqa: E402
 from dotfiles import settings  # noqa: E402
+
+DESK_ENV_FILE = Path.home() / '.env'
+"""The `~/.env` of whoever runs the suite, read before any test points `HOME` elsewhere."""
 
 
 def declared_names() -> tuple[str, ...]:
     """Every name this repo's register says a machine has to answer.
 
-    Read through `machine.load` rather than parsed out of `install/flags.yml`. That
-    loader owns the register and knows two things a hand-parse of `required:` does
-    not: a `required_files:` entry is named by the variables in its `path` rather
-    than by its `name`, and every entry carries a narrowing. Each manifest therefore
-    sees a different subset — `WINDOWS_USER` is `host: wsl` and `HOSTS_JSON` is fleet
-    plus workstation — so the union over every manifest is what a test could resolve.
+    Read through `machine.requirements` rather than parsed out of
+    `install/flags.yml`. That reader owns the register and knows two things a
+    hand-parse of `required:` does not: a `required_files:` entry is named by the
+    variables in its `path` rather than by its `name`, and every entry carries a
+    narrowing. Each platform bundle therefore sees a different subset —
+    `WINDOWS_USER` is `virtualization: wsl` — so the union over every bundle is
+    what a test could resolve.
     """
+    flag_data = machines.flags_declared(REPO)
     return tuple(
         sorted(
             {
                 name
-                for machine_name in machines.names(REPO)
-                for entry in machines.load(machine_name, REPO).requirements
+                for point in coordinates.PLATFORM_BUNDLES.values()
+                for entry in machines.requirements(flag_data, '', point)
                 for name in entry.declared_names
             }
         )
@@ -310,6 +317,33 @@ def no_caller_from_the_shell_running_the_suite(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def a_blank_profile_and_a_data_home_of_its_own_for_every_test(monkeypatch, tmp_path_factory):
+    """Clear `MACHINE`, give the default profile path a box that declares nothing, and a data home of its own.
+
+    dotfiles refuses while `MACHINE` is set, in the environment or in `~/.env`, so a
+    desk still exporting it would fail where CI passes. A test that never moves
+    `HOME` reads the desk's own `~/.env`, so that one file answers no test. A test
+    whose `HOME` is a sandbox still reads the sandbox's. A desk's own
+    `~/.config/dotfiles/profile.yml` would answer a test that reads the default
+    path, so the config directory is a fresh one holding a linux box's profile.
+    The sandbox points it elsewhere again.
+
+    The data home holds the generations every symlink pass writes, and a test that
+    rooted its repo and home in tmp_path still wrote them into this desk's own.
+    """
+    monkeypatch.delenv('MACHINE', raising=False)
+    read_env_file = sessions.declared_machine
+    monkeypatch.setattr(
+        sessions, 'declared_machine', lambda home=None: '' if (home or Path.home()) / '.env' == DESK_ENV_FILE else read_env_file(home)
+    )
+    config = tmp_path_factory.mktemp('config')
+    (config / 'dotfiles').mkdir()
+    (config / 'dotfiles' / 'profile.yml').write_text('schema_version: 1\nmachine: box\nplatform: linux\n')
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(config))
+    monkeypatch.setenv('XDG_DATA_HOME', str(tmp_path_factory.mktemp('data')))
+
+
+@pytest.fixture(autouse=True)
 def a_token_lookup_that_forgot_the_last_test():
     """Clear the memoized `github_token`, which is per-process and a suite is one.
 
@@ -320,10 +354,9 @@ def a_token_lookup_that_forgot_the_last_test():
     that set it — which is a failure that moves when tests are reordered.
 
     Autouse rather than named by the tests that need it, because needing it is not
-    visible from the test that breaks.
+    visible from the test that breaks. Cleared before each test only: after one, a
+    test's own patch of `github_token` may still stand in for the function.
     """
-    github_release.github_token.cache_clear()
-    yield
     github_release.github_token.cache_clear()
 
 

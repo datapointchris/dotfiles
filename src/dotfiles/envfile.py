@@ -1,11 +1,11 @@
 """`~/.env`: rendering it, reading it back, and writing it without losing anything.
 
-The file tells a machine which machine it is and which features it wants running.
+The file tells a machine which features it wants running.
 Hand-authoring it leaves the one piece of machine setup with no source of truth:
 a flag added to the repo reaches no existing machine, and nothing can say which
 machines have drifted.
 
-Everything above the OVERRIDES marker is generated from the manifest and
+Everything above the OVERRIDES marker is generated from the profile and each
 `flags.yml`; everything below it is preserved verbatim. That split is the whole
 design, because a real `~/.env` also carries API tokens and machine-local values
 that must never be committed and must never be lost to a regeneration.
@@ -71,19 +71,15 @@ def render(machine: Machine) -> str:
         '# ================================================================',
         '# Machine Environment',
         '# ================================================================',
-        f'# Generated from install/manifests/{machine.name}.yml, its profiles, and install/flags.yml.',
+        f'# Generated for {machine.name} from its profile, the tool sets it reaches, and each flags.yml.',
         '# Refresh with: dotfiles env apply',
         '#',
         '# Everything above the OVERRIDES marker is regenerated and will be',
         '# overwritten. Put secrets and machine-local values below it.',
         '',
         '# Every value is written as ${NAME:-...} so the ambient environment still',
-        '# wins for one shell: `ZSHRC_DEBUG=1 zsh` and `MACHINE=other ./install.sh`',
-        '# both have to keep working without editing this file.',
-        '',
-        '# Identity. MACHINE selects the manifest and is read by install.sh before',
-        '# anything else, so this file is also the install bootstrap.',
-        assignment('MACHINE', machine.name),
+        '# wins for one shell: `ZSHRC_DEBUG=1 zsh` keeps working without editing',
+        '# this file.',
     ]
 
     lines += [assignment(name, value) for name, value in coordinate_exports(machine).items()]

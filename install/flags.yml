@@ -1,7 +1,7 @@
 # ================================================================
 # Feature Flags
 # ================================================================
-# The declared list of every on/off switch in the fleet. `dotfiles env apply`
+# The declared list of every on/off switch dotfiles knows. `dotfiles env apply`
 # renders these into ~/.env, and shell code tests them with flag_enabled() from
 # configs/common/.local/shell/flags.sh.
 #
@@ -12,19 +12,23 @@
 #
 # Each flag declares:
 #   description  what the flag controls (shown in the generated ~/.env)
-#   default      the value written when a manifest does not override it
+#   default      the value written when a profile does not override it
 #   consumers    where it is read, so a dead flag is visible at a glance
 #
-# A manifest overrides a default in its own `flags:` block. `dotfiles plan`
+# A profile overrides a default in its own `flags:` block. `dotfiles plan`
 # reports flags declared here but absent from ~/.env; `dotfiles check` reports a
 # value that is neither truthy nor falsey, and one set here that nothing declares
 # — neither is drift apply can repair.
 #
+# Each overlay may carry a flags.yml of its own, with the same three sections.
+# Its rows join these, so a value only that overlay's configs read is declared
+# beside them rather than here.
+#
 # NOTE: a flag belongs here only when the code is present and cheap and the
 # only question is whether this machine wants it. Payload that is expensive to
-# install belongs in a manifest tool list; config a program discovers by path
-# and cannot branch on (hyprland, waybar, ghostty) belongs in a coordinate
-# variant under configs/.
+# install belongs in a tool set; config a program discovers by path and cannot
+# branch on (hyprland, waybar, ghostty) belongs in a coordinate variant under
+# configs/.
 
 # Machine-local values that must be set by hand below the OVERRIDES marker. The
 # repo knows a machine needs them; it must never know their values, because they
@@ -32,20 +36,20 @@
 #
 # Each entry may narrow to a machine, or to any coordinate axis, or to neither —
 # in which case it applies everywhere. Narrow on the axis that actually decides
-# it: WINDOWS_USER is a fact about the host, so `host: wsl` reaches an
-# Arch-on-WSL box that `platform: wsl` would have missed entirely. The generated section names the ones that apply, and
-# `dotfiles check` fails while one is missing — without that, an unset value
-# just silently produces a wrong path at the point of use.
+# it: WINDOWS_USER is a fact about the host, so `virtualization: wsl` reaches an
+# Arch-on-WSL box that `platform: wsl` would have missed entirely. The generated
+# section names the ones that apply, and `dotfiles check` fails while one is
+# missing — without that, an unset value just silently produces a wrong path at
+# the point of use.
 # What earns an entry is that the machine has to supply the value, not that its
 # absence is quiet. A silent absence is the clearest case: an unset WINDOWS_USER
 # builds /mnt/c/Users// and mounts a share with an empty username. A loud one
 # qualifies too, because a `dotfiles check` that fails now is earlier than a
-# consumer that fails when somebody next runs it — HOMELAB_HOSTS_JSON below is
-# declared on exactly that reasoning.
+# consumer that fails when somebody next runs it.
 #
 # What stays out is a credential a tool mints for itself. JIRA_API_TOKEN is not
-# here because `jira` has a login: the manifest's `auth:` list names it and
-# `dotfiles auth check` asks. A value no login can produce is this register's.
+# here because `jira` has a login: a tool set's `logged_in_clis:` list names it
+# and `dotfiles auth check` asks. A value no login can produce is this register's.
 #
 # ~/.env is not the only place an entry can be answered. A name listed in
 # `settings.SHARED_PATHS` resolves through several rungs and `dotfiles check`
@@ -60,206 +64,27 @@ required:
   # location differs per machine, which is neither of these.
   - name: WINDOWS_USER
     description: Windows account name, for the /mnt/c/Users path
-    host: wsl
+    virtualization: wsl
     consumers:
-      - shell/host/wsl/wsl.sh
+      - shell/virtualization/wsl/wsl.sh
 
   - name: WINDOWS_DOMAIN
     description: Windows domain the account authenticates against, for CIFS mounts
-    host: wsl
+    virtualization: wsl
     consumers:
-      - shell/host/wsl/wsl.sh
+      - shell/virtualization/wsl/wsl.sh
 
-  # Two axes because two things have to hold: a machine outside the fleet has no
-  # homelab to name, and a server is not where anybody edits an inventory. Its
-  # absence is not silent — every reader refuses and names this variable — and it
-  # is declared here anyway, because a value the machine must supply is exactly
-  # what this register is for and a loud failure at deploy time is later than a
-  # `dotfiles check` that fails now.
-  #
-  # The consumers are outside this repo, which no other entry here has. The file
-  # is fleet data and dotfiles must never read it; what dotfiles supplies is the
-  # machine's answer to where it lives, which is the same service ~/.env performs
-  # for everything else that runs on the box.
-  - name: HOMELAB_HOSTS_JSON
-    description: Absolute path to this machine's homelab host inventory
-    network_trust: fleet
-    capacity: workstation
-    file_must_exist: true
-    consumers:
-      - provisioning code outside this repo
-
-  # The token and private-key shapes every mask reads, kept beside the
-  # inventory above and narrowed on the same two axes. This one dotfiles reads
-  # itself: the run log's scrub masks each command's argv, answer and transcript
-  # with its rows. A machine that names no file masks with the copy compiled
-  # into `effects.SECRET_SHAPES`, so a machine keeping no such file needs no
-  # answer here.
-  - name: SECRET_SHAPES_JSON
-    description: Absolute path to the shared secret-shapes.json every mask reads
-    network_trust: fleet
-    capacity: workstation
-    file_must_exist: true
-    consumers:
-      - src/dotfiles/effects.py
-      - deploy code outside this repo
-
-  # The repo registry every machine keeps, in either trust domain, so no axis
-  # narrows it. `repos-registry` resolves it for a shell; this entry is what lets
-  # a template carry the same answer into a config read without one. No
-  # file_must_exist, because a machine that names the path before its clone lands
-  # is still configured correctly.
+  # Where this machine keeps its repo registry, which no axis narrows.
+  # `repos-registry` resolves it for a shell; this entry is what lets a template
+  # carry the same answer into a config read without one. No file_must_exist, because a machine
+  # that names the path before its clone lands is still configured correctly.
   - name: REPOS_REGISTRY
     description: Absolute or ~-rooted path to this machine's repo registry
     consumers:
       - apps/common/repos-registry
       - configs/common/.config/prs/config.yml.tmpl
 
-  # The roster beside the inventory above, on the same two axes and for the same
-  # reason. It carries each workstation's public key, which is what lets the
-  # homelab authorize a fleet machine from one declaration rather than from a
-  # copy that goes stale the day a machine is rebuilt.
-  - name: WORKSTATIONS_JSON
-    description: Absolute path to this machine's workstation roster
-    network_trust: fleet
-    capacity: workstation
-    file_must_exist: true
-    consumers:
-      - provisioning code outside this repo
-
-  # An OpenBao server on the machine's own network, and the private CA its
-  # certificate chains to, both read by the bao CLI from the environment. The
-  # address is one this public repo must not carry, and the CA's certificate
-  # names the private network it vouches for, so no copy of it is kept here.
-  # BAO_CACERT names an installed copy outside any working checkout, so a
-  # branch switch in the repo that issues the CA never moves the trust.
-  #
-  # BAO_CACERT is the trust: bao verifies the server against that file alone, and
-  # the system store is left as it is. So nothing here needs root, and a machine
-  # on any other network trusts nothing new.
-  #
-  # Two axes: a private address means nothing on another network, and a person
-  # reads secrets from a workstation.
-  - name: BAO_ADDR
-    description: URL of the OpenBao server on this machine's network, such as https://<address>:8200
-    network_trust: fleet
-    capacity: workstation
-    consumers:
-      - the bao CLI, outside this repo
-
-  - name: BAO_CACERT
-    description: Absolute path to an installed copy of the CA certificate the OpenBao server's certificate chains to, outside any working checkout
-    network_trust: fleet
-    capacity: workstation
-    file_must_exist: true
-    consumers:
-      - the bao CLI, outside this repo
-
-  # The FreshRSS server and account, named once and read by both consumers.
-  # newsboat evaluates a backtick in its config, so it takes the same variable the
-  # launcher does rather than a file of its own.
-  #
-  # Two axes, and neither is the display stack. The launcher is a Desktop Entry
-  # and reaches only a machine with a desk, but newsboat is a workstation package
-  # under `configs/common/`, so the reader lands on the macOS boxes as well. Trust is
-  # what says a FreshRSS is reachable at all, and capacity keeps it off the
-  # servers, which install neither consumer.
-  - name: FRESHRSS_URL
-    description: Base URL of this machine's FreshRSS
-    network_trust: fleet
-    capacity: workstation
-    consumers:
-      - apps/display/wayland/rss
-      - configs/common/.config/newsboat/config
-
-  # Beside the URL because newsboat sends them together and neither is useful
-  # alone. An account name rather than a credential: the password sits in each
-  # desk's keyring under service `freshrss`, where `freshrss-passwordeval` reads it
-  # and fails loudly when it is missing.
-  - name: FRESHRSS_LOGIN
-    description: Account name this machine authenticates to FreshRSS with
-    network_trust: fleet
-    capacity: workstation
-    consumers:
-      - configs/common/.config/newsboat/config
-
-  # The atuin server this machine syncs shell history to. It is an address on the
-  # machine's own network, which this public repo must not carry. dotfiles
-  # renders it into atuin's config from the template named below, so an unset
-  # value leaves that file unrendered and `dotfiles check` names this entry.
-  #
-  # The name is atuin's own environment variable. The template's comment on
-  # `sync_address` says why the file carries the value instead.
-  - name: ATUIN_SYNC_ADDRESS
-    description: URL of the atuin server this machine syncs shell history to
-    network_trust: fleet
-    consumers:
-      - configs/trust/fleet/.config/atuin/config.toml.tmpl
-
-  # The OpenTelemetry collector this machine's Alloy forwards to, an address on the
-  # machine's own network. Alloy runs under systemd or launchd and sources no shell
-  # profile, so the value is rendered into its config from the template below.
-  #
-  # Not OTEL_EXPORTER_OTLP_ENDPOINT, which every OpenTelemetry SDK reads. Set in
-  # ~/.env, that name would send each program straight to the collector, past the
-  # local agent and its disk queue.
-  #
-  # Scoped by trust alone, for the reason ATUIN_SYNC_ADDRESS gives.
-  - name: OTLP_GATEWAY_ENDPOINT
-    description: URL of the OpenTelemetry collector this machine's agent forwards to, such as http://collector.example:4318
-    network_trust: fleet
-    consumers:
-      - configs/trust/fleet/.config/alloy/localhost-to-gateway.alloy.tmpl
-
-  # The domain the homelab serves its APIs and its identity provider under. Each
-  # product CLI's config.toml names its API and the provider as subdomains of
-  # it, ifiles' names its file server, and this public repo must not carry the
-  # domain itself.
-  #
-  # A template among the consumers holds whatever keys its CLI reads. Where a
-  # CLI's login wrote its file while these values were unset, that file reads as
-  # a rendering only if the template holds exactly what the login wrote.
-  # Otherwise apply refuses it as somebody else's, and one
-  # `dotfiles symlinks apply --force` replaces it, along with every other target
-  # that run finds foreign. Change a value here in ~/.env, since apply overwrites
-  # an edit made in the rendered file.
-  - name: HOMELAB_DOMAIN
-    description: Domain the homelab serves its APIs and identity provider under, as a bare host name such as example.com
-    network_trust: fleet
-    consumers:
-      - configs/trust/fleet/.config/fleet/config.toml.tmpl
-      - configs/trust/fleet/.config/homelab/config.toml.tmpl
-      - configs/trust/fleet/.config/ifiles/config.toml.tmpl
-      - configs/trust/fleet/.config/ingestion/config.toml.tmpl
-      - configs/trust/fleet/.config/learning/config.toml.tmpl
-      - configs/trust/fleet/.config/life/config.toml.tmpl
-      - configs/trust/fleet/.config/meso/config.toml.tmpl
-      - configs/trust/fleet/.config/nomad/config.toml.tmpl
-      - configs/trust/fleet/.config/projects/config.toml.tmpl
-      - configs/trust/fleet/.config/ypl/config.toml.tmpl
-      - src/dotfiles/resources/auth.py
-
-  # What follows the product name in every OAuth client id this machine logs in
-  # as: `cli-<machine>` for a person's device login, `svc-<machine>` for a
-  # service. <machine> is the name the identity provider registers the machine
-  # under, which need not be its hostname. The macOS workstations share one
-  # manifest, so nothing the repo holds tells them apart.
-  - name: OAUTH_CLIENT_SUFFIX
-    description: cli-<machine> for a person's login or svc-<machine> for a service, where <machine> is the identity provider's name for this machine
-    network_trust: fleet
-    consumers:
-      - configs/trust/fleet/.config/fleet/config.toml.tmpl
-      - configs/trust/fleet/.config/homelab/config.toml.tmpl
-      - configs/trust/fleet/.config/ingestion/config.toml.tmpl
-      - configs/trust/fleet/.config/learning/config.toml.tmpl
-      - configs/trust/fleet/.config/life/config.toml.tmpl
-      - configs/trust/fleet/.config/meso/config.toml.tmpl
-      - configs/trust/fleet/.config/nomad/config.toml.tmpl
-      - configs/trust/fleet/.config/projects/config.toml.tmpl
-      - configs/trust/fleet/.config/ypl/config.toml.tmpl
-      - src/dotfiles/resources/auth.py
-
-# Machine-local shell code the repo declares but deliberately never contains.
+# Machine-local files the repo declares but deliberately never contains.
 # Same principle as `required:` above — the repo knows a machine needs it and
 # must never know its contents — one level up: a required file rather than a
 # required value.
@@ -269,12 +94,12 @@ required:
 # reporting one missing is the accurate state of the machine rather than a fault
 # in the install.
 #
-# Where a file comes back from is per entry and is what `restore:` names. Off the
-# fleet that is safekeep. A credential's is Vaultwarden, which is where every
-# fleet secret that no browser flow mints already lives — a token is not restored
-# from a backup of the machine that lost it.
+# Where a file comes back from is per entry and is what `restore:` names. A
+# credential's is Vaultwarden, which is where every secret that no browser flow
+# mints already lives — a token is not restored from a backup of the machine
+# that lost it.
 #
-# `dotfiles machines requirements` lists this register, and `--safekeep` emits it
+# `dotfiles profile requirements` lists this register, and `--safekeep` emits it
 # as the `[[back_up_paths]]` blocks safekeep's own config wants — which is what
 # closes the loop, since every entry here is by definition a file no rebuild can
 # regenerate. `backed_up: false` keeps an entry out of that block. The optional
@@ -282,111 +107,53 @@ required:
 # emitter tags everything `dotfiles` already, so a tag is only worth declaring
 # where the entry belongs to a second one.
 required_files:
-  # Narrowed on trust rather than on the machine, for the same reason as the entry
-  # below and arrived at from the other side of it. There, the consumer is itself
-  # `configs/trust/nonfleet/`; here both consumers sit in `configs/common/`, so
-  # every machine deploys one and the two nonfleet machines are the two halves of
-  # one laptop. Naming `wsl-work-workstation` had the Windows half declare no
-  # need for a file it reads: `check` never asked whether it was there and
-  # `machines requirements --safekeep` emitted no block to restore it, while the
-  # shell code it holds names the same network either side of the WSL boundary.
-  # WINDOWS_USER is the WSL half's precondition and not the Windows half's. The
-  # file's own wrappers reach the Windows-side home through $winchris, which
-  # `shell/host/wsl/wsl.sh` builds from WINDOWS_USER — so on WSL the file can be
-  # present and inert, which is the state `check` was silent about. The Windows
-  # machine is `host: native`, declares no WINDOWS_USER and reaches no /mnt/c, so
-  # the precondition resolves as not applicable there rather than as unmet.
-  - name: local.sh
-    path: ~/.local/shell/local.sh
-    description: This machine's own infrastructure — the named CIFS mounts and SSO login
-    network_trust: nonfleet
-    requires_values:
-      - WINDOWS_USER
+  # The one file that says what this machine is. Every other answer on the box
+  # follows from it: which tool sets install, which overlays stack above base,
+  # and which axes the machine sits on. A rebuilt box with no copy has to be
+  # described again by hand, so it is backed up whatever else is.
+  - name: profile
+    path: ~/.config/dotfiles/profile.yml
+    description: What this machine is, which tool sets it installs and which overlays it stacks
+    restore: "restore it from this machine's backup, or write one with `dotfiles profile init`"
+    backed_up: true
     consumers:
-      - configs/common/.config/zsh/.zshrc
-      - configs/common/.bashrc
+      - src/dotfiles/profile.py
 
-  # The default identity off the fleet, where the default is not the personal one.
-  # Declared rather than shipped for the same reason as the values above: it names
-  # an organization. Absence is silent in the way that earns a place here — git ignores
+  # The machine's default identity, which differs per machine and so is never
+  # shipped. Absence is silent in the way that earns a place here — git ignores
   # a missing include without a word, so the machine would fall through to
   # useConfigOnly and refuse every commit while naming nothing.
   #
-  # Narrowed on trust rather than on the machine, because the file that includes
-  # it is `configs/trust/nonfleet/`: every machine that deploys the consumer needs
-  # the file, and naming one machine meant the second nonfleet box — the Windows
-  # side of the same laptop — deployed an include of a file nothing declared.
-  #
-  # It also names the organization's remotes whose pre-commit config the template
-  # hook may run, written by hand beside the identity. One block per URL spelling:
+  # It may also name remotes whose pre-commit config the template hook may run,
+  # written by hand beside the identity. One block per URL spelling:
   #   [includeIf "hasconfig:remote.*.url:https://<host>/<workspace>/**"]
   #   path = ~/.config/git/run-repo-hooks.gitconfig
   - name: local.gitconfig
     path: ~/.config/git/local.gitconfig
-    description: This machine's default git identity, for repos that are not personal
-    restore: "restore it with safekeep, or rename whatever the machine already carries as its non-personal identity"
-    network_trust: nonfleet
+    description: This machine's default git identity
+    restore: "restore it from this machine's backup, or write the [user] block this machine commits as"
     consumers:
-      - configs/trust/nonfleet/.config/git/nonfleet.gitconfig
-
-  # Signs a restricted box's push to the bundle request hook. An apply reports it
-  # missing and carries on, because the builder's scheduled pass answers a request
-  # whose push never arrived. `backed_up: false` keeps it out of the safekeep block,
-  # because the hook's own secret store is the source and a backup would be a second
-  # place to rotate it.
-  - name: remote-hook-secret
-    path: ~/.local/state/dotfiles/remote-hook-secret
-    description: The secret that signs this box's push to the bundle request hook
-    restore: "carried from the store that holds the hook's secret, never from a backup; pipe it to: dotfiles remote hook-secret set"
-    backed_up: false
-    network_trust: nonfleet
-    consumers:
-      - src/dotfiles/request_hook.py
+      - configs/common/.config/git/common.gitconfig
 
   # The ntfy subscriber's token, which is why client.yml can be a repo variant at
   # all — the unit passes it as $NTFY_TOKEN and ntfy binds that to --token, so the
   # committed config carries no credential.
   #
   # Narrowed on the display stack to match the two files it serves, which sit in
-  # `configs/display/wayland/`. Trust would be the obvious axis and is wrong here:
-  # the thing that decides whether a machine subscribes is whether it has a
-  # desktop to raise a notification on, and `requires_package` cannot express it
-  # because that resolves against `system_packages` only and ntfy is a
-  # `github_releases` entry.
+  # `configs/display/wayland/`. The thing that decides whether a machine
+  # subscribes is whether it has a desktop to raise a notification on, and
+  # `requires_package` cannot express it because that resolves against
+  # `system_packages` only and ntfy is a `github_releases` entry.
   #
-  # The one secret that cannot come from anywhere but a person, and the one every
-  # other secret on this machine hangs off. `fleet machine secrets apply`
-  # decrypts with it; without it that command can say what is missing and write
-  # none of it.
-  #
-  # Both axes, and trust is the one that decides it. The secrets this decrypts are
-  # the fleet's, the vault they come from is the fleet's, and the only consumer is
-  # a fleet binary — so a box off the fleet holding this key holds a credential
-  # nothing on it can use, for data it is not party to. Capacity narrows it the
-  # rest of the way: the servers run no desk and carry no such file.
-  #
-  # Not synced, and this is the one entry where that is structural rather than a
-  # convention — a folder carrying the key that decrypts the secrets would put
-  # both halves in one place and the encryption would be decoration.
-  - name: age key
-    path: ~/.config/sops/age/keys.txt
-    description: This machine's age identity, which decrypts the secrets the fleet declares for it
-    restore: "copy this machine's key from Vaultwarden at mode 600; if it is a new machine, mint one with `age-keygen`, add its public half to .sops.yaml in the library, and re-encrypt with the break-glass key"
-    network_trust: fleet
-    capacity: workstation
-    file_must_exist: true
-    consumers:
-      - fleet machine secrets apply
-
-  # Machine-local and never synced, like every other credential on the fleet —
+  # Machine-local and never synced, like every other credential here —
   # `~/.claude/.credentials.json` sits inside a *synced* folder and is excluded
   # from it, which is a decision rather than an oversight. Sitting beside a
   # deployed symlink is fine here for the same reason `~/.config/waybar/` mixes
   # both: nothing carries this directory, so there is no link for the
   # replication to carry.
   #
-  # It is unlike gh, life, nomad and meso in the way that matters, though. Those
-  # mint their own token through a browser and a rebuilt desk runs `auth login`;
+  # It is unlike gh in the way that matters, though. gh mints its own token
+  # through a browser and a rebuilt desk runs `auth login`;
   # ntfy has no such flow, so nothing here can regenerate itself and the only
   # answer to "where does it come back from" is the vault.
   - name: ntfy token.env
@@ -397,31 +164,6 @@ required_files:
     file_must_exist: true
     consumers:
       - configs/display/wayland/.config/systemd/user/ntfy-client.service
-
-  # Off the fleet only, which is the axis that actually decides it. safekeep is
-  # how a machine with no replication gets the files above back; on the fleet
-  # replication is the transport and the backups live elsewhere, so a fleet
-  # machine with no safekeep config is not a machine missing anything. Narrowed
-  # on capacity at first, which required it on every workstation and reported
-  # two machines short of a file neither needs.
-  #
-  # A machine-local file rather than a repo variant, because the key that matters
-  # is where the snapshots go and that is a property of the machine. Absence is
-  # silent in the way this register is for: safekeep with no config copies
-  # nothing, and nothing runs it interactively to notice.
-  #
-  # The directory, not a filename: safekeep privileges no name. `resolve_config`
-  # globs `*.toml` and takes the single match whatever it is called, `default` is
-  # only what `config init` calls a config you did not name, and a machine may
-  # legitimately hold several — one per destination. Pinning `default.toml`
-  # reported a machine carrying `work.toml` as missing a file it had.
-  - name: safekeep config
-    path: ~/.config/safekeep/
-    description: The configs saying what this machine backs up and where, including the files above
-    network_trust: nonfleet
-    restore: "write it with `safekeep config init`, then `dotfiles machines requirements --safekeep`"
-    consumers:
-      - safekeep
 
 flags:
   - name: ZSHRC_DEBUG

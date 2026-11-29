@@ -102,10 +102,9 @@ def test_one_firewalled_environment_carries_no_bundle() -> None:
 
 
 @pytest.mark.parametrize('environment', ENVIRONMENTS, ids=lambda environment: environment.name)
-def test_every_environment_names_a_manifest_that_exists(environment: Environment) -> None:
-    """The name reaches `install.sh --machine`, which validates it itself and
-    lists the alternatives — but only after a container has been built."""
-    assert (paths.MANIFESTS_DIR / f'{environment.manifest}.yml').is_file()
+def test_every_environment_declares_a_profile_that_resolves(environment: Environment) -> None:
+    """The box refuses a profile it cannot read, but only after a container has been built."""
+    assert harness.planned_machine(environment).name == environment.machine
 
 
 @pytest.mark.parametrize('environment', ENVIRONMENTS, ids=lambda environment: environment.name)
@@ -406,11 +405,11 @@ class TestBaseImage:
 
         assert harness.base_tag(harness.WSL) != harness.base_tag(harness.OFFLINE)
 
-    def test_a_different_manifest_is_a_different_base(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_a_different_profile_is_a_different_base(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Held against the same source image, so it is the declaration under test
         and not the two facts moving together."""
         self._identified(monkeypatch)
-        elsewhere = dc.replace(harness.OFFLINE, name='pretend', manifest='archlinux-personal-workstation')
+        elsewhere = dc.replace(harness.OFFLINE, name='pretend', profile={'platform': 'archlinux', **harness.DESK})
 
         assert harness.base_tag(elsewhere) != harness.base_tag(harness.OFFLINE)
 

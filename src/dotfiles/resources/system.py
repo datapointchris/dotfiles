@@ -68,7 +68,7 @@ class Standing(enum.StrEnum):
     """An entry installs it under this manager and this machine does not take it.
 
     The machine holds something it stopped asking for, which is drift in the
-    manifest rather than a hand-install.
+    profile rather than a hand-install.
     """
 
     OTHER_MANAGERS = 'other_managers'
@@ -76,7 +76,7 @@ class Standing(enum.StrEnum):
 
     The declaration knows the package and cannot install this copy of it: the entry
     reaches apt and pacman, and the machine has the brew one. Distinct from
-    `DECLINED`, which the manifest could take, and from `UNKNOWN`, which the file
+    `DECLINED`, which the profile could take, and from `UNKNOWN`, which the file
     has never heard of.
     """
 
@@ -329,7 +329,7 @@ sentence fails at the lookup rather than rendering the wrong one."""
 
 ADVICE = {
     Standing.UNKNOWN: 'undeclared: not in install/packages.yml -> {remove} {name}',
-    Standing.DECLINED: 'undeclared: install/packages.yml declares it -> dotfiles machines edit {machine}',
+    Standing.DECLINED: 'undeclared: install/packages.yml declares it -> dotfiles profile edit',
     Standing.OTHER_MANAGERS: 'undeclared: no {manager} package is declared for it -> {remove} {name}',
 }
 """What to do about one, per standing, and never something this repo does itself.
@@ -339,9 +339,8 @@ is the rule this obeys: removal is inferred nowhere, because an uninstall worked
 out from what a declaration does not name takes a package off a machine on the
 strength of a typo.
 
-**Every pointer is a command**, never a location. `DECLINED` pointed at "the manifest" and named neither
-which manifest nor how to reach it; `dotfiles machines edit` is in the same CLI
-and opens the one this run resolved.
+**Every pointer is a command**, never a location. `dotfiles profile edit` is in
+the same CLI and opens the profile this run resolved.
 """
 
 
@@ -399,7 +398,7 @@ def standing(name: str, installable: frozenset[str], known: frozenset[str]) -> S
     """Which of the three the declaration's silence about this package is.
 
     `installable` before `known`, because a name in both is one the file can install
-    here and the manifest declines — the more specific answer, and the actionable one.
+    here and the profile declines — the more specific answer, and the actionable one.
     """
     if name in installable:
         return Standing.DECLINED

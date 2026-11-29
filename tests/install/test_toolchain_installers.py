@@ -39,6 +39,7 @@ from dotfiles.providers import Kind
 from dotfiles.providers import toolchain
 
 LINUX = Target(OSFamily.LINUX, Arch.X86_64)
+MODULE_ENV = 'github.com/someone/*'
 DARWIN = Target(OSFamily.DARWIN, Arch.ARM64)
 WINDOWS = Target(OSFamily.WINDOWS, Arch.X86_64)
 
@@ -232,7 +233,7 @@ def test_go_offline_says_what_the_bundle_lacks_and_asks_for_nothing(home, bundle
     """
     runs, fetches = effected()
 
-    result = toolchain.install_go(LINUX, Root(), offline=True)
+    result = toolchain.install_go(LINUX, Root(), offline=True, module_env=MODULE_ENV)
 
     assert not result.ok
     assert result.refused
@@ -247,7 +248,7 @@ def test_go_that_cannot_be_resolved_is_not_downloaded(home, bundle, effected, mo
     runs, fetches = effected()
     answers(monkeypatch, None)
 
-    result = toolchain.install_go(LINUX, Root(), offline=False)
+    result = toolchain.install_go(LINUX, Root(), offline=False, module_env=MODULE_ENV)
 
     assert not result.ok
     assert result.kind is Kind.VERSION_UNRESOLVED
@@ -264,7 +265,7 @@ def test_go_is_unpacked_as_this_user_and_moved_in_as_root(home, bundle, effected
     answers(monkeypatch, RELEASE, served)
     root = Root()
 
-    result = toolchain.install_go(LINUX, root, offline=False)
+    result = toolchain.install_go(LINUX, root, offline=False, module_env=MODULE_ENV)
 
     assert result.ok, result.detail
     assert result.kind is Kind.APPLIED
@@ -289,9 +290,9 @@ def test_go_sets_gonosumdb_for_the_namespace_that_stalls_without_it(home, bundle
     # on that same Mac because the resolver would answer with it.
     monkeypatch.setattr(toolchain, 'go_command', lambda: None)
 
-    toolchain.install_go(LINUX, Root(), offline=False)
+    toolchain.install_go(LINUX, Root(), offline=False, module_env=MODULE_ENV)
 
-    assert runs.ran(str(toolchain.GO_ROOT / 'bin' / 'go'), 'env', '-w', f'GONOSUMDB={toolchain.GONOSUMDB}')
+    assert runs.ran(str(toolchain.GO_ROOT / 'bin' / 'go'), 'env', '-w', f'GONOSUMDB={MODULE_ENV}')
 
 
 def test_go_without_root_reports_the_refusal_and_writes_nothing(home, bundle, effected, monkeypatch) -> None:
@@ -303,7 +304,7 @@ def test_go_without_root_reports_the_refusal_and_writes_nothing(home, bundle, ef
     answers(monkeypatch, RELEASE, served)
     root = Root(granted=False)
 
-    result = toolchain.install_go(LINUX, root, offline=False)
+    result = toolchain.install_go(LINUX, root, offline=False, module_env=MODULE_ENV)
 
     assert not result.ok
     assert result.kind is Kind.PRIVILEGE_UNAVAILABLE
@@ -319,7 +320,7 @@ def test_a_tarball_carrying_no_go_binary_is_refused_before_root_is_asked(home, b
     answers(monkeypatch, RELEASE, served)
     root = Root()
 
-    result = toolchain.install_go(LINUX, root, offline=False)
+    result = toolchain.install_go(LINUX, root, offline=False, module_env=MODULE_ENV)
 
     assert not result.ok
     assert result.kind is Kind.ARCHIVE_INCOMPLETE
@@ -336,7 +337,7 @@ def test_a_tarball_left_in_home_is_used_when_go_dev_will_not_serve_it(home, bund
     answers(monkeypatch, RELEASE, left)
     root = Root()
 
-    result = toolchain.install_go(LINUX, root, offline=False)
+    result = toolchain.install_go(LINUX, root, offline=False, module_env=MODULE_ENV)
 
     assert result.ok, result.detail
     assert root.ran(str(toolchain.GO_ROOT))
@@ -348,7 +349,7 @@ def test_a_tarball_left_in_home_that_misses_the_sha256_is_refused_before_root_is
     answers(monkeypatch, RELEASE, b'the bytes go.dev published')
     root = Root()
 
-    result = toolchain.install_go(LINUX, root, offline=False)
+    result = toolchain.install_go(LINUX, root, offline=False, module_env=MODULE_ENV)
 
     assert not result.ok
     assert result.kind is Kind.UNVERIFIED
@@ -359,7 +360,7 @@ def test_go_with_no_readable_sha256_is_not_downloaded(home, bundle, effected, mo
     runs, fetches = effected()
     answers(monkeypatch, RELEASE)
 
-    result = toolchain.install_go(LINUX, Root(), offline=False)
+    result = toolchain.install_go(LINUX, Root(), offline=False, module_env=MODULE_ENV)
 
     assert not result.ok
     assert result.kind is Kind.UNVERIFIED

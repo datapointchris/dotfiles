@@ -27,7 +27,7 @@ from dotfiles.resources import Repair
 from dotfiles.resources import Verdict
 from dotfiles.session import Session
 
-ANY_RUN = Session(machine_name='archlinux-personal-workstation')
+ANY_RUN = Session()
 """None of the rows tested here reads the run."""
 
 
@@ -562,10 +562,14 @@ def test_every_declared_step_has_a_pair_of_functions() -> None:
     assert names <= set(steps.STEPS), f'steps rows with no function: {sorted(names - set(steps.STEPS))}'
 
 
+DECLARED_BY_AN_OVERLAY = {'etc-hosts-sudo-grant'}
+"""Steps whose function base ships and whose row only an overlay declares, because only its boxes want it."""
+
+
 def test_every_function_is_a_declared_step() -> None:
     """The other direction. A function nothing declares is dead code that reads
     as maintained."""
-    names = {entry.name for entry in declared()}
+    names = {entry.name for entry in declared()} | DECLARED_BY_AN_OVERLAY
 
     assert set(steps.STEPS) <= names, f'functions nothing declares: {sorted(set(steps.STEPS) - names)}'
 
@@ -577,12 +581,12 @@ def test_a_step_with_no_function_says_so_rather_than_passing() -> None:
     assert state.repair is Repair.NONE
 
 
-def test_only_the_xcode_license_and_the_hosts_grant_declare_that_they_need_root() -> None:
+def test_only_the_xcode_license_declares_that_it_needs_root() -> None:
     """Every other row is user-level. Marking the section privileged would put a
     password prompt in front of a Mac setting its own screenshot directory."""
     privileged = {entry.name for entry in declared() if entry.needs_root}  # type: ignore[attr-defined]
 
-    assert privileged == {'xcode-license', 'etc-hosts-sudo-grant'}
+    assert privileged == {'xcode-license'}
 
 
 def test_the_windows_font_path_is_asked_of_windows_not_read_from_the_environment() -> None:

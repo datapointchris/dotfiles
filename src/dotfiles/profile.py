@@ -256,18 +256,16 @@ class Profile:
     def coordinates(self) -> axes.Coordinates:
         """The point that selects each tree's directories, the same for a bundle and for its four axes written out."""
         if isinstance(self.platform, str):
-            return dc.replace(axes.PLATFORM_BUNDLES[self.platform], network_trust=PROFILE_TRUST, capacity=PROFILE_CAPACITY)
+            return axes.PLATFORM_BUNDLES[self.platform]
         return written_out(self.platform)
 
 
 RETIRED_AXES = frozenset({'network_trust', 'capacity'})
-"""The coordinate axes that a profile does not carry. Every box with a profile takes `PROFILE_TRUST` and `PROFILE_CAPACITY` for them."""
+"""The manifest axes that a profile does not carry.
 
-PROFILE_TRUST = axes.NetworkTrust.NONFLEET
-"""An overlay carries the files that a trusted network selected, so base always selects the other trust directory."""
-
-PROFILE_CAPACITY = axes.Capacity.WORKSTATION
-"""Every box with a profile is a workstation."""
+An overlay holds what a trusted network selected, and every box with a profile
+is a workstation.
+"""
 
 
 def written_out(platform: PlatformAxes) -> axes.Coordinates:
@@ -276,9 +274,7 @@ def written_out(platform: PlatformAxes) -> axes.Coordinates:
         package_manager=platform.package_manager,
         os_family=platform.os_family,
         display_stack=platform.display_stack,
-        host=axes.HOST_OF_VIRTUALIZATION[platform.virtualization],
-        network_trust=PROFILE_TRUST,
-        capacity=PROFILE_CAPACITY,
+        virtualization=platform.virtualization,
     )
 
 
@@ -477,6 +473,56 @@ def load(path: Path | None = None) -> Profile:
     except (OSError, UnicodeDecodeError) as unreadable:
         raise ProfileError(shown, [f'cannot be read — {unreadable}']) from unreadable
     return from_mapping(data, shown)
+
+
+MACHINE_ONLY = frozenset(
+    {'schema_version', 'machine', 'platform', 'overlays', 'deploy_by_copy', 'system_packages', 'flatpak_apps', 'check_schedule'}
+)
+"""Profile keys that say what one box is: its name, its axes, its overlays, how it deploys, and what its system takes.
+
+A tool set carries none of them.
+"""
+
+
+def tool_set_fields() -> list[tuple[str, Any, Any]]:
+    hints = typing.get_type_hints(Profile, include_extras=True)
+    return [
+        (
+            field.name,
+            hints[field.name],
+            dc.field(default_factory=field.default_factory) if field.default_factory is not dc.MISSING else dc.field(default=field.default),
+        )
+        for field in dc.fields(Profile)
+        if field.name not in MACHINE_ONLY
+    ]
+
+
+ToolSet = dc.make_dataclass('ToolSet', tool_set_fields(), frozen=True, slots=True, kw_only=True)
+"""A named set of tools that several boxes share: a profile's keys, less those in `MACHINE_ONLY`, read by the profile's own reader."""
+
+
+def read_tool_set(path: Path) -> dict[str, Any]:
+    """One tool-set file, checked against the profile's hints, as a mapping of the keys it sets."""
+    shown = paths.under_home(path)
+    try:
+        data = catalog.parse_yaml(path.read_text()) or {}
+    except yaml.YAMLError as unparseable:
+        raise ProfileError(shown, [f'will not parse as YAML — {unparseable}']) from unparseable
+    try:
+        read_set = build(ToolSet, data, '')
+    except Misread as misread:
+        problems = [
+            f'declares {key_of(problem)}, which only a profile may declare'
+            if problem.startswith('declares ') and key_of(problem) in MACHINE_ONLY
+            else problem
+            for problem in misread.problems
+        ]
+        raise ProfileError(shown, problems) from None
+    return plain(read_set)
+
+
+def key_of(problem: str) -> str:
+    return problem.removeprefix('declares ').split(',', 1)[0]
 
 
 class ProfileDumper(yaml.SafeDumper):

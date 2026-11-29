@@ -18,12 +18,15 @@ gate it exports runs before any byte moves.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import typer
 
 from dotfiles import paths
 from dotfiles import publishing
 from dotfiles import remote as transport
 from dotfiles import status as status_document
+from dotfiles.commands import ProfileOption
 from dotfiles.commands import QuietOption
 from dotfiles.commands import VerboseOption
 from dotfiles.commands import kept
@@ -65,7 +68,7 @@ MachineOption = typer.Option(None, '--machine', help='Whose shelf to read (defau
     epilog=('Examples:\n\ndotfiles status show — what this machine would publish\n\ndotfiles status show --json — the document itself'),
 )
 def show(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     as_json: bool = JsonOption,
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
@@ -91,12 +94,12 @@ def show(
     working out which of two vocabularies a `3` came from.
     """
     verbosity(verbose, quiet)
-    found = status_document.composed(machine)
+    found = status_document.composed(profile)
     # Measured once and read by both doors, so the exit code and the rows cannot
     # disagree — a red issue row above a CONVERGED exit sends `status show &&
     # status upload` straight into a refusal the first command already found.
     # `remote check` derives its verdict from its faults the same way.
-    screen = publishing.screened(found.document, publishing.identifying(found.trust))
+    screen = publishing.screened(found.document, publishing.identifying(found.hostname))
 
     if as_json:
         emit_json(screen.document)
@@ -118,7 +121,7 @@ def show(
     epilog="Examples:\n\ndotfiles status upload — publish this machine's status for the builder",
 )
 def upload(
-    machine: str = MachineOption,
+    profile: Path | None = ProfileOption,
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
 ) -> None:
@@ -130,7 +133,7 @@ def upload(
     """
     verbosity(verbose, quiet)
     where = transport.reachable()
-    published = status_document.publish(where, machine)
+    published = status_document.publish(where, profile)
 
     success(f'uploaded {published.name} to {published.directory}')
     render_note(f'covering {published.composition.scope} and nothing else')
@@ -143,7 +146,7 @@ def upload(
     raise typer.Exit(ExitCode.CONVERGED)
 
 
-def publish_after_apply(machine: str | None) -> None:
+def publish_after_apply(profile: Path | None) -> None:
     """Publish this machine's status, where it asked for that to be automatic.
 
     Off unless `remote.publish_status_after_offline_apply` says otherwise, and the
@@ -164,7 +167,7 @@ def publish_after_apply(machine: str | None) -> None:
     if found.remote is None or not found.remote.publish_status_after_offline_apply:
         return
     try:
-        published = status_document.publish(found.remote, machine)
+        published = status_document.publish(found.remote, profile)
     except Exception as failed:
         warn(f'this machine converged and its status was not published: {failed}')
         return
@@ -239,7 +242,7 @@ def download(
     listed = status_document.on_remote(where, named)
     if not listed:
         error(f'the remote holds no status for {named} at {transport.statuses_for(where, named)}')
-        hint(f'publish one from that machine with: dotfiles status upload --machine {named}')
+        hint(f'publish one from {named} with: dotfiles status upload')
         raise typer.Exit(ExitCode.ISSUE)
 
     wanted = status_name or listed[0]
@@ -254,5 +257,7 @@ def download(
     else:
         success(f'downloaded {wanted} to {paths.under_home(destination)}')
         err_console.print('')
-        hint(f'build against it with: dotfiles bundle create --machine {named} --arch ARCH --against {destination}')
+        hint(
+            f"build against it with: dotfiles bundle create --profile <a copy of {named}'s profile.yml> --arch ARCH --against {destination}"
+        )
     raise typer.Exit(ExitCode.CONVERGED)

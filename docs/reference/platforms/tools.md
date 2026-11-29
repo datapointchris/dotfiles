@@ -90,6 +90,6 @@ both orders.
     Windows has.
 
     `/etc/wsl.conf` belongs to the distro and this repo does not deploy it.
-    `apps/host/wsl/wsl-tools` reports what it holds and what each setting buys —
+    `apps/virtualization/wsl/wsl-tools` reports what it holds and what each setting buys —
     most usefully that `appendWindowsPath=false` is what takes the Windows
     directories back off PATH.
