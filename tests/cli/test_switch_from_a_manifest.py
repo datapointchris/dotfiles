@@ -1,0 +1,85 @@
+"""A box still set up by a manifest switches to a profile by running the step that the refusal prints.
+
+The fixture repo has two commits. The first holds a manifest, that box's own
+`config.toml` and its required-file rows. The second removes them, as base did.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from dotfiles import local_overlay
+from dotfiles import paths
+from dotfiles import profile as profiles
+from dotfiles.main import app
+from dotfiles.vocabulary import ExitCode
+
+MANIFEST = 'machine: work-box\nplatform: wsl\nsystem_packages: workstation\nprofiles: [shell]\n'
+BOX_CONFIG = '[remote]\nroot = "/srv/shared/dotfiles"\n\n[network]\nblocked = ["proxy.golang.org"]\n'
+FLAGS = {
+    'required_files': [
+        {'name': 'local.sh', 'path': '~/.local/shell/local.sh', 'network_trust': 'nonfleet', 'restore': 'safekeep'},
+        {'name': 'remote-hook-secret', 'path': '~/.config/dotfiles/hook-secret', 'network_trust': 'nonfleet', 'restore': 'by hand'},
+        {'name': 'safekeep config', 'path': '~/.config/safekeep/config.toml', 'network_trust': 'nonfleet', 'restore': 'by hand'},
+        {'name': 'profile', 'path': '~/.config/dotfiles/profile.yml', 'restore': 'safekeep'},
+    ]
+}
+
+
+def git(repo: Path, *argv: str) -> str:
+    identity = ('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.hooksPath=/dev/null')
+    return subprocess.run(['git', *identity, '-C', str(repo), *argv], check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    repo = tmp_path / 'repo'
+    files = {
+        'install/manifests/work-box.yml': MANIFEST,
+        f'{local_overlay.TRUST_VARIANT}/.config/dotfiles/config.toml': BOX_CONFIG,
+        'install/flags.yml': yaml.safe_dump(FLAGS),
+    }
+    for relative, text in files.items():
+        (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repo / relative).write_text(text)
+    git(repo.parent, 'init', '-q', str(repo))
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-qm', 'a manifest box')
+    git(repo, 'rm', '-rq', 'install/manifests', 'configs/trust')
+    git(repo, 'commit', '-qm', 'profiles replace manifests')
+    return repo
+
+
+def test_the_printed_step_writes_the_profile_and_the_box_s_own_overlay(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / 'home'
+    home.mkdir()
+    (home / '.env').write_text('export MACHINE=work-box\n')
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(home / '.config'))
+    monkeypatch.setattr(paths, 'REPO_ROOT', repo)
+    runner = CliRunner()
+
+    refused = runner.invoke(app, ['plan'])
+    assert refused.exit_code == ExitCode.USAGE, refused.output
+    printed = re.search(r'(git -C \S+ show \S+) \| (dotfiles profile init [^.]+)\.', ' '.join(refused.output.split()))
+    assert printed is not None, refused.output
+
+    manifest = subprocess.run(shlex.split(printed.group(1)), check=True, capture_output=True, text=True).stdout
+    written = runner.invoke(app, shlex.split(printed.group(2))[1:], input=manifest)
+    assert written.exit_code == ExitCode.CONVERGED, written.output
+
+    overlay = local_overlay.default_path()
+    assert (overlay / 'configs/common/.config/dotfiles/config.toml').read_text() == BOX_CONFIG
+    rows = yaml.safe_load((overlay / 'install/flags.yml').read_text())['required_files']
+    assert [row['name'] for row in rows] == list(local_overlay.MOVED_ROWS)
+    assert all('network_trust' not in row for row in rows)
+    declared = profiles.load()
+    assert (declared.machine, declared.tool_sets) == ('work-box', ('interactive-shell',))
+    assert any(Path(given).expanduser() == overlay for given in declared.overlays)

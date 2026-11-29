@@ -8,10 +8,15 @@ while an apply holds the lock.
 
 from __future__ import annotations
 
+import errno
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from dotfiles import generations
 from dotfiles.vocabulary import ExitCode
@@ -130,13 +135,36 @@ def test_second_apply_refuses_while_one_runs(sandbox: Sandbox, cli: Callable[...
     assert (root / '.lock').is_file() or any(root.glob('*lock*'))
 
 
-def test_a_kept_generation_is_switched_back_to_by_number(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+def test_failed_apply_keeps_the_previous_generation_and_rollback_restores_one(
+    sandbox: Sandbox, cli: Callable[..., Invocation], monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = write(sandbox.repo, 'configs/common/.config/app/app.conf', 'first\n')
-    assert cli('symlinks', 'apply').exit_code == ExitCode.CONVERGED
-    source.write_text('second\n')
+    write(sandbox.repo, 'configs/common/.config/app/other.conf', 'other\n')
     assert cli('symlinks', 'apply').exit_code == ExitCode.CONVERGED
     deployed = sandbox.home / '.config/app/app.conf'
-    assert deployed.read_text() == 'second\n'
+    root = generations_root(sandbox)
+    source.write_text('second\n')
+
+    copies = iter(range(1_000))
+    copyfile = shutil.copyfile
+    disk_full = True
+
+    def disk_fills_on_the_second_copy(*args: Any, **kwargs: Any) -> Any:
+        if disk_full and next(copies) == 1:
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        return copyfile(*args, **kwargs)
+
+    monkeypatch.setattr(generations.shutil, 'copyfile', disk_fills_on_the_second_copy)
+    failed = cli('symlinks', 'apply')
+    assert failed.exit_code != ExitCode.CONVERGED, failed.output
+    assert 'No space left on device' in unwrapped(failed.output), failed.output
+    assert (generations.kept(root), generations.current(root)) == ((1,), 1)
+    assert deployed.read_text() == 'first\n'
+    disk_full = False
+
+    assert cli('symlinks', 'apply').exit_code == ExitCode.CONVERGED
+    assert (generations.kept(root), deployed.read_text()) == ((1, 2), 'second\n')
+    assert not any(entry.name.startswith(generations.STAGING_PREFIX) for entry in root.iterdir())
 
     assert cli('symlinks', 'apply', '--generation', '1').exit_code == ExitCode.CONVERGED
     assert deployed.read_text() == 'first\n'
