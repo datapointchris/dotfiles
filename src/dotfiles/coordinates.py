@@ -60,6 +60,11 @@ class Virtualization(enum.StrEnum):
     WSL = 'wsl'
 
 
+HOST_OF_VIRTUALIZATION = {Virtualization.NONE: Host.NATIVE, Virtualization.WSL: Host.WSL}
+
+VIRTUALIZATION_OF_HOST = {host: virtualization for virtualization, host in HOST_OF_VIRTUALIZATION.items()}
+
+
 class NetworkTrust(enum.StrEnum):
     FLEET = 'fleet'
     NONFLEET = 'nonfleet'

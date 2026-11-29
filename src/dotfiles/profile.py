@@ -254,27 +254,31 @@ class Profile:
 
     @property
     def coordinates(self) -> axes.Coordinates:
-        """The point that selects each tree's directories: a bundle's whole row, or the four axes written out."""
+        """The point that selects each tree's directories, the same for a bundle and for its four axes written out."""
         if isinstance(self.platform, str):
-            return axes.PLATFORM_BUNDLES[self.platform]
+            return dc.replace(axes.PLATFORM_BUNDLES[self.platform], network_trust=PROFILE_TRUST, capacity=PROFILE_CAPACITY)
         return written_out(self.platform)
 
 
-HOST_OF_VIRTUALIZATION = {axes.Virtualization.NONE: axes.Host.NATIVE, axes.Virtualization.WSL: axes.Host.WSL}
+RETIRED_AXES = frozenset({'network_trust', 'capacity'})
+"""The coordinate axes that a profile does not carry. Every box with a profile takes `PROFILE_TRUST` and `PROFILE_CAPACITY` for them."""
 
-WRITTEN_OUT_TRUST = axes.NetworkTrust.NONFLEET
-"""A box that writes its axes out gets a trusted network's files from an overlay, so base selects the other trust directory."""
+PROFILE_TRUST = axes.NetworkTrust.NONFLEET
+"""An overlay carries the files that a trusted network selected, so base always selects the other trust directory."""
+
+PROFILE_CAPACITY = axes.Capacity.WORKSTATION
+"""Every box with a profile is a workstation."""
 
 
 def written_out(platform: PlatformAxes) -> axes.Coordinates:
-    """The four axes as a point. Every box with a profile is a workstation."""
+    """The four axes as a point."""
     return axes.Coordinates(
         package_manager=platform.package_manager,
         os_family=platform.os_family,
         display_stack=platform.display_stack,
-        host=HOST_OF_VIRTUALIZATION[platform.virtualization],
-        network_trust=WRITTEN_OUT_TRUST,
-        capacity=axes.Capacity.WORKSTATION,
+        host=axes.HOST_OF_VIRTUALIZATION[platform.virtualization],
+        network_trust=PROFILE_TRUST,
+        capacity=PROFILE_CAPACITY,
     )
 
 
