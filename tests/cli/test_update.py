@@ -208,7 +208,7 @@ def engine_built_from(repo: Path, built_from: str) -> Path:
     """A copy of this package stamped with `built_from`, as `uv tool install` leaves an engine built from that commit."""
     engine = repo.parent / 'engine'
     shutil.rmtree(engine, ignore_errors=True)
-    shutil.copytree(Path(dotfiles.__file__).parent, engine / 'dotfiles', ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copytree(Path(dotfiles.__file__).parent, engine / 'dotfiles', ignore=shutil.ignore_patterns('__pycache__', '_typing_probe_*'))
     (engine / 'dotfiles' / installed_engine.STAMP).write_text(f'{built_from}\n')
     return engine
 
