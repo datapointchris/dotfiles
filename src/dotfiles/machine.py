@@ -491,7 +491,8 @@ class Composer:
             return
         source = self.available.get(tool_set)
         if source is None:
-            self.refuse(f'names tool set {tool_set}, which no tree declares. Available: {", ".join(sorted(self.available)) or "none"}')
+            named_by = f'tool set {" → ".join(chain)} names' if chain else 'names'
+            self.refuse(f'{named_by} tool set {tool_set}, which no tree declares. Available: {", ".join(sorted(self.available)) or "none"}')
             return
         self.reached.append(tool_set)
         try:

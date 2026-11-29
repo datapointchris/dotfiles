@@ -73,8 +73,9 @@ def test_a_profile_takes_everything_its_tool_sets_reach(tmp_path: Path) -> None:
         ({'go_tools': ['task']}, {'shell': {'go_tools': ['task']}}, 'go_tools names task in both'),
         ({}, {'shell': {'system_packages': True}}, 'system_packages'),
         ({}, {}, 'names tool set shell, which no tree declares'),
+        ({'tool_sets': ['desk']}, {'desk': {'tool_sets': ['shell']}}, 'tool set desk names tool set shell, which no tree declares'),
     ],
-    ids=['a name in two files', 'a profile-only key in a tool set', 'a tool set with no file'],
+    ids=['a name in two files', 'a profile-only key in a tool set', 'a tool set with no file', 'a tool set naming one with no file'],
 )
 def test_a_tool_set_is_refused_where_it_would_copy_or_cannot_apply(tmp_path: Path, declared: dict, tool_sets: dict, said: str) -> None:
     assert said in refusal(tmp_path, {**LINUX, 'tool_sets': ['shell'], **declared}, tool_sets=tool_sets)
