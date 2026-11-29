@@ -44,7 +44,7 @@ than on Arch. Nothing puts an `app.conf` in `/etc/skel`.
 """
 
 MACOS = {'machine': 'mac', 'platform': 'macos'}
-"""A second machine, differing from `box` on four of the six axes.
+"""A second machine, differing from `box` on three of the four axes.
 
 macOS rather than Arch because the two Linux bundles differ only in package
 manager and display stack — and the Wayland one makes `apply` run `hyprctl

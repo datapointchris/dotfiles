@@ -74,9 +74,13 @@ class Observed:
 
     copying: bool
     force: bool
+    discard_drift: bool = False
     orphans: tuple[Path, ...] = ()
     leaving: tuple[str, ...] = ()
     """Each target an earlier generation placed that the stack no longer deploys, which applying removes."""
+
+    switching: tuple[int, int | None] | None = None
+    """The kept generation `--generation` names and the current one, where the two differ."""
 
     unreadable: tuple[core.Unreadable, ...] = ()
     home: Path = dc.field(default_factory=Path.home)
@@ -176,6 +180,8 @@ class SymlinksResource:
             differing = generations.differing(boxed, built)
             record = generations.current_record(boxed.root)
             leaving = generations.dropped(boxed, record, generations.held_in_home(boxed, record), built.deployed.keys())
+            now = generations.current(boxed.root)
+            switching = (session.generation, now) if session.generation is not None and session.generation != now else None
         except Refusal as refused:
             raise Refusal(f'{refused}; {refused.advice}' if refused.advice else str(refused), code=refused.code) from refused
         copying = boxed.copying
@@ -188,14 +194,28 @@ class SymlinksResource:
             differing=frozenset(differing),
             copying=copying,
             force=session.force,
+            discard_drift=session.discard_drift,
             orphans=scanned.found,
             leaving=tuple(leaving),
+            switching=switching,
             unreadable=scanned.skipped,
             home=session.home.resolve(),
         )
 
     def diff(self, plan: Plan, observed: Observed) -> tuple[Change, ...]:
         changes = [change for row in observed.rows if (change := row_change(row, observed)) is not None]
+        if observed.switching is not None and all(change.item != GENERATION_ITEM for change in changes):
+            wanted, now = observed.switching
+            changes.append(
+                Change(
+                    NAME,
+                    Stage.SYMLINKS,
+                    GENERATION_ITEM,
+                    Verdict.STALE,
+                    repair=Repair.AUTOMATIC,
+                    detail=f'switch ~ to generation {wanted}, from {now}',
+                )
+            )
         changes.extend(
             Change(
                 NAME,
@@ -247,6 +267,15 @@ def row_change(row: generations.PlanRow, observed: Observed) -> Change | None:
         case generations.Row.CHANGE | generations.Row.PARTLY_APPLIED:
             return Change(NAME, Stage.SYMLINKS, GENERATION_ITEM, Verdict.STALE, repair=Repair.AUTOMATIC, detail=f'{row.row}: {row.subject}')
         case generations.Row.DRIFT:
+            if observed.discard_drift:
+                return Change(
+                    NAME,
+                    Stage.SYMLINKS,
+                    str(row.target),
+                    Verdict.STALE,
+                    repair=Repair.AUTOMATIC,
+                    detail=f'{row.subject}; replaced under --discard-drift',
+                )
             return Change(
                 NAME,
                 Stage.SYMLINKS,
