@@ -27,7 +27,12 @@ FLAGS = {
     'required_files': [
         {'name': 'local.sh', 'path': '~/.local/shell/local.sh', 'network_trust': 'nonfleet', 'restore': 'safekeep'},
         {'name': 'remote-hook-secret', 'path': '~/.config/dotfiles/hook-secret', 'network_trust': 'nonfleet', 'restore': 'by hand'},
-        {'name': 'safekeep config', 'path': '~/.config/safekeep/config.toml', 'network_trust': 'nonfleet', 'restore': 'by hand'},
+        {
+            'name': 'safekeep config',
+            'path': '~/.config/safekeep/',
+            'network_trust': 'nonfleet',
+            'restore': 'write it with `safekeep config init`, then `dotfiles machines requirements --safekeep`',
+        },
         {'name': 'profile', 'path': '~/.config/dotfiles/profile.yml', 'restore': 'safekeep'},
     ]
 }
@@ -78,8 +83,14 @@ def test_the_printed_step_writes_the_profile_and_the_box_s_own_overlay(repo: Pat
     overlay = local_overlay.default_path()
     assert (overlay / 'configs/common/.config/dotfiles/config.toml').read_text() == BOX_CONFIG
     rows = yaml.safe_load((overlay / 'install/flags.yml').read_text())['required_files']
-    assert [row['name'] for row in rows] == list(local_overlay.MOVED_ROWS)
+    assert [row['name'] for row in rows] == [*local_overlay.MOVED_ROWS, local_overlay.OWN_ROW_NAME]
     assert all('network_trust' not in row for row in rows)
+    assert 'dotfiles profile requirements --safekeep' in rows[2]['restore']
+    assert Path(rows[-1]['path']).expanduser() == overlay
     declared = profiles.load()
     assert (declared.machine, declared.tool_sets) == ('work-box', ('interactive-shell',))
     assert any(Path(given).expanduser() == overlay for given in declared.overlays)
+
+    (home / '.env').write_text('')
+    backed_up = runner.invoke(app, ['profile', 'requirements', '--safekeep'])
+    assert f'path = "{paths.under_home(overlay)}/"' in backed_up.output, backed_up.output

@@ -29,9 +29,14 @@ DEPLOYED_CONFIG = Path('configs/common/.config/dotfiles/config.toml')
 FLAGS = Path('install/flags.yml')
 
 MOVED_ROWS = ('local.sh', 'remote-hook-secret', 'safekeep config')
-"""The `required_files` rows that left base, by name."""
+"""The `required_files` rows that a box's local overlay declares and base does not, by name."""
 
 RETIRED_KEYS = ('network_trust', 'capacity')
+
+RENAMED_VERBS = (('dotfiles machines ', 'dotfiles profile '),)
+"""Each verb that a copied row's `restore` names and the CLI no longer has, beside the verb that replaced it."""
+
+OWN_ROW_NAME = 'local overlay'
 
 FLAGS_HEADER = """\
 # This box's own required files, which base does not declare. Written by
@@ -58,11 +63,36 @@ def shown(repo: Path, commit: str, path: str) -> str:
     return found.stdout
 
 
-def moved_rows(flags_text: str) -> list[dict[str, Any]]:
-    """The three rows as the commit declared them, without the axes that no longer exist."""
+def moved_rows(flags_text: str, commit: str) -> list[dict[str, Any]]:
+    """Each `MOVED_ROWS` row as the commit declared it, less its `RETIRED_KEYS`, refused where the commit lacks one."""
     declared = yaml.safe_load(flags_text) or {}
     rows = {row.get('name'): row for row in declared.get('required_files') or () if isinstance(row, dict)}
-    return [{key: value for key, value in rows[name].items() if key not in RETIRED_KEYS} for name in MOVED_ROWS if name in rows]
+    if absent := [name for name in MOVED_ROWS if name not in rows]:
+        raise LocalOverlayError(
+            f'install/flags.yml at {commit} declares no {", ".join(absent)} row',
+            advice='name the last commit that holds configs/trust/nonfleet/, which the refusal that printed this step names',
+        )
+    return [renamed({key: value for key, value in rows[name].items() if key not in RETIRED_KEYS}) for name in MOVED_ROWS]
+
+
+def renamed(row: dict[str, Any]) -> dict[str, Any]:
+    restore = row.get('restore')
+    if isinstance(restore, str):
+        for old, new in RENAMED_VERBS:
+            restore = restore.replace(old, new)
+        row['restore'] = restore
+    return row
+
+
+def own_row(overlay: Path) -> dict[str, Any]:
+    """The overlay's own row, so a backup carries the one copy of it that exists."""
+    return {
+        'name': OWN_ROW_NAME,
+        'path': f'{paths.under_home(overlay)}/',
+        'description': "This box's own dotfiles config and required-file rows, which no repo holds",
+        'restore': 'restore it from the backup, because nothing else holds it',
+        'consumers': ['dotfiles'],
+    }
 
 
 def write(repo: Path, commit: str, target: Path | None = None, *, force: bool = False) -> Path:
@@ -72,9 +102,18 @@ def write(repo: Path, commit: str, target: Path | None = None, *, force: bool = 
     if not force and (config.exists() or flags.exists()):
         raise LocalOverlayError(f'{paths.under_home(overlay)} already holds a local overlay', advice='pass --force to replace it')
     config_text = shown(repo, commit, NONFLEET_CONFIG)
-    rows = moved_rows(shown(repo, commit, str(FLAGS)))
-    config.parent.mkdir(parents=True, exist_ok=True)
-    flags.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text(config_text, encoding='utf-8')
-    flags.write_text(FLAGS_HEADER + yaml.safe_dump({'required_files': rows}, sort_keys=False, allow_unicode=True), encoding='utf-8')
+    rows = [*moved_rows(shown(repo, commit, str(FLAGS)), commit), own_row(overlay)]
+    flags_text = FLAGS_HEADER + yaml.safe_dump({'required_files': rows}, sort_keys=False, allow_unicode=True)
+    staged = []
+    try:
+        for path, text in ((config, config_text), (flags, flags_text)):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            pending = path.with_name(f'.{path.name}.pending')
+            pending.write_text(text, encoding='utf-8')
+            staged.append((pending, path))
+        for pending, path in staged:
+            pending.replace(path)
+    finally:
+        for pending, _ in staged:
+            pending.unlink(missing_ok=True)
     return overlay
