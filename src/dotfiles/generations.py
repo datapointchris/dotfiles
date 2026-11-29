@@ -535,8 +535,9 @@ def snapshot_deployed(box: Box, built: Stack, staged: Path) -> Iterator[Snapshot
             written.write_bytes(wanted_bytes(built, placed, box.values))
             os.chmod(written, template.MODE)
         else:
+            # The source's mtime too, so systemd reads an unchanged unit file as loaded across a switch.
             shutil.copyfile(source, written)
-            shutil.copymode(source, written)
+            shutil.copystat(source, written)
         if not box.copying:
             link = staged / HOME / target
             link.parent.mkdir(parents=True, exist_ok=True)

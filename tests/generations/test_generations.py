@@ -121,6 +121,8 @@ def test_higher_overlay_replaces_lower_file_and_plan_names_it(tmp_path: Path) ->
         (Row.CHANGE, f'1 file, base {first[:7]} to {second[:7]}'),
     ]
     assert apply(box).generation == 2
+    team = 'team-overlay/configs/common/.config/team/config.yml'
+    assert (box.root / '2' / team).stat().st_mtime_ns == (box.root / '1' / team).stat().st_mtime_ns, 'a switch reloads no unit file'
 
     shutil.rmtree(generations.overlay_path(TEAM_OVERLAY, box.home))
     with pytest.raises(generations.OverlayAbsent, match=TEAM_OVERLAY):
