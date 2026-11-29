@@ -17,6 +17,7 @@ from dotfiles import generations
 from dotfiles import profile
 from dotfiles.generations import Box
 from dotfiles.generations import Row
+from dotfiles.symlinks import core
 from dotfiles.vocabulary import ExitCode
 
 VALUES = {'PRS_HOST': 'prs.example.invalid'}
@@ -119,28 +120,43 @@ def test_higher_overlay_replaces_lower_file_and_plan_names_it(tmp_path: Path) ->
         (Row.SHADOWED, "~/.config/atuin/config.toml, base changed under local-overlay's copy"),
         (Row.CHANGE, f'1 file, base {first[:7]} to {second[:7]}'),
     ]
+    assert apply(box).generation == 2
 
     shutil.rmtree(generations.overlay_path(TEAM_OVERLAY, box.home))
     with pytest.raises(generations.OverlayAbsent, match=TEAM_OVERLAY):
         generations.plan(box)
     with pytest.raises(generations.OverlayAbsent, match=TEAM_OVERLAY):
         apply(box)
-    assert generations.kept(box.root) == (applied.generation,)
+    assert generations.kept(box.root) == (1, 2)
+
+    # A profile naming an overlay whose clone is missing, while the user rolls back to a kept generation.
+    rolled_back = apply(box, generation=1)
+    assert (rolled_back.refused, rolled_back.failed, generations.current(box.root)) == ((), (), 1)
+    assert (box.home / '.config/syncer/config.toml').read_text() == 'base syncer\n'
 
 
 # ─── Drift ─────────────────────────────────────────────────────────────────────
 
 
-def test_desk_edit_reads_as_drift_and_apply_refuses(tmp_path: Path) -> None:
+def test_desk_edit_reads_as_drift_and_a_file_of_the_box_s_own_stays_foreign(tmp_path: Path) -> None:
     box = fixture_box(tmp_path, TEAM_OVERLAY)
-    apply(box)
+    # A box holding a file of its own at a path that the profile deploys, with no earlier generation.
+    own = write_tree(box.home, {'.config/team/config.yml': 'mine\n'}) / '.config/team/config.yml'
+    assert [target for target, _ in apply(box).refused] == ['.config/team/config.yml']
     lazy_lock = box.home / '.config/nvim/lazy-lock.json'
     lazy_lock.write_text('{"edited": 1}\n')
+    # A program that saves by write-then-rename, which replaces the link with a file.
+    syncer = box.home / '.config/syncer/config.toml'
+    syncer.unlink()
+    syncer.write_text('saved by rename\n')
 
     drift = [row for row in generations.plan(box) if row.row is Row.DRIFT]
-    assert [(row.subject, row.detail) for row in drift] == [
-        ('~/.config/nvim/lazy-lock.json changed since generation 1', 'its source is ~/dotfiles/configs/common/.config/nvim/lazy-lock.json')
+    assert [row.subject for row in drift] == [
+        '~/.config/nvim/lazy-lock.json changed since generation 1',
+        '~/.config/syncer/config.toml was replaced by a file that differs from generation 1',
     ]
+    assert drift[0].detail == 'its source is ~/dotfiles/configs/common/.config/nvim/lazy-lock.json'
+    assert rows_of(box, Row.FOREIGN) == [(Row.FOREIGN, '~/.config/team/config.yml')]
     with pytest.raises(generations.Drifted) as refused:
         apply(box)
     assert refused.value.code is ExitCode.USAGE
@@ -149,8 +165,12 @@ def test_desk_edit_reads_as_drift_and_apply_refuses(tmp_path: Path) -> None:
 
     applied = apply(box, discard_drift=True)
     assert applied.generation == 2
-    assert lazy_lock.read_text() == '{"base": 1}\n'
-    assert rows_of(box, Row.DRIFT, Row.CHANGE) == []
+    assert (lazy_lock.read_text(), syncer.read_text()) == ('{"base": 1}\n', 'base syncer\n')
+    kept_edits = box.root / '1/base/configs/common/.config'
+    assert (kept_edits / 'nvim/lazy-lock.json').read_text() == '{"edited": 1}\n'
+    assert (kept_edits / 'syncer/config.toml').read_text() == 'saved by rename\n'
+    assert [target for target, _ in applied.refused] == ['.config/team/config.yml'] and own.read_text() == 'mine\n'
+    assert rows_of(box, Row.DRIFT, Row.FOREIGN, Row.CHANGE) == [(Row.FOREIGN, '~/.config/team/config.yml')]
 
 
 # ─── The apply lock ────────────────────────────────────────────────────────────
@@ -250,7 +270,11 @@ def test_failed_apply_keeps_the_previous_generation_and_rollback_restores_one(tm
 
 def test_windows_copy_applies_from_the_generation(tmp_path: Path) -> None:
     box = fixture_box(tmp_path, LOCAL_OVERLAY, platform=WINDOWS_PLATFORM, deploy_by_copy=True)
-    apply(box)
+    # A copy box holding somebody's own file at a template's target, and a person who asks for force there.
+    prs = write_tree(box.home, {'.config/prs/config.yml': 'my own notes\n'}) / '.config/prs/config.yml'
+    with pytest.raises(core.ForceUnavailable):
+        apply(box, force=True)
+    assert [target for target, _ in apply(box).refused] == ['.config/prs/config.yml'] and prs.read_text() == 'my own notes\n'
 
     terminal = box.home / 'AppData/Roaming/terminal.json'
     lazy_lock = box.home / '.config/nvim/lazy-lock.json'
@@ -261,18 +285,22 @@ def test_windows_copy_applies_from_the_generation(tmp_path: Path) -> None:
 
     (box.base / 'configs/common/.config/nvim/lazy-lock.json').write_text('{"base": 2}\n')
     (box.base / 'configs/common/.config/syncer/config.toml').write_text('base syncer, second\n')
+    added = write_tree(box.base, {'configs/common/.config/added/added.conf': 'added\n'}) / 'configs/common/.config/added/added.conf'
     syncer_directory = box.home / '.config/syncer'
     shutil.rmtree(syncer_directory)
     syncer_directory.write_text('a file where a directory belongs\n')
     stopped = apply(box)
     assert (stopped.generation, stopped.current, [target for target, _ in stopped.failed]) == (2, False, ['.config/syncer/config.toml'])
     assert generations.current(box.root) == 1
-    assert rows_of(box, Row.PARTLY_APPLIED, Row.DRIFT) == [(Row.PARTLY_APPLIED, 'generation 2 stopped after 1 of 2 copies')]
+    assert rows_of(box, Row.PARTLY_APPLIED, Row.DRIFT) == [(Row.PARTLY_APPLIED, 'generation 2 stopped after 2 of 3 copies')]
 
+    # The source drops a file that the stopped pass copied, before the pass that finishes.
+    added.unlink()
     syncer_directory.unlink()
     finished = apply(box)
-    assert (finished.generation, finished.current) == (3, True)
+    assert (finished.generation, finished.current, finished.removed) == (3, True, ('.config/added/added.conf',))
+    assert not (box.home / '.config/added').exists()
     assert (box.root / generations.CURRENT).read_text() == '3\n'
     assert lazy_lock.read_text() == '{"base": 2}\n'
     assert (box.home / '.config/syncer/config.toml').read_text() == 'base syncer, second\n'
-    assert rows_of(box, Row.PARTLY_APPLIED, Row.DRIFT, Row.CHANGE) == []
+    assert rows_of(box, Row.PARTLY_APPLIED, Row.DRIFT, Row.FOREIGN, Row.CHANGE) == [(Row.FOREIGN, '~/.config/prs/config.yml')]

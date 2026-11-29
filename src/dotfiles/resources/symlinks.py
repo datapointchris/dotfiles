@@ -31,7 +31,7 @@ quietly stopping working. A copy cannot tell its own output from a stranger's fi
 and so has nothing to refuse, which retires `FOREIGN_ADVICE` and `--force`
 together — but only one of the two has a person behind it. Unprinted advice costs
 nobody anything; a flag typed on purpose has to be answered, so `--force` is
-*refused* at the door and `ForceUnavailable` is that answer. `orphans` is empty,
+*refused* at the door and `core.ForceUnavailable` is that answer. `orphans` is empty,
 because nothing distinguishes a copy this manager wrote from a file the user put
 there — pruning would be guessing, and the thing guessed at is somebody's only
 copy. The name check survives untouched: it asks what `pyproject.toml` declares
@@ -47,7 +47,6 @@ import shutil
 from collections.abc import Callable
 from collections.abc import Collection
 from collections.abc import Iterable
-from collections.abc import Iterator
 from collections.abc import Mapping
 from itertools import chain
 from pathlib import Path
@@ -56,7 +55,6 @@ from typing import assert_never
 from dotfiles import coordinates as axes
 from dotfiles import envfile
 from dotfiles import paths
-from dotfiles import refusal
 from dotfiles import settings
 from dotfiles.plan import Plan
 from dotfiles.plan import Stage
@@ -70,7 +68,6 @@ from dotfiles.resources import Verdict
 from dotfiles.session import Session
 from dotfiles.symlinks import core
 from dotfiles.symlinks import template
-from dotfiles.vocabulary import ExitCode
 
 NAME = 'symlinks'
 
@@ -306,30 +303,6 @@ class Observed:
         return tuple(Examined(link.address, str(link.target)) for link in self.links)
 
 
-TREES: tuple[tuple[str, tuple[str, ...], bool], ...] = (
-    ('configs', (), False),
-    ('shell', ('.local', 'shell'), True),
-    ('apps', ('.local', 'bin'), False),
-)
-"""The three deployed trees: name, destination below `$HOME`, and whether a
-coordinate directory keeps its `<axis>/<value>` path at the destination.
-
-`shell/` nests and the other two flatten. A config has to land where the program
-reading it looks, so `configs/display/wayland/.config/hypr/` deploys to
-`~/.config/hypr/`; nothing but `.zshrc` reads `~/.local/shell`, so keeping the
-axis in the path there costs nothing and makes a sourced file say which
-coordinate asked for it.
-"""
-
-APPS_TREE = 'apps'
-"""The one tree a `[project.scripts]` name can take a path from.
-
-A console script is installed into `~/.local/bin`, which is where this tree
-deploys and nowhere else does. So the reservation is scoped to links headed
-there: a `configs/` file named `dotfiles` lands in `$HOME` and a `shell/` one in
-`~/.local/shell`, and neither is competing with the declaration for anything.
-"""
-
 DEPLOY_BY_COPY = 'deploy_by_copy'
 """The manifest boolean that swaps the link for a copy, in the `FEATURES` family.
 
@@ -342,7 +315,7 @@ not — Windows 10 and later can create a symlink from an account holding
 one group policy on one managed box, which is a fact about that machine's
 administration and would be wrong for the next Windows machine.
 
-A fourth column on `TREES` would make it per-tree. Nothing about `configs/`
+A fourth column on `core.TREES` would make it per-tree. Nothing about `configs/`
 wants copying that `apps/` does not; the whole of the difference is which machine
 is being deployed to.
 
@@ -369,9 +342,6 @@ it, so it overwrites and says so here instead of printing advice about a flag
 that would change nothing.
 """
 
-FORCE_ADVICE = 'run it without the flag: a copy overwrites whatever is at the target, so no target is ever refused for you to force'
-"""What a person who typed `--force` on a copy machine needs to hear instead."""
-
 MOVE_ASIDE_ADVICE = 'move it aside, then run: dotfiles symlinks apply'
 """What to do about somebody's file at a template's target on a copy machine.
 
@@ -384,60 +354,9 @@ def foreign_advice(copying: bool) -> str:
     return MOVE_ASIDE_ADVICE if copying else FOREIGN_ADVICE
 
 
-class ForceUnavailable(refusal.Refusal):
-    """`--force` at a machine that deploys by copy, where the flag decides nothing.
-
-    A usage error rather than a warning, because a warning leaves the run's answer
-    unchanged and the exit code is the part a caller reads. `--force` authorizes
-    replacing a target this manager did not create, and `core.link_ownership`
-    answers `FOREIGN` for every regular file a copy machine has — so the refusal
-    the flag exists to answer is one that is never raised there. Accepted, it
-    exits 0 having deployed exactly what a bare apply deploys, and nothing at the
-    terminal separates that from the flag having worked.
-
-    Unlike the other unreachable-on-copy behavior, this one has a person behind
-    it. `FOREIGN_ADVICE` going unprinted costs nobody anything; a flag typed on
-    purpose and silently discarded is a question that was asked and not answered.
-
-    `USAGE` for the reason `reconcile.Unreachable` is: retyping is what fixes it.
-    Refusing costs the machine nothing, because the composite `dotfiles apply`
-    carries no `--force` — converging this machine never comes through this door.
-    """
-
-    code = ExitCode.USAGE
-
-
-def sources(repo: Path, coordinates: axes.Coordinates, home: Path) -> Iterator[tuple[Path, Path, str]]:
-    """The declared (source tree, destination, origin) triples, in deployment order.
-
-    `common` first, then one directory per coordinate axis. Every coordinate
-    directory is optional and most are absent: an axis earns one only when
-    something actually differs along it, and implying a directory per axis value
-    is the explosion this design exists to avoid.
-
-    One walk for three trees that mean different things by it, which is why
-    nothing here is called a layer or a variant. `nested` is the difference:
-    `shell/` keeps the coordinate in its deployed path and every directory it has
-    is sourced together, so those are layers. `configs/` and `apps/` flatten, so
-    one file arrives at the destination and the others are variants of it that
-    this machine did not select.
-    """
-    for tree, below, nested in TREES:
-        destination = home.joinpath(*below)
-        yield repo / tree / 'common', destination, f'{tree}/common'
-        for directory in coordinates.directories:
-            yield repo / tree / directory, destination / directory if nested else destination, f'{tree}/{directory}'
-
-
 def declared(session: Session, coordinates: axes.Coordinates) -> tuple[Link, ...]:
     """Every link this machine should have. Pure: a walk of the repo, no `$HOME` reads."""
-    return placed(session, coordinates, files_in)
-
-
-def files_in(source_dir: Path) -> list[Path]:
-    if not source_dir.exists():
-        return []
-    return [item for item in sorted(source_dir.rglob('*')) if item.is_file() or item.is_symlink()]
+    return placed(session, coordinates, core.files_in)
 
 
 def placed(session: Session, coordinates: axes.Coordinates, files: Callable[[Path], Iterable[Path]]) -> tuple[Link, ...]:
@@ -447,20 +366,10 @@ def placed(session: Session, coordinates: axes.Coordinates, files: Callable[[Pat
     rules as one it carries.
     """
     reserved = core.console_script_names(session.repo / 'pyproject.toml')
-    home = session.home.resolve()
-    claimable = home.joinpath(*next(below for tree, below, _ in TREES if tree == APPS_TREE))
-
-    links = []
-    for source_dir, destination, origin in sources(session.repo, coordinates, home):
-        for item in files(source_dir):
-            relative = item.relative_to(source_dir)
-            if core.should_exclude(relative):
-                continue
-            lands = template.deployed_as(relative)
-            if destination == claimable and lands.name in reserved:
-                continue
-            links.append(Link(source=item, target=destination / lands, origin=origin, root=source_dir))
-    return tuple(links)
+    return tuple(
+        Link(source=found.source, target=found.target, origin=found.origin, root=found.root)
+        for found in core.placements(session.repo, coordinates, session.home.resolve(), reserved, files)
+    )
 
 
 def deleted_templates(session: Session, coordinates: axes.Coordinates) -> tuple[Link, ...]:
@@ -469,7 +378,7 @@ def deleted_templates(session: Session, coordinates: axes.Coordinates) -> tuple[
     Placed through the source directories this machine selects now. A machine
     whose coordinates have changed since it rendered one keeps that rendering.
     """
-    gone = [session.repo / path for path in template.deleted(session.repo, [tree for tree, _, _ in TREES])]
+    gone = [session.repo / path for path in template.deleted(session.repo, [tree for tree, _, _ in core.TREES])]
     if not gone:
         return ()
     return placed(session, coordinates, lambda source_dir: [path for path in gone if path.is_relative_to(source_dir)])

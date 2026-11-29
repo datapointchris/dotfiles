@@ -10,6 +10,7 @@ import contextlib
 import dataclasses as dc
 import datetime as dt
 import enum
+import functools
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ import shutil
 import stat
 import sys
 import tempfile
+from collections.abc import Collection
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
@@ -25,10 +27,11 @@ from typing import Any
 
 from dotfiles import paths
 from dotfiles.effects import Output
+from dotfiles.effects import link_through_rename
 from dotfiles.effects import run
+from dotfiles.effects import write_through_rename
 from dotfiles.profile import Profile
 from dotfiles.refusal import Refusal
-from dotfiles.resources import symlinks
 from dotfiles.symlinks import core
 from dotfiles.symlinks import template
 from dotfiles.vocabulary import ExitCode
@@ -44,12 +47,13 @@ HOME = 'home'
 BASE = 'base'
 RECORD = 'generation.json'
 LOCK = 'apply.lock'
+UNPLACED = 'unplaced.json'
 STAGING_PREFIX = '.staging-'
-STAGED_SUFFIX = '.dotfiles-new'
 INSTALL_TREE = 'install'
 RECORD_SCHEMA_VERSION = 1
+UNPLACED_SCHEMA_VERSION = 1
 RESERVED_NAMES = frozenset({BASE, HOME, RECORD, CURRENT, LOCK})
-DIRTY_PATHSPECS = (*(tree for tree, _, _ in symlinks.TREES), INSTALL_TREE)
+DIRTY_PATHSPECS = (*(tree for tree, _, _ in core.TREES), INSTALL_TREE)
 
 WINDOWS_LOCKED_OFFSET = 1 << 30
 """The byte `msvcrt.locking` holds, far past the holder's record, because Windows refuses reads inside a locked range."""
@@ -86,7 +90,7 @@ class TemplateValuesUnset(Refusal):
 
 
 class Drifted(Refusal):
-    """The current generation holds an edit made through a link, and replacing it needs `--discard-drift`."""
+    """A file that `~` holds through the current generation has changed since, and replacing it needs leave to discard the drift."""
 
     code = ExitCode.USAGE
 
@@ -284,24 +288,16 @@ def overlays(box: Box) -> tuple[Overlay, ...]:
     return tuple(stacked)
 
 
-def placed_by(overlay: Overlay, box: Box, reserved: set[str]) -> dict[str, Placed]:
-    """Each file this overlay deploys on this box, keyed by where it lands below home."""
+def placed_by(overlay: Overlay, box: Box, reserved: Collection[str]) -> dict[str, Placed]:
+    """Each file this overlay deploys on this box, keyed by where it lands below home, refusing two at one path."""
     found: dict[str, Placed] = {}
     clashes = []
-    claimable = Path(*next(below for tree, below, _ in symlinks.TREES if tree == symlinks.APPS_TREE))
-    for source_dir, destination, _ in symlinks.sources(overlay.path, box.profile.coordinates, Path()):
-        for item in symlinks.files_in(source_dir):
-            relative = item.relative_to(source_dir)
-            if core.should_exclude(relative):
-                continue
-            lands = destination / template.deployed_as(relative)
-            if destination == claimable and lands.name in reserved:
-                continue
-            target, source = lands.as_posix(), item.relative_to(overlay.path).as_posix()
-            if target in found:
-                clashes.append(f'{overlay.name}: {found[target].source} and {source} both land at ~/{target}')
-                continue
-            found[target] = Placed(target, overlay.name, source)
+    for placement in core.placements(overlay.path, box.profile.coordinates, Path(), reserved):
+        target, source = placement.target.as_posix(), placement.source.relative_to(overlay.path).as_posix()
+        if target in found:
+            clashes.append(f'{overlay.name}: {found[target].source} and {source} both land at ~/{target}')
+            continue
+        found[target] = Placed(target, overlay.name, source)
     if clashes:
         raise Collision('\n'.join(clashes), advice='keep one of each pair; within one overlay a path lives in one directory')
     return found
@@ -555,7 +551,7 @@ def snapshot_deployed(box: Box, built: Stack, staged: Path) -> Iterator[Snapshot
 
 
 def snapshot_install(built: Stack, staged: Path) -> Iterator[SnapshotFile]:
-    """Copy each overlay's `install/` tree, which the package and system stages read from the generation."""
+    """Copy each overlay's `install/` tree into the generation."""
     for overlay in built.overlays:
         for source in install_files(overlay):
             written = staged / overlay.name / source
@@ -567,18 +563,38 @@ def snapshot_install(built: Stack, staged: Path) -> Iterator[SnapshotFile]:
 
 def flip(root: Path, number: int) -> None:
     """Point `current` at generation `number` in one rename."""
-    staged = root / f'.{CURRENT}{STAGED_SUFFIX}'
-    staged.unlink(missing_ok=True)
-    staged.symlink_to(str(number))
-    os.replace(staged, root / CURRENT)
+    link_through_rename(root / CURRENT, str(number))
 
 
 def name_current_in_file(root: Path, number: int) -> None:
     """Write `current` as a file holding `number`, by write-then-rename, for a box that deploys by copy."""
-    staged = root / f'.{CURRENT}{STAGED_SUFFIX}'
-    staged.unlink(missing_ok=True)
-    staged.write_text(f'{number}\n')
-    os.replace(staged, root / CURRENT)
+    write_through_rename(root / CURRENT, lambda staged: staged.write_text(f'{number}\n'))
+
+
+def write_unplaced(root: Path, chosen: Record, switched: Pass) -> None:
+    """Record each target of `chosen` that the pass making it current refused or failed on, so the next run reads `~` as it is."""
+    left = {target: why for target, why in (*switched.refused, *switched.failed) if target in chosen.deployed}
+    document = {'schema_version': UNPLACED_SCHEMA_VERSION, 'generation': chosen.number, 'targets': dict(sorted(left.items()))}
+    write_through_rename(root / UNPLACED, lambda staged: staged.write_text(json.dumps(document, indent=2) + '\n'))
+
+
+def unplaced(root: Path, number: int) -> frozenset[str]:
+    """The targets that the pass making `number` current left unplaced, or none where `unplaced.json` names another generation."""
+    try:
+        document = json.loads((root / UNPLACED).read_text())
+    except (OSError, ValueError):
+        return frozenset()
+    if not isinstance(document, dict) or document.get('schema_version') != UNPLACED_SCHEMA_VERSION or document.get('generation') != number:
+        return frozenset()
+    return frozenset(document.get('targets', {}))
+
+
+def held_in_home(box: Box, record: Record | None) -> dict[str, SnapshotFile]:
+    """Each target that `~` holds through the current generation: every one it deploys, less those its pass left unplaced."""
+    if record is None:
+        return {}
+    left = unplaced(box.root, record.number)
+    return {target: file for target, file in record.deployed.items() if target not in left}
 
 
 def clear_staging(root: Path, held: HeldLock) -> tuple[Path, ...]:
@@ -640,13 +656,15 @@ def plan(box: Box) -> tuple[PlanRow, ...]:
     built = stack(box)
     refuse_unrenderable(box, built)
     record = current_record(box.root)
+    in_home = held_in_home(box, record)
+    foreign = foreign_rows(box, built, in_home)
     return (
-        *drift_rows(box, record),
+        *drift_rows(box, record, in_home),
         *partly_applied_rows(box, record),
         *replace_rows(built),
         *shadowed_rows(built, record),
-        *foreign_rows(box, built, record),
-        *change_rows(box, built, record),
+        *foreign,
+        *change_rows(box, built, record, in_home, {row.target for row in foreign}),
     )
 
 
@@ -674,23 +692,23 @@ def is_regular(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
 
 
-def drift_rows(box: Box, record: Record | None) -> tuple[PlanRow, ...]:
-    """Each file the current generation deployed that has changed since: through its link, or in `~` where it is a copy."""
+def drift_rows(box: Box, record: Record | None, in_home: Mapping[str, SnapshotFile]) -> tuple[PlanRow, ...]:
+    """Each file that `~` holds through the current generation and that has changed since: through its link, or in `~` itself."""
     if record is None:
         return ()
     rows = []
     newer = newer_shas(box, record) if box.copying else {}
-    for target, file in record.deployed.items():
-        held = box.home / target
+    for target, file in in_home.items():
+        path = box.home / target
         detail = f'its source is {source_shown(record, file)}'
         if box.copying:
-            if is_regular(held) and (found := sha256_of(held)) != file.sha256 and found not in newer.get(target, set()):
+            if is_regular(path) and (found := sha256_of(path)) != file.sha256 and found not in newer.get(target, set()):
                 rows.append(PlanRow(Row.DRIFT, f'{shown(box, target)} changed since generation {record.number}', detail, target))
             continue
         snapshot = box.root / str(record.number) / file.overlay / file.snapshot
         if not is_regular(snapshot) or sha256_of(snapshot) != file.sha256:
             rows.append(PlanRow(Row.DRIFT, f'{shown(box, target)} changed since generation {record.number}', detail, target))
-        elif is_regular(held) and sha256_of(held) != file.sha256:
+        elif is_regular(path) and sha256_of(path) != file.sha256:
             rows.append(
                 PlanRow(
                     Row.DRIFT, f'{shown(box, target)} was replaced by a file that differs from generation {record.number}', detail, target
@@ -707,7 +725,7 @@ def partly_applied_rows(box: Box, record: Record | None) -> tuple[PlanRow, ...]:
     newest = read_record(box.root, numbers[-1])
     before = record.deployed if record else {}
     telling = [file for target, file in newest.deployed.items() if target not in before or before[target].sha256 != file.sha256]
-    copied = [file for file in telling if is_regular(path := box.home / str(file.target)) and sha256_of(path) == file.sha256]
+    copied = [file for file in telling if holds(box.home / str(file.target), file.sha256)]
     if not copied:
         return ()
     return (
@@ -745,11 +763,33 @@ def shadowed_rows(built: Stack, record: Record | None) -> tuple[PlanRow, ...]:
     return tuple(rows)
 
 
+@dc.dataclass(frozen=True, slots=True)
+class Foreign:
+    """What stands at a target that this manager did not put there, and whether `force` may replace it."""
+
+    why: str
+    forcible: bool = True
+
+
+FOREIGN_LINK = Foreign('a link this manager did not create; move it aside, or apply with force to replace it')
+FOREIGN_FILE = Foreign('a file this manager did not create; move it aside, or apply with force to replace it')
+UNRENDERED_FILE = Foreign("a file that is no rendering of this path's template; move it aside, then apply again", forcible=False)
+DIRECTORY = Foreign('a directory, which no apply replaces', forcible=False)
+
+
+def links_into(root: Path, path: Path) -> bool:
+    """Whether `path` is a link that resolves into `root`, read without following it any further."""
+    return path.is_symlink() and Path(os.path.normpath(path.parent / os.readlink(path))).is_relative_to(root)
+
+
+def holds(path: Path, *sha256: str) -> bool:
+    """Whether `path` is a regular file whose bytes have one of these sha256s."""
+    return is_regular(path) and sha256_of(path) in sha256
+
+
 def owns_link(box: Box, path: Path, stacked: Iterable[Overlay]) -> bool:
     """A link into the generations directory, or one an earlier engine made into base's or an overlay's tree."""
-    if Path(os.path.normpath(path.parent / os.readlink(path))).is_relative_to(box.root):
-        return True
-    return core.link_ownership(path, *(overlay.path for overlay in stacked)) is core.Ownership.OURS
+    return links_into(box.root, path) or core.link_ownership(path, *(overlay.path for overlay in stacked)) is core.Ownership.OURS
 
 
 def owns_file(held: Path, stacked: Iterable[Overlay], overlay: str, source: str) -> bool:
@@ -763,56 +803,70 @@ def owns_file(held: Path, stacked: Iterable[Overlay], overlay: str, source: str)
         return False
 
 
-def foreign_targets(box: Box, built: Stack, record: Record | None) -> dict[str, str]:
-    """Each target holding what this manager did not create, with why, where `~` holds links. A copy cannot tell."""
+def foreign_at(
+    box: Box, target: str, file: Placed | SnapshotFile, in_home: Mapping[str, SnapshotFile], stacked: Iterable[Overlay]
+) -> Foreign | None:
+    """What stands at `target` that this manager did not put there, or None where applying may write it.
+
+    plan and apply both read this one answer. On a box that deploys by copy, every link counts as this manager's,
+    and only a template's target can tell somebody's file apart, because a rendering shows its template.
+    """
+    path = box.home / target
+    if path.is_symlink():
+        return None if box.copying or owns_link(box, path, stacked) else FOREIGN_LINK
+    if path.is_dir():
+        return DIRECTORY
+    if not path.exists() or target in in_home or core.is_untouched_skeleton(path) or owns_file(path, stacked, file.overlay, file.source):
+        return None
     if box.copying:
-        return {}
-    before = record.deployed if record else {}
-    found = {}
-    for target, placed in built.deployed.items():
-        held = box.home / target
-        if held.is_symlink():
-            if not owns_link(box, held, built.overlays):
-                found[target] = f'a link this manager did not create; {symlinks.FOREIGN_ADVICE}'
-        elif held.is_dir():
-            found[target] = 'a directory, which no apply replaces'
-        elif (
-            held.exists()
-            and target not in before
-            and not core.is_untouched_skeleton(held)
-            and not owns_file(held, built.overlays, placed.overlay, placed.source)
-        ):
-            found[target] = f'a file this manager did not create; {symlinks.FOREIGN_ADVICE}'
+        return UNRENDERED_FILE if template.is_template(Path(file.source)) else None
+    return FOREIGN_FILE
+
+
+def foreign_rows(box: Box, built: Stack, in_home: Mapping[str, SnapshotFile]) -> tuple[PlanRow, ...]:
+    return tuple(
+        PlanRow(Row.FOREIGN, shown(box, target), found.why, target)
+        for target, placed in built.deployed.items()
+        if (found := foreign_at(box, target, placed, in_home, built.overlays))
+    )
+
+
+def left_behind(box: Box, record: Record | None, in_home: Mapping[str, SnapshotFile]) -> dict[str, set[str]]:
+    """Each target that `~` may hold from the current generation or a newer one, with each sha256 that its copy could hold.
+
+    A newer generation is one whose copy pass stopped, or one that a rollback stepped back from.
+    """
+    found = {target: {file.sha256} for target, file in in_home.items()}
+    for target, shas in newer_shas(box, record).items():
+        found.setdefault(target, set()).update(shas)
     return found
 
 
-def foreign_rows(box: Box, built: Stack, record: Record | None) -> tuple[PlanRow, ...]:
-    return tuple(PlanRow(Row.FOREIGN, shown(box, target), why, target) for target, why in foreign_targets(box, built, record).items())
-
-
-def removable(box: Box, held: Path, file: SnapshotFile) -> bool:
-    """Whether a dropped path in `~` is this manager's: a link into the generations, or a copy holding the generation's bytes."""
-    if box.copying:
-        return is_regular(held) and sha256_of(held) == file.sha256
-    return held.is_symlink() and Path(os.path.normpath(held.parent / os.readlink(held))).is_relative_to(box.root)
+def dropped(box: Box, record: Record | None, in_home: Mapping[str, SnapshotFile], wanted: Collection[str]) -> list[str]:
+    """Each path in `~` that this manager placed for an earlier generation and that `wanted` no longer deploys."""
+    return sorted(
+        target
+        for target, shas in left_behind(box, record, in_home).items()
+        if target not in wanted and (holds(box.home / target, *shas) if box.copying else links_into(box.root, box.home / target))
+    )
 
 
 def in_place(box: Box, target: str, file: SnapshotFile) -> bool:
-    held = box.home / target
+    path = box.home / target
     if box.copying:
-        return is_regular(held) and sha256_of(held) == file.sha256
-    return held.is_symlink() and os.readlink(held) == str(box.root / CURRENT / HOME / target)
+        return holds(path, file.sha256)
+    return path.is_symlink() and os.readlink(path) == str(box.root / CURRENT / HOME / target)
 
 
-def change_rows(box: Box, built: Stack, record: Record | None) -> tuple[PlanRow, ...]:
+def change_rows(
+    box: Box, built: Stack, record: Record | None, in_home: Mapping[str, SnapshotFile], foreign: Collection[str | None]
+) -> tuple[PlanRow, ...]:
     """How many files applying would place or remove, and each overlay's commit from the current generation's to now."""
-    before = record.deployed if record else {}
-    foreign = foreign_targets(box, built, record)
     differs = 0
     for target, placed in built.deployed.items():
         if target in foreign:
             continue
-        held = before.get(target)
+        held = in_home.get(target)
         if (
             held is None
             or (held.overlay, held.source) != (placed.overlay, placed.source)
@@ -821,7 +875,7 @@ def change_rows(box: Box, built: Stack, record: Record | None) -> tuple[PlanRow,
             or not in_place(box, target, held)
         ):
             differs += 1
-    differs += sum(1 for target, file in before.items() if target not in built.deployed and removable(box, box.home / target, file))
+    differs += len(dropped(box, record, in_home, built.deployed.keys()))
     if not differs:
         return ()
     said = [f'{differs} file{"" if differs == 1 else "s"}', *commits_moved(built, record)]
@@ -869,31 +923,42 @@ class Pass:
 
 
 def apply(box: Box, held: HeldLock, *, discard_drift: bool = False, force: bool = False, generation: int | None = None) -> Applied:
-    """Write a generation from the working trees, or take a kept one with `generation`, and switch `~` to it."""
+    """Write a generation from the working trees, or take a kept one with `generation`, and switch `~` to it.
+
+    A rollback reads only the kept generation, so a working tree that cannot be stacked never stops one.
+    """
     held.require(box.root)
-    built = stack(box)
+    if force and box.copying:
+        raise core.ForceUnavailable(
+            f'force decides nothing on {box.profile.machine}, which deploys by copy rather than by symlink', advice=core.FORCE_ADVICE
+        )
+    if generation is not None and generation not in kept(box.root):
+        raise NoSuchGeneration(f'no generation {generation} is kept', advice=f'kept: {", ".join(map(str, kept(box.root))) or "none"}')
+    built = stack(box) if generation is None else None
     record = current_record(box.root)
-    if (drifted := drift_rows(box, record)) and not discard_drift:
+    in_home = held_in_home(box, record)
+    drifted = drift_rows(box, record, in_home)
+    if record and drifted and not discard_drift:
         raise Drifted(
             '\n'.join(row.text for row in drifted),
-            advice='copy each edit into its source and apply again, or apply with --discard-drift, '
-            f'which leaves the edit in generation {record.number if record else ""} until it is pruned',
+            advice='copy each edit into its source and apply again, or apply discarding the drift, '
+            f'which keeps each edit in generation {record.number} until it is pruned',
         )
     clear_staging(box.root, held)
-    if generation is None:
-        number, written = write_generation(box, held, built), True
-    elif generation in kept(box.root):
-        number, written = generation, False
-    else:
-        raise NoSuchGeneration(f'no generation {generation} is kept', advice=f'kept: {", ".join(map(str, kept(box.root))) or "none"}')
+    number, written = (generation, False) if generation is not None else (write_generation(box, held, built), True)
+    if record and drifted:
+        keep_edits(box, record, drifted)
     chosen = read_record(box.root, number)
+    stacked = built.overlays if built else recorded_overlays(box, chosen)
     switched = Pass()
     if box.copying:
-        named = copy_into_home(box, chosen, record, switched)
+        named = copy_into_home(box, chosen, record, in_home, stacked, switched)
     else:
         flip(box.root, number)
-        link_into_home(box, chosen, record, built.overlays, switched, force=force)
+        link_into_home(box, chosen, record, in_home, stacked, switched, force=force)
         named = True
+    if named:
+        write_unplaced(box.root, chosen, switched)
     prune(box.root, held)
     return Applied(
         generation=number,
@@ -907,11 +972,43 @@ def apply(box: Box, held: HeldLock, *, discard_drift: bool = False, force: bool 
     )
 
 
-def replace_with_link(path: Path, through: Path) -> None:
-    staged = path.with_name(f'.{path.name}{STAGED_SUFFIX}')
-    staged.unlink(missing_ok=True)
-    staged.symlink_to(through)
-    os.replace(staged, path)
+def recorded_overlays(box: Box, record: Record) -> tuple[Overlay, ...]:
+    """The trees that a kept generation was written from, as its record names them, whether or not each is still there."""
+    return tuple(
+        Overlay(overlay.name, box.base if overlay.name == BASE else overlay_path(overlay.path, box.home), overlay.path)
+        for overlay in record.overlays
+    )
+
+
+def keep_edits(box: Box, record: Record, drifted: Iterable[PlanRow]) -> None:
+    """Copy each drifted file that sits in `~` itself into the current generation, so that discarding the drift keeps it there.
+
+    An edit made through a link already sits in the generation.
+    """
+    for row in drifted:
+        path = box.home / str(row.target)
+        if row.target is None or not is_regular(path):
+            continue
+        file = record.deployed[row.target]
+        write_through_rename(box.root / str(record.number) / file.overlay / file.snapshot, functools.partial(copy_with_mode, path))
+
+
+def copy_with_mode(source: Path, staged: Path) -> None:
+    shutil.copyfile(source, staged)
+    shutil.copymode(source, staged)
+
+
+def remove_dropped(box: Box, record: Record | None, in_home: Mapping[str, SnapshotFile], chosen: Record, switched: Pass) -> None:
+    """Remove each path in `~` that an earlier generation placed and `chosen` drops, and each directory that the removal empties."""
+    for target in dropped(box, record, in_home, chosen.deployed.keys()):
+        path = box.home / target
+        try:
+            path.unlink()
+            remove_empty_parents(path.parent, box.home)
+        except OSError as problem:
+            switched.failed.append((target, str(problem)))
+            continue
+        switched.removed.append(target)
 
 
 def remove_empty_parents(directory: Path, home: Path) -> None:
@@ -927,68 +1024,55 @@ def remove_empty_parents(directory: Path, home: Path) -> None:
         directory = directory.parent
 
 
-def link_into_home(box: Box, chosen: Record, record: Record | None, stacked: tuple[Overlay, ...], switched: Pass, *, force: bool) -> None:
-    """After the flip: link each path new to `~` through `current/home/`, and remove each link whose path the generation dropped."""
-    before = record.deployed if record else {}
-    for target in chosen.deployed:
-        held = box.home / target
+def link_into_home(
+    box: Box,
+    chosen: Record,
+    record: Record | None,
+    in_home: Mapping[str, SnapshotFile],
+    stacked: Iterable[Overlay],
+    switched: Pass,
+    *,
+    force: bool,
+) -> None:
+    """After the flip: link each path new to `~` through `current/home/`, then remove each link that the generation dropped."""
+    for target, file in chosen.deployed.items():
+        path = box.home / target
         through = box.root / CURRENT / HOME / target
         try:
-            if held.is_symlink():
-                if os.readlink(held) == str(through):
-                    continue
-                if not force and not owns_link(box, held, stacked):
-                    switched.refused.append((target, f'a link this manager did not create; {symlinks.FOREIGN_ADVICE}'))
-                    continue
-            elif held.is_dir():
-                switched.refused.append((target, 'a directory, which no apply replaces'))
+            if path.is_symlink() and os.readlink(path) == str(through):
                 continue
-            elif (
-                held.exists()
-                and target not in before
-                and not (force or core.is_untouched_skeleton(held))
-                and not owns_file(held, stacked, chosen.deployed[target].overlay, chosen.deployed[target].source)
-            ):
-                switched.refused.append((target, f'a file this manager did not create; {symlinks.FOREIGN_ADVICE}'))
+            if (found := foreign_at(box, target, file, in_home, stacked)) and not (force and found.forcible):
+                switched.refused.append((target, found.why))
                 continue
-            held.parent.mkdir(parents=True, exist_ok=True)
-            replace_with_link(held, through)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            link_through_rename(path, through)
             switched.placed.append(target)
         except OSError as problem:
             switched.failed.append((target, str(problem)))
-    for target in sorted(before.keys() - chosen.deployed.keys()):
-        held = box.home / target
-        if removable(box, held, before[target]):
-            held.unlink()
-            remove_empty_parents(held.parent, box.home)
-            switched.removed.append(target)
+    remove_dropped(box, record, in_home, chosen, switched)
 
 
-def copy_into_home(box: Box, chosen: Record, record: Record | None, switched: Pass) -> bool:
-    """Copy each file that differs into `~`. Only once every copy lands, remove dropped copies and name the generation current."""
+def copy_into_home(
+    box: Box, chosen: Record, record: Record | None, in_home: Mapping[str, SnapshotFile], stacked: Iterable[Overlay], switched: Pass
+) -> bool:
+    """Copy each file that differs into `~`. Only once every copy lands and every dropped copy is gone, name the generation current."""
     for target, file in chosen.deployed.items():
-        held = box.home / target
-        source = box.root / str(chosen.number) / file.overlay / file.snapshot
-        staged = held.with_name(f'.{held.name}{STAGED_SUFFIX}')
+        path = box.home / target
         try:
-            if is_regular(held) and sha256_of(held) == file.sha256 and stat.S_IMODE(held.stat().st_mode) == file.mode:
+            if holds(path, file.sha256) and stat.S_IMODE(path.stat().st_mode) == file.mode:
                 continue
-            held.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, staged)
-            shutil.copymode(source, staged)
-            os.replace(staged, held)
+            if found := foreign_at(box, target, file, in_home, stacked):
+                switched.refused.append((target, found.why))
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_through_rename(path, functools.partial(copy_with_mode, box.root / str(chosen.number) / file.overlay / file.snapshot))
             switched.placed.append(target)
         except OSError as problem:
-            with contextlib.suppress(OSError):
-                staged.unlink(missing_ok=True)
             switched.failed.append((target, str(problem)))
     if switched.failed:
         return False
-    for target, file in (record.deployed if record else {}).items():
-        held = box.home / target
-        if target not in chosen.deployed and removable(box, held, file):
-            held.unlink()
-            remove_empty_parents(held.parent, box.home)
-            switched.removed.append(target)
+    remove_dropped(box, record, in_home, chosen, switched)
+    if switched.failed:
+        return False
     name_current_in_file(box.root, chosen.number)
     return True

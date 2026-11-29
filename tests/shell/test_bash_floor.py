@@ -28,14 +28,13 @@ from shells import REPO
 
 from dotfiles import machine as machines
 from dotfiles.coordinates import OSFamily
-from dotfiles.resources import symlinks
 from dotfiles.symlinks import core
 
 
 def scanned_directories() -> tuple[Path, ...]:
     """Every source directory that deploys to a machine running bash 3.2.
 
-    Asked of `symlinks.sources` against the declared machines, because a list of
+    Asked of `core.sources` against the declared machines, because a list of
     trees is the same drift one level up from the list of files this guard
     replaced — and it had already happened: `shell/common/` reaches every machine
     and is sourced by every interactive zsh, while `shell/os/darwin/` and
@@ -51,7 +50,7 @@ def scanned_directories() -> tuple[Path, ...]:
         coordinates = machines.load(name, REPO).coordinates
         if coordinates.os_family is not OSFamily.DARWIN:
             continue
-        for source, _destination, _origin in symlinks.sources(REPO, coordinates, Path('/')):
+        for source, _destination, _origin in core.sources(REPO, coordinates, Path('/')):
             if source.is_dir():
                 directories[source] = None
     return tuple(directories)
@@ -177,7 +176,7 @@ def test_a_machine_running_bash_32_is_declared() -> None:
     assert SCANNED_DIRS
 
 
-@pytest.mark.parametrize('tree', [tree for tree, _below, _nested in symlinks.TREES])
+@pytest.mark.parametrize('tree', [tree for tree, _below, _nested in core.TREES])
 def test_every_deployed_tree_reaches_the_scan(tree: str) -> None:
     """The other way to be vacuously green: a tree that stops contributing cases
     says nothing about it. Each of the three carries bash that a Mac runs."""

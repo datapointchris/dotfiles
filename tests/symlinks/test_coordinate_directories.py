@@ -27,11 +27,10 @@ import pytest
 
 from dotfiles import coordinates as axes
 from dotfiles import paths
-from dotfiles.resources import symlinks
 from dotfiles.symlinks import core
 from dotfiles.symlinks import template
 
-TREES = tuple(name for name, _, _ in symlinks.TREES)
+TREES = tuple(name for name, _, _ in core.TREES)
 
 NOT_COORDINATES = {'common'}
 """`common` is every machine's base, and it is the only thing a tree may hold that
@@ -100,7 +99,7 @@ def deployed_paths(source: Path) -> tuple[Path, ...]:
 def test_no_two_variants_ever_claim_one_target(coordinates: axes.Coordinates, tmp_path: Path) -> None:
     claimed: dict[Path, str] = {}
 
-    for source, destination, origin in symlinks.sources(paths.REPO_ROOT, coordinates, tmp_path):
+    for source, destination, origin in core.sources(paths.REPO_ROOT, coordinates, tmp_path):
         for relative in deployed_paths(source):
             target = destination / relative
             assert target not in claimed, f'{origin} and {claimed[target]} both deploy {target}'
