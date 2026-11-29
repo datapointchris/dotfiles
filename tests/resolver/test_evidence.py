@@ -250,7 +250,7 @@ def test_the_preconditions_are_measured_once_however_many_resources_ask(monkeypa
 
     monkeypatch.delenv('GITHUB_TOKEN', raising=False)
     monkeypatch.setattr(evidence, 'run', record)
-    live = Session(machine_name='box', repo=tmp_path, home=tmp_path)
+    live = Session(profile_path=tmp_path / 'profile.yml', repo=tmp_path, home=tmp_path)
 
     first = live.preconditions
 

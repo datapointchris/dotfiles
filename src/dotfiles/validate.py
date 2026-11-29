@@ -2,7 +2,7 @@
 
 Everything here reads the loaded objects. Re-parsing the files as raw dictionaries
 would put a second parser beside the typed loaders, with its own idea of how a
-section is spelled and its own copy of which manifest keys are retired — two
+section is spelled and its own copy of which profile keys are retired — two
 descriptions of one file, which is the drift the typed loaders exist to end.
 
 `declaration.py` does parse raw, and that is the one place it is right: browsing
@@ -10,14 +10,14 @@ has to list a `packages.yml` that will not load, which is exactly when a reader
 wants to look at it. It carries no second description either way — its section
 spellings are derived from `catalog.SECTIONS`. A rule the dataclasses can enforce is
 not restated: required fields, unknown keys, duplicate names, declared types and
-the version constraints are `catalog.py`'s, and a manifest naming a retired
-runtime-gate boolean is `machine.py`'s `RETIRED_KEYS`. What is left is the
+the version constraints are `catalog.py`'s, and a profile key that does not
+exist is `profile.py`'s. What is left is the
 questions no single file can answer about itself, because each is a relationship
 — between two files, or between two fields of one entry that the schema sees only
 one at a time.
 
 The output is findings rather than printed lines, which is what lets one function
-serve `dotfiles machines check`, the declaration row of `dotfiles check`, and
+serve `dotfiles tool-sets check`, the declaration row of `dotfiles check`, and
 `apply`'s refusal to run against a declaration that will not hold still.
 """
 
@@ -27,7 +27,7 @@ import dataclasses as dc
 import enum
 import tomllib
 from collections.abc import Callable
-from itertools import chain
+from collections.abc import Sequence
 from itertools import combinations
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ from dotfiles import catalog as catalogs
 from dotfiles import coordinates as axes
 from dotfiles import machine as machines
 from dotfiles import paths
+from dotfiles import profile as profiles
 from dotfiles import remote as transport
 from dotfiles import routing
 from dotfiles.providers import custom
@@ -69,7 +70,9 @@ class Finding:
         return {'section': self.section, 'severity': str(self.severity), 'message': self.message}
 
 
-def declaration(repo: Path | None = None, *, catalog: Callable[[], catalogs.Catalog] | None = None) -> tuple[Finding, ...]:
+def declaration(
+    repo: Path | None = None, *, catalog: Callable[[], catalogs.Catalog] | None = None, machine: machines.Machine | None = None
+) -> tuple[Finding, ...]:
     """Every finding, in the order a reader should act on them.
 
     A catalog that will not load short-circuits the rest, and that is the same
@@ -80,6 +83,11 @@ def declaration(repo: Path | None = None, *, catalog: Callable[[], catalogs.Cata
     `catalog` hands over a catalog the caller already loads, such as a Session's,
     so one run parses `packages.yml` once. It may raise `CatalogError` as loading
     from disk does.
+
+    **With no `machine` this is the commit gate**, which needs no profile: every
+    tool set that base declares is resolved alone, and every platform bundle's
+    templates are checked against what `flags.yml` requires there. With a
+    `machine`, that box's own declaration joins them, overlays included.
     """
     root = repo or paths.REPO_ROOT
     try:
@@ -88,29 +96,62 @@ def declaration(repo: Path | None = None, *, catalog: Callable[[], catalogs.Cata
         return tuple(Finding(issue.section, Severity.ERROR, issue.message) for issue in refused.issues)
 
     findings: list[Finding] = []
-    manifests: dict[str, machines.Machine] = {}
     flag_data = machines.flags_declared(root)
-    for name in machines.names(root):
+    issues: list[machines.DeclarationIssue] = []
+    files = machines.tool_set_files(root, (), issues)
+    subjects: dict[str, machines.Machine] = {}
+    for name, path in sorted(files.items()):
         try:
-            manifests[name] = machines.load(name, root, flag_data=flag_data)
+            subjects[f'tool set {name}'] = tool_set_alone(name, path, root, flag_data)
         except machines.MachineError as refused:
-            findings.extend(Finding('manifest', Severity.ERROR, f'{name}: {issue.message}') for issue in refused.issues)
+            issues.extend(refused.issues)
+    findings.extend(Finding('tool-set', Severity.ERROR, str(issue)) for issue in dict.fromkeys(issues))
+    points = platform_points(flag_data)
+    if machine is not None:
+        subjects['the profile'] = machine
+        points = [(machine.name, machine.coordinates, frozenset(entry.name for entry in machine.required_values), machine.overlays)]
 
-    findings.extend(unresolved_names(declared, manifests))
-    findings.extend(copied_names(manifests))
-    findings.extend(unreached_profiles(root, manifests))
+    findings.extend(unresolved_names(declared, subjects))
+    findings.extend(unresolved_opt_ins(declared, subjects))
+    findings.extend(copied_names(subjects))
+    findings.extend(shared_config_paths(declared))
     findings.extend(uninstallable(declared))
-    findings.extend(unprobeable(manifests))
+    findings.extend(unprobeable(subjects))
     findings.extend(unbuildable_assets(declared))
-    findings.extend(unreferenced(declared, manifests))
     findings.extend(git_variants(root))
     findings.extend(colliding_variants(root))
-    findings.extend(templates(root, manifests))
-    findings.extend(registry_paths(root))
-    findings.extend(remote_tables(root))
-    findings.extend(schedule_declared(root))
-    findings.extend(network_declared(root))
+    findings.extend(templates(root, points))
+    for tree in (root, *(machine.overlays if machine else ())):
+        findings.extend(registry_paths(tree))
+        findings.extend(remote_tables(tree))
+        findings.extend(schedule_declared(tree))
+        findings.extend(network_declared(tree))
     return tuple(findings)
+
+
+TOOL_SET_PLATFORM = 'linux'
+"""The bundle a tool set is resolved on when it stands alone. A tool set names no axes, so any bundle reads its names the same."""
+
+
+def tool_set_alone(name: str, path: Path, root: Path, flag_data: Any) -> machines.Machine:
+    """One tool set resolved as the only thing a box takes, so every name it reaches is checked."""
+    alone = profiles.from_mapping(
+        {'schema_version': profiles.SCHEMA_VERSION, 'machine': name, 'platform': TOOL_SET_PLATFORM, 'tool_sets': [name]}, f'tool set {name}'
+    )
+    return machines.load(alone, root, source=path, home=Path('/nonexistent'), flag_data=flag_data)
+
+
+def platform_points(flag_data: Any) -> list[tuple[str, axes.Coordinates, frozenset[str], tuple[Path, ...]]]:
+    """Each platform bundle, with the values `flags.yml` requires of a box there."""
+    return [
+        (
+            bundle,
+            coordinates,
+            frozenset(entry.name for entry in machines.requirements(flag_data, '', coordinates) if not entry.is_file),
+            (),
+        )
+        for bundle, coordinates in sorted(axes.PLATFORM_BUNDLES.items())
+    ]
 
 
 def errors(findings: tuple[Finding, ...]) -> tuple[Finding, ...]:
@@ -118,32 +159,65 @@ def errors(findings: tuple[Finding, ...]) -> tuple[Finding, ...]:
 
 
 def named_sections() -> tuple[str, ...]:
-    """The sections a manifest subscribes to by naming entries.
+    """The sections a profile or tool set subscribes to by naming entries.
 
     Derived from `SUBSCRIPTIONS` rather than listed, because a hand-written copy
     is a list that stops matching — this one already existed twice and the two
     were kept in step by nothing.
     """
-    return tuple(section for section, (spelling, _) in machines.SUBSCRIPTIONS.items() if spelling is machines.Spelling.NAMES)
+    return tuple(section for section, spelling in machines.SUBSCRIPTIONS.items() if spelling is machines.Spelling.NAMES)
 
 
-def unresolved_names(declared: catalogs.Catalog, manifests: dict[str, machines.Machine]) -> list[Finding]:
-    """A manifest or profile naming an entry that does not exist.
+def unresolved_names(declared: catalogs.Catalog, subjects: dict[str, machines.Machine]) -> list[Finding]:
+    """A profile or tool set naming an entry that does not exist.
 
-    The check the whole command was written for, and the one the resolver cannot
-    make: subscription is a membership test over the catalog's entries, so a name
-    matching nothing is silently dropped rather than refused. It is invisible from
-    the machine where the commit happens — a typo in `linux-lxc-server.yml` costs
-    nothing on the Mac until that server is rebuilt. A profile's typo is reported
-    once, however many machines compose it.
+    The check the resolver cannot make: subscription is a membership test over
+    the catalog's entries, so a name matching nothing is silently dropped rather
+    than refused. A tool set's typo is reported once, however many sets compose it.
     """
     found: dict[tuple[str, str], None] = {}
     for section in named_sections():
         available = {entry.name for entry in declared.section(section)}
-        for manifest in manifests.values():
-            for absent in sorted(manifest.subscription(section).names - available):
-                found[section, f'{manifest.declarer(section, absent)} names {absent!r}, which no {section} entry declares'] = None
+        for subject in subjects.values():
+            for absent in sorted(subject.subscription(section).names - available):
+                found[section, f'{subject.declarer(section, absent)} names {absent!r}, which no {section} entry declares'] = None
     return [Finding(section, Severity.ERROR, message) for section, message in found]
+
+
+def unresolved_opt_ins(declared: catalogs.Catalog, subjects: dict[str, machines.Machine]) -> list[Finding]:
+    """A profile or tool set naming a `system.yml` row that no `opt_in: true` row of that section declares.
+
+    A name here switches a row on, so a typo leaves the row off with nothing said.
+    A box's catalog carries its overlays' rows, so an overlay's tool set is checked
+    against them.
+    """
+    found: dict[tuple[str, str], None] = {}
+    for section in machines.OPT_IN_SECTIONS:
+        rows = {entry.name: entry for entry in declared.section(section)}
+        for subject in subjects.values():
+            for name in sorted(subject.opted_in(section)):
+                row = rows.get(name)
+                if row is None:
+                    found[section, f'{subject.declarer(section, name)} names {name!r}, which no {section} row declares'] = None
+                elif not (isinstance(row, catalogs.SystemConfig) and row.opt_in):
+                    found[section, f'{subject.declarer(section, name)} names {name!r}, a {section} row that applies without opting in'] = (
+                        None
+                    )
+    return [Finding(section, Severity.ERROR, message) for section, message in found]
+
+
+def shared_config_paths(declared: catalogs.Catalog) -> list[Finding]:
+    """Two catalog rows naming one `config:` path, so neither program alone decides whether the path deploys."""
+    owners: dict[str, list[str]] = {}
+    for rows in declared.entries.values():
+        for entry in rows:
+            for path in entry.config:
+                owners.setdefault(path, []).append(f'{entry.section}/{entry.name}')
+    return [
+        Finding('config', Severity.ERROR, f'~/{path} is the config of both {" and ".join(sorted(named))}; give it to one row')
+        for path, named in sorted(owners.items())
+        if len(named) > 1
+    ]
 
 
 def uninstallable(declared: catalogs.Catalog) -> list[Finding]:
@@ -153,11 +227,6 @@ def uninstallable(declared: catalogs.Catalog) -> list[Finding]:
     — cannot be asked here, because a synthetic tree can replace the declaration
     while the functions are code and are always the real ones. `tests/install/`
     asserts that half against the real catalog.
-
-    Both sections were a directory of one script per entry, and this asserted the
-    file existed. The guarantee was never "a file exists with this name", it was
-    "something knows how to install this", so the check followed the installers
-    into Python rather than going with the scripts.
     """
     findings = []
     for section, known, module in (
@@ -169,66 +238,46 @@ def uninstallable(declared: catalogs.Catalog) -> list[Finding]:
     return findings
 
 
-def unprobeable(manifests: dict[str, machines.Machine]) -> list[Finding]:
-    """A manifest naming a login nothing knows how to ask about.
-
-    The same shape as `uninstallable` and the same one direction: a synthetic tree
-    can replace the manifests while the probe functions are code and are always the
-    real ones, so "a probe no manifest declares" belongs in `tests/resources/`.
+def unprobeable(subjects: dict[str, machines.Machine]) -> list[Finding]:
+    """A profile or tool set naming a login nothing knows how to ask about.
 
     An error rather than a warning, because the failure is silent in the direction
     that reassures. `observe` reports an unknown name as unmeasurable, which lands
-    outside the exit code — so a typo in an `auth:` list reads as a machine with
-    nothing wrong with it while the login it meant to ask about goes unasked.
+    outside the exit code — so a typo in a `logged_in_clis:` list reads as a
+    machine with nothing wrong with it while the login it meant to ask about goes
+    unasked.
     """
     messages = {
-        f'{manifest.declarer("auth", tool)} names {tool!r}, which has no probe in resources/auth.py': None
-        for _, manifest in sorted(manifests.items())
-        for tool in sorted(set(manifest.auth) - set(auth.PROBES))
+        f'{subject.declarer("logged_in_clis", tool)} names {tool!r}, which has no probe in resources/auth.py': None
+        for _, subject in sorted(subjects.items())
+        for tool in sorted(set(subject.logged_in_clis) - set(auth.PROBES))
     }
     return [Finding('auth', Severity.ERROR, message) for message in messages]
 
 
-def copied_names(manifests: dict[str, machines.Machine]) -> list[Finding]:
-    """A name two files declare, which no single machine composes together.
+def copied_names(subjects: dict[str, machines.Machine]) -> list[Finding]:
+    """A name two files declare, which no single box composes together.
 
-    The load refuses a name declared twice inside one machine. This is the other
-    half: a profile and a manifest, or two manifests, each listing the same tool
-    for machines that never meet. That is a copy, and removing copies is what
-    profiles are for, so the fix is a profile both machines take.
+    The load refuses a name declared twice inside one box. This is the other
+    half: two tool sets, or a profile and a tool set it does not take, each listing
+    the same tool. That is a copy, and the fix is a tool set both take.
 
-    An error though a machine could install from it, because the commit hook stops
+    An error though a box could install from it, because the commit hook stops
     only on an error, and the hook is what keeps a copy from landing.
     """
     declarers: dict[tuple[str, str], set[str]] = {}
-    for manifest in manifests.values():
+    for subject in subjects.values():
         for key in machines.LISTED_KEYS:
-            for name in manifest.declarers.get(key, {}):
-                declarers.setdefault((key, name), set()).add(manifest.declarer(key, name))
+            for name in subject.declarers.get(key, {}):
+                declarers.setdefault((key, name), set()).add(subject.declarer(key, name))
     return [
         Finding(
             key,
             Severity.ERROR,
-            f'{key} entry {name!r} is declared by {" and ".join(sorted(files))}; name it once, in a profile each machine takes',
+            f'{key} entry {name!r} is declared by {" and ".join(sorted(files))}; name it once, in a tool set each box takes',
         )
         for (key, name), files in sorted(declarers.items())
         if len(files) > 1
-    ]
-
-
-def unreached_profiles(root: Path, manifests: dict[str, machines.Machine]) -> list[Finding]:
-    """A profile no manifest composes, which is a declaration nothing installs.
-
-    Only checked once every manifest has loaded, because a manifest that failed to
-    load may be the one that names it.
-    """
-    if len(manifests) < len(machines.names(root)):
-        return []
-    reached = set(chain.from_iterable(manifest.profiles for manifest in manifests.values()))
-    return [
-        Finding('profile', Severity.WARNING, f'profile {profile!r} is composed by no manifest, so nothing installs what it declares')
-        for profile in machines.profile_names(root)
-        if profile not in reached
     ]
 
 
@@ -267,43 +316,6 @@ def unbuildable_assets(declared: catalogs.Catalog) -> list[Finding]:
                 )
             )
     return findings
-
-
-def unreferenced(declared: catalogs.Catalog, manifests: dict[str, machines.Machine]) -> list[Finding]:
-    """An entry no manifest subscribes to: declared, and rolled out nowhere.
-
-    A warning rather than an error, and the reason is `packages.yml`'s own: an
-    entry lands there before the manifest that wants it, and a tool being staged
-    is not a broken declaration. It becomes worth saying when nothing ever
-    subscribes — `projects` and `forge` shipped ghost-installed for weeks that way.
-
-    A section any manifest takes wholesale is skipped: every entry in it is
-    referenced by construction, and reporting them all would bury the real ones.
-    """
-    findings = []
-    for section in named_sections():
-        subscriptions = [manifest.subscription(section) for manifest in manifests.values()]
-        if any(subscription.coverage is machines.Coverage.ALL for subscription in subscriptions):
-            continue
-        referenced = set(chain.from_iterable(subscription.names for subscription in subscriptions))
-        for name in sorted({entry.name for entry in declared.section(section)} - referenced):
-            findings.append(Finding(section, Severity.WARNING, f'{name!r} is declared but no manifest names it'))
-    return findings
-
-
-GIT_VARIANT_GLOB = 'configs/*/*/.config/git/*.gitconfig'
-COMMON_GITCONFIG = 'configs/common/.config/git/common.gitconfig'
-GIT_INCLUDE_PREFIX = 'path = ~/.config/git/'
-
-
-FLATTENING_TREES = tuple(name for name, _destination, nested in core.TREES if not nested)
-"""The trees where a coordinate directory drops its `<axis>/<value>` at the
-destination, so two of them can land on one path.
-
-`shell/` keeps the axis in its deployed path and is therefore incapable of a
-collision — nothing but `.zshrc` reads there and it globs the directories by name.
-Derived from `TREES` rather than listed, so a fourth tree is covered by whichever
-half it declares itself to be."""
 
 
 def coselectable(first: str, second: str) -> bool:
@@ -381,41 +393,57 @@ def colliding_variants(root: Path) -> list[Finding]:
     return findings
 
 
-def templates(root: Path, manifests: dict[str, machines.Machine]) -> list[Finding]:
-    """A template no machine can render, or one a machine renders with a value it is never asked for.
+def templates(root: Path, points: Sequence[tuple[str, axes.Coordinates, frozenset[str], tuple[Path, ...]]]) -> list[Finding]:
+    """A template no box can render, or one a box renders with a value it is never asked for.
 
-    On the machine, the second is named by the template's own row alone. The env
-    check and the generated block in `~/.env` list only the machine's `required:`
+    On the box, the second is named by the template's own row alone. The env
+    check and the generated block in `~/.env` list only the box's `required:`
     entries, so neither asks for the value.
 
-    Each declared machine is walked the way the deployment walks it, so a template
-    is held to the machines that select it and no others.
+    Each point is walked the way the deployment walks it, base and then each
+    overlay, so a template is held to the points that select it and no others.
     """
     findings: list[Finding] = []
     malformed: set[Path] = set()
-    for name, machine in sorted(manifests.items()):
-        required = {entry.name for entry in machine.required_values}
-        for source_dir, _, origin in core.sources(root, machine.coordinates, Path('/')):
-            if not source_dir.is_dir():
-                continue
-            for item in sorted(source_dir.rglob(f'*{template.SUFFIX}')):
-                if not item.is_file() or core.should_exclude(item.relative_to(source_dir)):
+    for label, coordinates, required, overlays in points:
+        for tree in (root, *overlays):
+            for source_dir, _, origin in core.sources(tree, coordinates, Path('/')):
+                if not source_dir.is_dir():
                     continue
-                shown = item.relative_to(root)
-                if (problem := template.malformed(item)) and item not in malformed:
-                    malformed.add(item)
-                    findings.append(Finding('symlinks', Severity.ERROR, f'{shown} cannot be rendered: {problem}'))
-                findings.extend(
-                    Finding(
-                        'symlinks',
-                        Severity.ERROR,
-                        f'{shown} fills ${{{placeholder}}}, which install/flags.yml does not require of {name} — '
-                        f'declare it under required: for every machine that selects {origin}',
+                for item in sorted(source_dir.rglob(f'*{template.SUFFIX}')):
+                    if not item.is_file() or core.should_exclude(item.relative_to(source_dir)):
+                        continue
+                    shown = paths.under_home(item) if tree != root else item.relative_to(root)
+                    if (problem := template.malformed(item)) and item not in malformed:
+                        malformed.add(item)
+                        findings.append(Finding('symlinks', Severity.ERROR, f'{shown} cannot be rendered: {problem}'))
+                    findings.extend(
+                        Finding(
+                            'symlinks',
+                            Severity.ERROR,
+                            f'{shown} fills ${{{placeholder}}}, which install/flags.yml does not require of {label} — '
+                            f'declare it under required: for every box that selects {origin}',
+                        )
+                        for placeholder in template.placeholders(item)
+                        if placeholder not in required
                     )
-                    for placeholder in template.placeholders(item)
-                    if placeholder not in required
-                )
     return findings
+
+
+GIT_VARIANT_GLOB = 'configs/*/*/.config/git/*.gitconfig'
+COMMON_GITCONFIG = 'configs/common/.config/git/common.gitconfig'
+GIT_INCLUDE_PREFIX = 'path = ~/.config/git/'
+FIXED_GIT_INCLUDES = frozenset({'overlay.gitconfig', 'local.gitconfig'})
+
+
+FLATTENING_TREES = tuple(name for name, _destination, nested in core.TREES if not nested)
+"""The trees where a coordinate directory drops its `<axis>/<value>` at the
+destination, so two of them can land on one path.
+
+`shell/` keeps the axis in its deployed path and is therefore incapable of a
+collision — nothing but `.zshrc` reads there and it globs the directories by name.
+Derived from `TREES` rather than listed, so a fourth tree is covered by whichever
+half it declares itself to be."""
 
 
 def git_variants(root: Path) -> list[Finding]:
@@ -424,7 +452,7 @@ def git_variants(root: Path) -> list[Finding]:
 
     A variant gitconfig is named for the coordinate *value* that ships it, so
     `ls ~/.config/git/` answers what the machine is rather than which axes were
-    resolved — `nonfleet.gitconfig`, not `trust.gitconfig`. And every one of them
+    resolved — `wsl.gitconfig`, not `virtualization.gitconfig`. And every one of them
     has to be named by an include in `common.gitconfig`, because git expands
     nothing but `~` in an `include.path` and cannot be pointed at a directory the
     way `.zshrc` globs the deployed shell tree.
@@ -481,7 +509,9 @@ def git_variants(root: Path) -> list[Finding]:
     # named here and goes looking for the variant that no longer ships it. A file
     # common ships beside common.gitconfig, such as one an includeIf reads, is
     # shipped everywhere and named for what it holds rather than for a value.
-    shipped |= {path.name for path in common.parent.glob('*.gitconfig')}
+    # An overlay's file and the machine's own are included by fixed names that
+    # base never ships.
+    shipped |= {path.name for path in common.parent.glob('*.gitconfig')} | FIXED_GIT_INCLUDES
     for name in sorted(included - shipped):
         findings.append(Finding('gitconfig', Severity.WARNING, f'{COMMON_GITCONFIG} includes {name!r}, which no variant ships'))
     return findings
@@ -506,29 +536,21 @@ PARSEABLE_CONFIGS: dict[str, Callable[[str], dict[str, Any]]] = {
 
 
 def registry_paths(root: Path) -> list[Finding]:
-    """Every deployed config naming the repo registry has to name the same file.
+    """Every config in one tree that names the repo registry names the same file.
 
-    The deploy model is symlinks, so the deployed file *is* the repo file and there
-    is no templating to interpolate a path with. Each tool that reads the registry
-    therefore carries the literal, and the fleet side writes it out once per tool.
-    Repeating it is the accepted cost; this is what keeps the copies from drifting,
-    which is the failure the shared `$REPOS_JSON` variable existed to prevent and
-    could not — it was unset in every process that sourced no profile.
-
-    Two rules, both of which fail silently without one. The path may be named only
-    under `configs/trust/`, because a machine selects exactly one trust variant while
-    every other directory reaches both domains — a registry named in `configs/common/`
-    is the fleet's answer deployed to the machine that is not on the fleet. And
-    within one trust value every copy must be the same string, because they all
-    resolve on the same machine and a tool reading the odd one out just answers
-    about a different set of repos.
+    The deployed file *is* the tree's file, so each tool that reads the registry
+    carries the literal, and a tree writes it out once per tool. Repeating it is the
+    accepted cost. This keeps the copies from drifting: they all resolve on the same
+    machine, and a tool reading the odd one out answers about a different set of
+    repos. An overlay that keeps the registry elsewhere carries its own copy of each
+    such file, which replaces base's whole.
 
     Only `.toml`, `.yml` and `.yaml` are read, which is every format a tool config
     here is written in. Parsed rather than matched, so a commented-out example is
     correctly not a declaration.
     """
     findings: list[Finding] = []
-    by_trust: dict[str, dict[str, str]] = {}
+    named: dict[str, str] = {}
     for config in sorted((root / 'configs').rglob('*')):
         parse = PARSEABLE_CONFIGS.get(config.suffix)
         if parse is None or not config.is_file():
@@ -538,28 +560,11 @@ def registry_paths(root: Path) -> list[Finding]:
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, yaml.YAMLError) as unreadable:
             findings.append(Finding('registry', Severity.ERROR, f'{config.relative_to(root)} cannot be read — {unreadable}'))
             continue
-        if not declared:
-            continue
-        relative = str(config.relative_to(root))
-        axis, *within = config.relative_to(root / 'configs').parts
-        if axis != 'trust':
-            findings.append(
-                Finding(
-                    'registry',
-                    Severity.ERROR,
-                    f'{relative} names {REGISTRY_KEY} outside configs/trust/, so it deploys the same registry '
-                    f'to both trust domains; move the file into the trust variant that wants it',
-                )
-            )
-            continue
-        by_trust.setdefault(within[0], {})[relative] = str(declared)
-
-    for trust in sorted(by_trust):
-        named = by_trust[trust]
-        if len(set(named.values())) <= 1:
-            continue
+        if declared:
+            named[str(config.relative_to(root))] = str(declared)
+    if len(set(named.values())) > 1:
         disagreement = '; '.join(f'{where} says {path}' for where, path in sorted(named.items()))
-        findings.append(Finding('registry', Severity.ERROR, f'the {trust} variant names more than one registry — {disagreement}'))
+        findings.append(Finding('registry', Severity.ERROR, f'{root} names more than one registry — {disagreement}'))
     return findings
 
 
@@ -568,17 +573,15 @@ DOTFILES_CONFIG = '.config/dotfiles/config.toml'
 
 
 def remote_tables(root: Path) -> list[Finding]:
-    """Every variant of this tool's own config declares the same remote, or none does.
+    """Every copy of this tool's own config in one tree declares the same remote, or none does.
 
-    A bundle is built on one machine and collected on another, and the two are on
-    opposite sides of the trust axis — so they read different copies of this file
-    and have to arrive at one server. A copy that drifts does not fail: the upload
-    succeeds onto a shelf the other end never lists, which reads as a handoff that
-    was never built.
+    Copies within a tree differ by coordinate, and every one of them has to reach
+    the same server. A copy that drifts does not fail: the upload succeeds onto a
+    shelf the other end never lists, which reads as a handoff that was never built.
 
     Omission is checked as well as disagreement, and it is the likelier fault. One
-    variant edited and the other forgotten leaves the declared copies trivially in
-    agreement while the machine that was forgotten has no remote at all.
+    copy edited and another forgotten leaves the declared copies trivially in
+    agreement while the machine reading the forgotten one has no remote at all.
 
     The automatic flags must be stated in every copy, and only their values may
     differ. They say what each side does on its own, which is a fact about the side.
@@ -624,8 +627,8 @@ SCHEDULE_TABLE = 'schedule'
 def schedule_declared(root: Path) -> list[Finding]:
     """Every variant of this tool's own config says whether it wants the timer.
 
-    Unlike the remote, the two variants are *expected* to disagree — that is the
-    point of the key. What is checked is that each one answers, because the value
+    Unlike the remote, copies are *expected* to disagree — that is the point of
+    the key. What is checked is that each one answers, because the value
     is off when nothing says otherwise and a silent copy reads identically to a
     machine that decided. The schedule is a standing background process that calls
     out on an interval, so which machines run one should be readable from the
@@ -654,7 +657,7 @@ def schedule_declared(root: Path) -> list[Finding]:
 def network_declared(root: Path) -> list[Finding]:
     """Every variant of this tool's own config names the hosts its network blocks.
 
-    The variants disagree by design, as `schedule_declared`'s do. Each has to state
+    Copies disagree by design, as `schedule_declared`'s do. Each has to state
     a list of hostnames, because an apply routes every download by it and a silent
     copy would route everything to the network on a machine that cannot reach it.
     """

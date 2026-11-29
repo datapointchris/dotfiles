@@ -59,14 +59,13 @@ COPY --chown=testuser:testuser . /home/testuser/dotfiles/
 # Set environment for Docker test mode (skips Docker packages)
 ENV DOTFILES_DOCKER_TEST=true
 ENV HOME=/home/testuser
-# The manifest whose apt list this layer bakes in. Both e2e environments built
-# on this image declare the same one, so naming it here is not a second answer.
-ENV MACHINE=wsl-work-workstation
 WORKDIR /home/testuser/dotfiles
 
-# Configure Git to trust this directory (security check for cross-user access)
-# Must be after setting HOME so git config writes to correct location
-RUN git config --global --add safe.directory /home/testuser/dotfiles
+# The profile whose apt list this layer bakes in: a WSL desk taking every system
+# package. It leaves with the baked-in checkout below, and each e2e environment
+# writes its own profile, so this is not a second answer.
+RUN mkdir -p "$HOME/.config/dotfiles" \
+    && printf 'schema_version: 1\nmachine: wsl-work-workstation\nplatform: wsl\nsystem_packages: true\n' >"$HOME/.config/dotfiles/profile.yml"
 
 # The package install runs through the CLI, so this layer needs uv. It must not
 # survive the layer: the runtime install is what proves the bootstrap installs uv
@@ -84,8 +83,8 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/opt/build-u
 #
 # The recursive chown is not belt-and-braces. This stage runs as root with
 # HOME=/home/testuser, so everything it touches lands in the user's home owned by
-# root: `git config --global` writes .gitconfig, and the uv bootstrap creates
-# .cache, .config/uv, .local/share and .local/state. Deleting the *contents*
+# root: the uv bootstrap creates .cache, .config/uv, .local/share and
+# .local/state. Deleting the *contents*
 # above leaves those parents root-owned, and the install then dies at
 # `failed to create directory /home/testuser/.cache/uv: Permission denied` —
 # which is every test in the offline and restricted environments, at 7 seconds.
@@ -94,7 +93,7 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/opt/build-u
 # directory — another box's state, baked into every container built from this
 # image. A container then holds two `latest-*` entries, and anything reading them
 # as one gets the build's rather than its own.
-RUN rm -rf /home/testuser/dotfiles /home/testuser/.local/state/dotfiles \
+RUN rm -rf /home/testuser/dotfiles /home/testuser/.local/state/dotfiles /home/testuser/.config/dotfiles \
     && mkdir -p /home/testuser/dotfiles \
     && chown -R testuser:testuser /home/testuser
 

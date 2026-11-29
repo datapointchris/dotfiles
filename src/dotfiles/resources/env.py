@@ -110,15 +110,14 @@ class Observed:
         """Scoped to the half this repo writes, because the values below the marker are findings of their own."""
         if not self.exists:
             return '~/.env is not written yet'
-        return '~/.env above its OVERRIDES marker matches the manifest and the declared flags'
+        return '~/.env above its OVERRIDES marker matches the profile and the declared flags'
 
     @property
     def inventory(self) -> tuple[Examined, ...]:
         """Every assignment the file makes, then the required files that are there.
 
         The generated half carries its value, because that value is the answer: a
-        flag says whether a machine wants something running, and `MACHINE` names
-        the manifest everything else derives from.
+        flag says whether a machine wants something running.
 
         A required value is the exception, and it is screened by name rather than
         by which half holds it. It is machine-local precisely because the repo must
@@ -215,23 +214,19 @@ class EnvResource:
 
 
 def identity(machine, observed: Observed) -> list[Change]:
-    """What machine this is.
-
-    `MACHINE` is identity rather than configuration: it selects the manifest every
-    coordinate, package list and flag is derived from, so a machine holding the
-    wrong one is a machine converging on somebody else's declaration, not a
-    preference that drifted. That is the whole of why an override below the marker
-    is named here and stays silent in `flags` — the marker exists to let a machine
-    hold a preference of its own, and an identity is not a preference.
+    """Whether each coordinate export `~/.env` carries says what the profile resolves to.
 
     Which half disagrees decides who can repair it. A generated value that no
-    longer matches the manifest is one rewrite away and `apply` makes it. An
-    override below the marker is the last assignment in the file, so the shell
-    takes it whatever the section above says: `apply` owns only the section above,
-    so offering it as repairable buys a `check` that finds it, an `apply` that
-    reports DONE, and a machine that has not moved.
+    longer matches is one rewrite away and `apply` makes it. An override below the
+    marker is the last assignment in the file, so the shell takes it whatever the
+    section above says: `apply` owns only the section above, so offering it as
+    repairable buys a `check` that finds it, an `apply` that reports DONE, and a
+    machine that has not moved.
+
+    `MACHINE` is not among them. The session refuses while it is set at all, so
+    no run reaches this with one in the file.
     """
-    expected_values = {'MACHINE': machine.name, **envfile.coordinate_exports(machine)}
+    expected_values = envfile.coordinate_exports(machine)
 
     changes = []
     for key, expected in expected_values.items():
@@ -245,7 +240,7 @@ def identity(machine, observed: Observed) -> list[Change]:
                     key,
                     Verdict.MISSING,
                     repair=Repair.AUTOMATIC,
-                    detail=f'the manifest declares {expected}',
+                    detail=f'the profile resolves to {expected}',
                 )
             )
         elif written is not None and written != expected:
@@ -256,7 +251,7 @@ def identity(machine, observed: Observed) -> list[Change]:
                     key,
                     Verdict.STALE,
                     repair=Repair.AUTOMATIC,
-                    detail=f'the manifest declares {expected}',
+                    detail=f'the profile resolves to {expected}',
                     observed=written,
                 )
             )
@@ -268,9 +263,9 @@ def identity(machine, observed: Observed) -> list[Change]:
                     key,
                     Verdict.STALE,
                     repair=Repair.BY_HAND,
-                    detail=f'the manifest declares {expected}, and an assignment below the marker overrides it',
+                    detail=f'the profile resolves to {expected}, and an assignment below the marker overrides it',
                     observed=actual,
-                    advice=f'drop that assignment from {observed.path}, or declare {actual} in the manifest',
+                    advice=f'drop that assignment from {observed.path}, or declare {actual} in the profile',
                 )
             )
     return changes
@@ -592,7 +587,7 @@ def orphaned(machine, observed: Observed) -> list[Change]:
     # `render`. Asking the rungs directly made ownership depend on whether a shell
     # had sourced ~/.env, so the two functions disagreed by context and each undid
     # the other's write.
-    declared = {'MACHINE', *envfile.coordinate_exports(machine), *machine.flags, *exportable(machine, observed)}
+    declared = {*envfile.coordinate_exports(machine), *machine.flags, *exportable(machine, observed)}
     return [
         Change(
             NAME,

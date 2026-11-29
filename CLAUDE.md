@@ -34,11 +34,11 @@ What to run to verify a change is `tests/README.md`; the roster is `task --list-
 ## dotfiles configures machines, never fleet data
 
 A registry of repos, a roster of machines, a body of standards — these are the fleet's own data, and
-dotfiles never owns, clones, installs, locates or checks them. A nonfleet box runs this same engine
-with none of it, so an apply or a check that reaches for that data breaks there.
+dotfiles never owns, clones, installs, locates or checks them. A box with no overlay runs this same
+engine with none of it, so an apply or a check that reaches for that data breaks there.
 
-- **Permitted**: a fleet-scoped config file under `configs/trust/fleet/` naming a path.
-  `configs/trust/nonfleet/` carries the other machine's answer.
+- **Permitted**: a config file in an overlay naming a path. Base carries no fleet file at all; the
+  private overlay a profile names carries every one, and its file replaces base's at the same path.
 - **Permitted**: a program's config that calls `fleet`, such as the waybar module running `fleet
   budget now`. That program makes the call, and a box without `fleet` loses that one module, as any
   config loses what its dependency provides. `dotfiles` itself and `dotfiles check` never call it.
@@ -46,7 +46,7 @@ with none of it, so an apply or a check that reaches for that data breaks there.
   own default for a box that names none. The run log's scrub masks with the library's
   `secret-shapes.json` that way, and with `effects.SECRET_SHAPES` where nothing names it.
 - **Forbidden**: a fleet path hardcoded in `configs/common/`, `apps/common/` or `shell/common/`; a
-  manifest declaring a fleet data clone; an engine resource that clones, pulls or reports on fleet data.
+  tool set declaring a fleet data clone; an engine resource that clones, pulls or reports on fleet data.
 - **When common code needs the location**, it reads an environment variable declared in
   `install/flags.yml` below the OVERRIDES marker, the same way as `WINDOWS_USER`. No fallback default:
   a default is the hardcoding one indirection later, and it produces a wrong answer instead of a
@@ -77,14 +77,14 @@ Two call sites stay outside, each needing what `effects.run` does not give:
 | Go app | `packages.yml` `go_tools` | `providers/gotool.py` → `~/go/bin/` |
 | Script app | `apps/common/` or `apps/<axis>/<value>/` | symlinked flat to `~/.local/bin/` by `TREES` in `symlinks/core.py` |
 | Personal CLI (theme, font) | a function in `providers/custom.py` | clone to `~/.local/share/<tool>/`, symlink the bin |
-| Python tool on a package index | `packages.yml` `uv_tools`, with `index:` naming a `uv_indexes` key, **and** one profile or manifest | `providers/uvtool.py` |
-| Python tool from a private git repo | `packages.yml` `git_uv_tools` **and** one profile or manifest | `providers/uvtool.py` |
+| Python tool on a package index | `packages.yml` `uv_tools`, with `index:` naming a `uv_indexes` key, **and** one tool set or profile | `providers/uvtool.py` |
+| Python tool from a private git repo | `packages.yml` `git_uv_tools` **and** one tool set or profile | `providers/uvtool.py` |
 
-**A tool's name goes in one file: the profile every machine that wants it already takes.** A manifest
-holds only what that machine is and its own tools, and names its profiles from `install/profiles/`.
-A CLI Chris publishes goes in a `<profile>-clis` file, so `fleet-clis` reaches it too. Where no
-profile fits the machines that want it, the boundary moves. `dotfiles machines check` refuses a name
-two files declare. `docs/architecture/index.md` holds why.
+**A tool's name goes in one file: the tool set every machine that wants it already takes.** A
+box's `~/.config/dotfiles/profile.yml` holds only what that box is and its own tools, and names its
+tool sets from `install/tool-sets/`. A CLI Chris publishes goes in a `<tool-set>-clis` file. Where no
+tool set fits the machines that want it, the boundary moves. `dotfiles tool-sets check` refuses a
+name two files declare. `docs/architecture/index.md` holds why.
 
 An app that is part of the CLI's own surface becomes a module in `src/dotfiles/` with a
 `[project.scripts]` entry; a standalone tool stays in `apps/`.
@@ -128,12 +128,21 @@ in. Never navigate with `$(cd "$(dirname ...)/../.." && pwd)`.
 
 ## The coordinate model
 
-**`MACHINE` is the one hand-chosen value.** It selects a manifest, and the manifest places the machine
-on the six axes in `src/dotfiles/coordinates.py`. Nothing is detected, because a guess cannot tell a
-fleet network from a nonfleet one, or a workstation from a server. Never enumerate the coordinate
-directories in prose — `eza -1 -D configs apps shell` lists the ones that exist. A manifest names a
-`platform:` bundle or declares `coordinates:` directly, never both. Why the fused `PLATFORM` string
-was split, and why a `MACHINE_ROLE` axis was tried and removed: `docs/architecture/index.md`.
+**A box's profile is the one hand-written declaration.** `~/.config/dotfiles/profile.yml` names the
+machine, places it on the four axes in `src/dotfiles/coordinates.py` (package manager, OS family,
+display stack, virtualization), and lists the overlays it stacks over base. `dotfiles profile init`
+writes one and `schemas/profile.schema.json` is its contract. Nothing is detected, because a guess
+cannot tell a managed network from a personal one. A profile names a `platform:` bundle or writes
+the four axes out, and both select the same directories. Never enumerate the coordinate directories
+in prose — `eza -1 -D configs apps shell` lists the ones that exist. A session refuses while
+`MACHINE` is still set, and prints the step that ends it. Why trust and capacity are not
+axes: `docs/architecture/index.md`.
+
+**An overlay is another tree of `configs/`, `apps/`, `shell/` and `install/` rows, stacked over
+base.** Each apply snapshots base and every overlay into a generation under
+`~/.local/share/dotfiles/generations/`, and `~` links through the newest. Across trees, a higher
+overlay's file replaces a lower one's at the same deployed path, and `dotfiles plan` names each
+replacement. `dotfiles symlinks apply --generation <n>` switches `~` back to a kept generation.
 
 `shell/` is the one tree that keeps `<axis>/<value>/` in its deployed path under `~/.local/shell/`,
 so a sourced file says which coordinate asked for it. `configs/` and `apps/` deploy flat.
@@ -154,7 +163,7 @@ between an apply and the restore step. A generic mechanism belongs in its coordi
 naming one organization's hosts, and any workaround only that network forces, go in the local file.
 
 **A feature flag** in `install/flags.yml` is for code that is present and cheap, where the only
-question is whether this machine wants it. Expensive payload stays a manifest tool list. Config a
+question is whether this machine wants it. Expensive payload stays a tool set or profile list. Config a
 program finds by path and cannot branch on (hyprland, waybar, ghostty) stays a coordinate variant.
 
 **This repo does not use `stow`.** After adding, removing or renaming anything under `configs/`,
@@ -229,7 +238,7 @@ employer, no employer VPN or network, and no incident at work that prompted the 
 
 **A doc earns its lines by explaining what the code cannot state** — a decision, a rejected
 alternative, a non-obvious constraint, a measured tradeoff. Never write a list a command produces:
-`task --list-all`, `dotfiles packages list --source <x>`, `eza -1 install/manifests/`, `<tool> --help`. If
+`task --list-all`, `dotfiles packages list --source <x>`, `eza -1 install/tool-sets/`, `<tool> --help`. If
 `--help` would regenerate a section correctly, delete it. `docker.md`, `tmux-sessions.md` and
 `custom-installers.md` are the models; nothing in them changes when code changes.
 `docs/development/docs-audit.md` is the dated baseline — add to it, never edit it.

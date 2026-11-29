@@ -1,22 +1,23 @@
-"""The six axes a machine actually varies along, and the labels that bundle them.
+"""The four axes a machine varies along, and the labels that bundle them.
 
 A machine reaches its point either way: through a `PLATFORM_BUNDLES` label, or by
-naming its six coordinates directly in the manifest. The labels are not a roster
-of the fleet — they are the shorthands that happen to have earned a name.
-
+naming its four axes directly in its profile. The labels are not a roster of the
+fleet — they are the shorthands that happen to have earned a name.
 
 `PLATFORM` is not an axis. It is a *fused point* — package manager, OS family,
-display stack, host and capacity collapsed into one string — which is why
-Arch-on-WSL is inexpressible: it needs pacman from `archlinux` and the WSL host
-from `wsl`, and no single string carries both. A Ubuntu desktop is the same
-problem from the other side, costing a third apt installer and 19 duplicated
-Wayland files despite every one of its coordinates already existing.
+display stack and virtualization collapsed into one string — which is why
+Arch-on-WSL is inexpressible: it needs pacman from `archlinux` and WSL from `wsl`,
+and no single string carries both.
 
-The label survives the split. `archlinux` stays a legal thing for a manifest to
+The label survives the split. `archlinux` stays a legal thing for a profile to
 declare and means exactly one row of `PLATFORM_BUNDLES` — Bazel's correction,
 which kept the platform name as a convenience bundle over the constraint tuple.
 What changes is that code asking *one* coordinate stops having to ask for the
 whole point.
+
+Neither network trust nor capacity is an axis. What a trusted network selects
+lives in an overlay that the box's profile names, and every box with a profile is
+a workstation.
 """
 
 from __future__ import annotations
@@ -48,31 +49,11 @@ class DisplayStack(enum.StrEnum):
     NONE = 'none'
 
 
-class Host(enum.StrEnum):
-    NATIVE = 'native'
-    WSL = 'wsl'
-
-
 class Virtualization(enum.StrEnum):
-    """Whether the OS runs inside another, in `systemd-detect-virt`'s words: a profile's name for the `host` axis."""
+    """Whether the OS runs inside another, in `systemd-detect-virt`'s words. The fleet uses "host" for a machine."""
 
     NONE = 'none'
     WSL = 'wsl'
-
-
-HOST_OF_VIRTUALIZATION = {Virtualization.NONE: Host.NATIVE, Virtualization.WSL: Host.WSL}
-
-VIRTUALIZATION_OF_HOST = {host: virtualization for virtualization, host in HOST_OF_VIRTUALIZATION.items()}
-
-
-class NetworkTrust(enum.StrEnum):
-    FLEET = 'fleet'
-    NONFLEET = 'nonfleet'
-
-
-class Capacity(enum.StrEnum):
-    WORKSTATION = 'workstation'
-    SERVER = 'server'
 
 
 INSTALLER_FAMILIES: dict[PackageManager, tuple[str, ...]] = {
@@ -101,9 +82,7 @@ class Coordinates:
     package_manager: PackageManager
     os_family: OSFamily
     display_stack: DisplayStack
-    host: Host
-    network_trust: NetworkTrust
-    capacity: Capacity
+    virtualization: Virtualization
 
     @property
     def installers(self) -> tuple[str, ...]:
@@ -132,10 +111,8 @@ class Coordinates:
 def incoherent(point: Coordinates) -> tuple[str, ...]:
     """Combinations no machine can be, each with the reason it cannot.
 
-    Six independent axes is what makes a fifth machine cheap; it is also what
-    lets a manifest name a point that does not exist. `platform:` could not — it
-    was four hand-written tuples — so nothing has ever had to check this, and a
-    manifest declaring `coordinates:` directly is new surface.
+    Independent axes are what make a fifth machine cheap; they are also what
+    let a profile name a point that does not exist, which a bundle's name cannot.
 
     Deliberately only the combinations that are *impossible*, not the ones that
     are merely unused. Homebrew on Linux is a real thing nobody here runs, and
@@ -154,15 +131,15 @@ def incoherent(point: Coordinates) -> tuple[str, ...]:
     if point.os_family is OSFamily.DARWIN:
         if point.package_manager is not PackageManager.BREW:
             problems.append(f'{point.package_manager} is not a macOS package manager')
-        if point.host is Host.WSL:
-            problems.append('wsl hosts Linux; there is no macOS inside it')
+        if point.virtualization is Virtualization.WSL:
+            problems.append('wsl runs Linux; there is no macOS inside it')
         if point.display_stack is DisplayStack.WAYLAND:
             problems.append('wayland is a Linux display stack; macOS draws on aqua')
     if point.os_family is OSFamily.WINDOWS:
         if point.package_manager is not PackageManager.WINGET:
             problems.append(f'{point.package_manager} is a Unix package manager')
-        if point.host is Host.WSL:
-            problems.append('wsl hosts Linux, and Windows is what it runs inside')
+        if point.virtualization is Virtualization.WSL:
+            problems.append('wsl runs Linux, and Windows is what it runs inside')
         if point.display_stack is DisplayStack.WAYLAND:
             problems.append('wayland is a Linux display stack; Windows draws through the Desktop Window Manager')
     if point.package_manager is PackageManager.WINGET and point.os_family is not OSFamily.WINDOWS:
@@ -173,31 +150,28 @@ def incoherent(point: Coordinates) -> tuple[str, ...]:
 
 
 PLATFORM_BUNDLES: dict[str, Coordinates] = {
-    'macos': Coordinates(PackageManager.BREW, OSFamily.DARWIN, DisplayStack.AQUA, Host.NATIVE, NetworkTrust.FLEET, Capacity.WORKSTATION),
-    'archlinux': Coordinates(
-        PackageManager.PACMAN, OSFamily.LINUX, DisplayStack.WAYLAND, Host.NATIVE, NetworkTrust.FLEET, Capacity.WORKSTATION
-    ),
-    'wsl': Coordinates(PackageManager.APT, OSFamily.LINUX, DisplayStack.NONE, Host.WSL, NetworkTrust.NONFLEET, Capacity.WORKSTATION),
-    'linux': Coordinates(PackageManager.APT, OSFamily.LINUX, DisplayStack.NONE, Host.NATIVE, NetworkTrust.FLEET, Capacity.SERVER),
+    'macos': Coordinates(PackageManager.BREW, OSFamily.DARWIN, DisplayStack.AQUA, Virtualization.NONE),
+    'archlinux': Coordinates(PackageManager.PACMAN, OSFamily.LINUX, DisplayStack.WAYLAND, Virtualization.NONE),
+    'wsl': Coordinates(PackageManager.APT, OSFamily.LINUX, DisplayStack.NONE, Virtualization.WSL),
+    'linux': Coordinates(PackageManager.APT, OSFamily.LINUX, DisplayStack.NONE, Virtualization.NONE),
 }
 """The four platform strings, written out as the tuples they always were.
 
-A manifest resolves through this table or declares `coordinates:` directly —
-never both, because two spellings of the same fact is the drift this exists to
-end.
+A profile's `platform:` holds one of these names or the four axes written out,
+and both select the same directories.
 """
 
 
 def platform_label(declared: Coordinates) -> str:
     """Which label these coordinates carry.
 
-    Keyed on the package manager, with apt split by host, which is the whole of
+    Keyed on the package manager, with apt split by virtualization, which is the whole of
     what the labels distinguish. It selects nothing that deploys: a label is
     printed in a run's header and matched by a `platform:` narrowing.
 
     The only answer to the question, and `Machine.platform_label` reads it here
-    rather than storing one — a stored label is whatever the manifest spelled, and
-    a manifest declaring `coordinates:` spells nothing. Deriving also answers where
+    rather than storing one — a stored label is whatever the profile spelled, and
+    a profile writing its axes out spells nothing. Deriving also answers where
     no single label exists to store: Arch-on-WSL lands on the pacman answer,
     because the tuple carries both facts while a fused string has no row for the
     combination.
@@ -214,16 +188,14 @@ def platform_label(declared: Coordinates) -> str:
         return 'archlinux'
     if declared.package_manager is PackageManager.WINGET:
         return 'windows'
-    return 'wsl' if declared.host is Host.WSL else 'linux'
+    return 'wsl' if declared.virtualization is Virtualization.WSL else 'linux'
 
 
 AXIS_TYPES: dict[str, type[enum.StrEnum]] = {
     'package_manager': PackageManager,
     'os_family': OSFamily,
     'display_stack': DisplayStack,
-    'host': Host,
-    'network_trust': NetworkTrust,
-    'capacity': Capacity,
+    'virtualization': Virtualization,
 }
 """Named rather than read off `Coordinates.__annotations__`, which
 `from __future__ import annotations` leaves as strings to be resolved by name."""
@@ -234,16 +206,14 @@ AXIS_DIRS: dict[str, str] = {
     'package_manager': 'pkg',
     'os_family': 'os',
     'display_stack': 'display',
-    'host': 'host',
-    'network_trust': 'trust',
-    'capacity': 'capacity',
+    'virtualization': 'virtualization',
 }
 """What each axis is called when it names a directory in `configs/`, `shell/`
 and `apps/`.
 
 Short rather than the field name, because these appear in every deployed path
 and `package_manager/pacman/.config/…` reads worse than `pkg/pacman/…` for no
-extra information. The mapping is a design constant — six axes, fixed — so it is
+extra information. The mapping is a design constant — four axes, fixed — so it is
 written once here and read everywhere else.
 """
 
@@ -264,8 +234,8 @@ def directory_names() -> frozenset[str]:
 class Arch(enum.StrEnum):
     """The CPU, which is measured and never declared.
 
-    Deliberately **not** a seventh entry in `Coordinates`. That tuple is what a
-    manifest says a machine is, and no manifest says what processor it runs on —
+    Deliberately **not** a fifth entry in `Coordinates`. That tuple is what a
+    profile says a machine is, and no profile says what processor it runs on —
     the CPU is a fact about the box, in the same family as `Detected` below.
     Release assets are the only thing that needs it, and they need it paired with
     the OS, which is what `Target` is.
@@ -299,11 +269,10 @@ class Target:
 def target_for(declared: Coordinates) -> Target:
     """What this machine's release assets are named for.
 
-    The OS is taken from the manifest and the CPU is measured, which is the split
-    the two halves are: a fresh machine has no `~/.env` to read its platform from
-    and detecting it instead is how a wsl manifest once deployed the linux shell
-    layer for a whole install — while no manifest anywhere says what processor
-    a box has.
+    The OS is taken from the profile and the CPU is measured, which is the split
+    the two halves are: detecting the OS instead is how a wsl declaration once
+    deployed the linux shell layer for a whole install, while no profile says what
+    processor a box has.
     """
     return Target(declared.os_family, detect_arch())
 
@@ -324,14 +293,12 @@ class Detected:
     """The three coordinates the box can answer about itself.
 
     Declare what cannot be detected, detect the rest. `display_stack` is knowable
-    only at runtime — `$WAYLAND_DISPLAY` exists after an install, not during one —
-    and `capacity` and `network_trust` are intentions that nothing on the machine
-    knows.
+    only at runtime — `$WAYLAND_DISPLAY` exists after an install, not during one.
     """
 
     os_family: OSFamily
     package_manager: PackageManager | None
-    host: Host
+    virtualization: Virtualization
 
 
 def detect(root: Path = Path('/')) -> Detected:
@@ -341,7 +308,7 @@ def detect(root: Path = Path('/')) -> Detected:
     them at a fixture is the whole seam and nothing in this module is patched.
     """
     family = os_family()
-    return Detected(os_family=family, package_manager=package_manager(family), host=host(root))
+    return Detected(os_family=family, package_manager=package_manager(family), virtualization=virtualization(root))
 
 
 def os_family() -> OSFamily:
@@ -361,8 +328,8 @@ def os_family() -> OSFamily:
 
     Reading only `Windows` is the failure worth naming, because the fallthrough is
     Linux rather than unknown: `disagreements` would tell such a machine that its
-    manifest declares windows while the machine is linux, on every run, and the
-    advice would be to fix the manifest.
+    profile declares windows while the machine is linux, on every run, and the
+    advice would be to fix the profile.
     """
     system = platform.system()
     if system == 'Darwin':
@@ -390,34 +357,33 @@ def package_manager(family: OSFamily) -> PackageManager | None:
     return None
 
 
-def host(root: Path) -> Host:
+def virtualization(root: Path) -> Virtualization:
     """WSL, by the two signals that survive a container and a systemd unit.
 
     `$WSL_DISTRO_NAME` is absent under any process WSL did not start, which is
     why `/proc/version` is read as well rather than instead.
     """
     if os.environ.get('WSL_DISTRO_NAME'):
-        return Host.WSL
+        return Virtualization.WSL
     version = root / 'proc' / 'version'
     if version.is_file() and 'microsoft' in version.read_text().lower():
-        return Host.WSL
-    return Host.NATIVE
+        return Virtualization.WSL
+    return Virtualization.NONE
 
 
 def disagreements(declared: Coordinates, detected: Detected) -> list[str]:
-    """Where the manifest and the machine disagree on something measurable.
+    """Where the profile and the machine disagree on something measurable.
 
-    The declaration always wins — a fresh machine has no `~/.env` and detecting
-    the platform instead is how a wsl manifest once deployed the linux shell
-    layer for a whole install. But a mismatch is worth *reporting*, which
-    nothing does today: a manifest saying pacman on an apt box currently installs
+    The declaration always wins — detecting the platform instead is how a wsl
+    declaration once deployed the linux shell layer for a whole install. But a
+    mismatch is worth *reporting*: a profile saying pacman on an apt box installs
     nothing and says nothing.
     """
     found = []
     if declared.os_family is not detected.os_family:
-        found.append(f'manifest declares {declared.os_family}, this machine is {detected.os_family}')
+        found.append(f'profile declares {declared.os_family}, this machine is {detected.os_family}')
     if detected.package_manager is not None and declared.package_manager is not detected.package_manager:
-        found.append(f'manifest declares {declared.package_manager}, this machine has {detected.package_manager}')
-    if declared.host is not detected.host:
-        found.append(f'manifest declares host {declared.host}, this machine is {detected.host}')
+        found.append(f'profile declares {declared.package_manager}, this machine has {detected.package_manager}')
+    if declared.virtualization is not detected.virtualization:
+        found.append(f'profile declares virtualization {declared.virtualization}, this machine is {detected.virtualization}')
     return found

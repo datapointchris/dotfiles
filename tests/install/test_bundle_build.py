@@ -47,7 +47,9 @@ from typer.testing import CliRunner
 from dotfiles import crates_io
 from dotfiles import create_bundle
 from dotfiles import github_release
+from dotfiles import installed_engine
 from dotfiles import paths
+from dotfiles import profile as profiles
 from dotfiles import status as status_document
 from dotfiles.coordinates import Arch
 from dotfiles.coordinates import OSFamily
@@ -186,8 +188,9 @@ PACKAGES: dict[str, Any] = {
     ],
 }
 
-MANIFESTS: dict[str, dict[str, Any]] = {
+PROFILES: dict[str, dict[str, Any]] = {
     MACHINE: {
+        'schema_version': 1,
         'machine': MACHINE,
         'platform': 'linux',
         'github_releases': ['lazygit', 'fzf'],
@@ -196,15 +199,9 @@ MANIFESTS: dict[str, dict[str, Any]] = {
         'custom_installers': ['theme', 'vendor-cli', 'awscli'],
     },
     WINDOWS_MACHINE: {
+        'schema_version': 1,
         'machine': WINDOWS_MACHINE,
-        'coordinates': {
-            'package_manager': 'winget',
-            'os_family': 'windows',
-            'display_stack': 'none',
-            'host': 'native',
-            'network_trust': 'nonfleet',
-            'capacity': 'workstation',
-        },
+        'platform': {'package_manager': 'winget', 'os_family': 'windows', 'display_stack': 'none', 'virtualization': 'none'},
         'winget_packages': ['jq', 'ripgrep'],
     },
 }
@@ -458,37 +455,46 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> Upstream:
     return fake
 
 
+ADDS_ENGINE_AND_BASE = create_bundle.add_engine_and_base
+"""The real step, which the `declaration` fixture holds back and one case puts back."""
+
+
 @pytest.fixture(autouse=True)
 def declaration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A synthetic `install/` tree, and the three constants that resolve one.
+    """A synthetic `install/` tree, the two constants that resolve one, and each box's profile.
 
     Autouse because every test in this file builds a bundle and a bundle needs a
     declaration to build from. Without it a run reads this checkout's real
-    manifests and refuses on the synthetic machine name.
+    catalog.
 
-    Three, because they are three separate module constants and the build reads
-    all of them: `catalog.load` opens `PACKAGES_FILE`, `machines.load` walks from
-    `INSTALL_DIR`, and `machines.names` lists `MANIFESTS_DIR`. `REPO_ROOT` and
-    `PYPROJECT_FILE` are deliberately left pointing at this checkout — see the
-    module docstring on `declared_closure`.
+    Two, because they are two separate module constants and the build reads both:
+    `catalog.load` opens `PACKAGES_FILE`, and the build walks from `INSTALL_DIR`.
+    `REPO_ROOT` and `PYPROJECT_FILE` are deliberately left pointing at this
+    checkout — see the module docstring on `declared_closure`.
+
+    Each profile is written to the working directory, which the fixture enters, so
+    a case names one as `--profile box.yml`. A bundle carries the engine's wheel
+    and the base beside it, and building that wheel is a real `uv build` of this
+    checkout, so `add_engine_and_base` is held back here and run in its own case.
 
     **`$DOTFILES_DIR` cannot express that split**, which is why this is patched
-    where `derivations.rerun` serves everywhere else. One variable decides all five,
-    so pointing it at the synthetic tree moves `REPO_ROOT` with the other three
+    where `derivations.rerun` serves everywhere else. One variable decides all four,
+    so pointing it at the synthetic tree moves `REPO_ROOT` with the other two
     and `uv export` runs where there is no `pyproject.toml`. The whole file fails
     on `could not read the dependency closure from uv`, because this fixture is
     autouse.
     """
     install = tmp_path / 'repo' / 'install'
-    (install / 'manifests').mkdir(parents=True)
+    install.mkdir(parents=True)
     (install / 'packages.yml').write_text(yaml.safe_dump(PACKAGES, sort_keys=False))
     (install / 'flags.yml').write_text('')
-    for name, declared in MANIFESTS.items():
-        (install / 'manifests' / f'{name}.yml').write_text(yaml.safe_dump(declared, sort_keys=False))
+    for name, declared in PROFILES.items():
+        (tmp_path / f'{name}.yml').write_text(yaml.safe_dump(declared, sort_keys=False))
+    monkeypatch.chdir(tmp_path)
 
     monkeypatch.setattr(paths, 'INSTALL_DIR', install)
-    monkeypatch.setattr(paths, 'MANIFESTS_DIR', install / 'manifests')
     monkeypatch.setattr(paths, 'PACKAGES_FILE', install / 'packages.yml')
+    monkeypatch.setattr(create_bundle, 'add_engine_and_base', lambda _bundle: None)
 
     # uv's pin is read from the hook rev, so it must name the release `stock` publishes.
     hooks = tmp_path / 'repo' / '.pre-commit-config.yaml'
@@ -577,7 +583,12 @@ def build(*, machine: str = MACHINE, arch: str = 'x86_64', use_cache: bool = Fal
     value. `test_a_refused_build_exits_issue_and_prints_no_path` is what holds the
     boundary to that translation, once, so nothing below has to restate it.
     """
-    return create_bundle.build(machine, arch, use_cache=use_cache, against=against)
+    return create_bundle.build(profile_of(machine), arch, use_cache=use_cache, against=against)
+
+
+def profile_of(machine: str) -> profiles.Profile:
+    """The profile the `declaration` fixture wrote for this box."""
+    return profiles.load(Path(f'{machine}.yml').resolve())
 
 
 def status_reporting(path: Path, machine: str = MACHINE, **installed: str) -> Path:
@@ -616,7 +627,7 @@ def age(directory: Path, days: int) -> None:
 
 
 def redeclare(
-    install: Path, *, packages: dict[str, Any] | None = None, manifest: dict[str, Any] | None = None, machine: str = MACHINE
+    install: Path, *, packages: dict[str, Any] | None = None, profile: dict[str, Any] | None = None, machine: str = MACHINE
 ) -> None:
     """Replace a declaration file wholesale, which is what a declaration is.
 
@@ -625,17 +636,17 @@ def redeclare(
     """
     if packages is not None:
         (install / 'packages.yml').write_text(yaml.safe_dump(packages, sort_keys=False))
-    if manifest is not None:
-        (install / 'manifests' / f'{machine}.yml').write_text(yaml.safe_dump(manifest, sort_keys=False))
+    if profile is not None:
+        (install.parent.parent / f'{machine}.yml').write_text(yaml.safe_dump(profile, sort_keys=False))
 
 
-def unparseable_manifest(_upstream: Upstream, install: Path) -> None:
-    redeclare(install, manifest={**MANIFESTS[MACHINE], 'platform': 'atlantis'})
+def a_profile_naming_a_missing_tool_set(_upstream: Upstream, install: Path) -> None:
+    redeclare(install, profile={**PROFILES[MACHINE], 'tool_sets': ['atlantis']})
 
 
 def release_with_no_asset_function(_upstream: Upstream, install: Path) -> None:
     packages = {**PACKAGES, 'github_releases': [*PACKAGES['github_releases'], {'name': 'nosuchtool', 'repo': 'owner/nosuchtool'}]}
-    redeclare(install, packages=packages, manifest={**MANIFESTS[MACHINE], 'github_releases': ['lazygit', 'fzf', 'nosuchtool']})
+    redeclare(install, packages=packages, profile={**PROFILES[MACHINE], 'github_releases': ['lazygit', 'fzf', 'nosuchtool']})
 
 
 def a_pin_nothing_published(_upstream: Upstream, install: Path) -> None:
@@ -694,7 +705,7 @@ class Broken:
 
 
 FATAL = (
-    Broken('a manifest that will not parse', unparseable_manifest, 'atlantis'),
+    Broken('a profile naming a tool set no tree declares', a_profile_naming_a_missing_tool_set, 'atlantis'),
     Broken('a uv archive without uv in it', a_uv_archive_without_uv_in_it, 'no uv binary'),
 )
 """States no bundle can be built from: the build raises and `archive_dir` stays empty."""
@@ -742,7 +753,7 @@ UNSTAGEABLE = (
 
 
 def test_every_declared_section_is_staged_into_one_archive(upstream: Upstream, cache: Path) -> None:
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
     assert built.archive is not None and built.archive.is_file()
@@ -755,11 +766,29 @@ def test_every_declared_section_is_staged_into_one_archive(upstream: Upstream, c
     assert [name for category, name, *_ in built.rows if category == 'wheel'], 'the wheelhouse is what the bootstrap installs from'
 
 
+def test_the_bundle_carries_the_engine_and_the_base_it_was_built_from(
+    upstream: Upstream, cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A box that takes its bundles runs that wheel over that base, so the two name one commit."""
+    monkeypatch.setattr(create_bundle, 'add_engine_and_base', ADDS_ENGINE_AND_BASE)
+
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
+
+    assert built.exit_code == ExitCode.CONVERGED, built.stderr
+    names = built.names()
+    wheels = [name for name in names if name.startswith(f'{create_bundle.ARCHIVE_MEMBER}/engine/dotfiles-') and name.endswith('.whl')]
+    assert len(wheels) == 1
+    commit = built.staged(f'base/{installed_engine.BASE_STAMP}').decode().strip()
+    with zipfile.ZipFile(io.BytesIO(built.staged(wheels[0].removeprefix(f'{create_bundle.ARCHIVE_MEMBER}/')))) as wheel:
+        assert wheel.read(f'dotfiles/{installed_engine.STAMP}').decode().strip() == commit
+    assert f'{create_bundle.ARCHIVE_MEMBER}/base/src/dotfiles/{installed_engine.STAMP}' not in names
+
+
 def test_a_crate_shipping_a_zip_is_recorded_under_the_tarball_it_was_repacked_as(upstream: Upstream, cache: Path) -> None:
     """So `install_from_cache` on the target needs no zip handling at all. The
     row has to name the file that is really there, or the offline install goes
     looking for the zip this consumed."""
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     staged = {name: filename for category, name, _version, filename in built.rows if category == 'cargo'}
     assert staged['fnm'] == f'fnm_{FNM_TAG.lstrip("v")}_{cargo.triple(LINUX)}.tar.gz'
@@ -771,7 +800,7 @@ def test_a_script_whose_repo_nothing_names_records_no_version_rather_than_a_word
     """`latest` stood here, and `ghrelease.bundle_version` hands whatever it
     finds to a tag comparison — so offline the row read as a release nobody
     published. Absent is the honest answer, and it reads back as None."""
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     scripts = {name: version for category, name, version, _filename in built.rows if category == 'script'}
     assert scripts['vendor-cli'] == ''
@@ -782,7 +811,7 @@ def test_an_installer_that_never_opted_in_is_neither_staged_nor_asked_for_a_vers
     """`bundle_install_script` is the opt-in, and an entry without it must not
     be asked for a version either — a declared repo publishing no release
     would fail a build over a script nobody staged."""
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert 'awscli' not in [name for category, name, *_ in built.rows if category == 'script']
 
@@ -792,7 +821,7 @@ def test_the_go_binary_is_extracted_from_its_release_archive_rather_than_staged_
     that staged the tarball under the binary's name would satisfy every count
     and install nothing that runs — on the one machine with no way to find out
     why."""
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.staged('go-binaries/task') == b'TASK'
     assert built.staged('go-binaries/cheat') == b'CHEAT', 'the other shape a Go release ships is a lone gzipped binary'
@@ -801,7 +830,7 @@ def test_the_go_binary_is_extracted_from_its_release_archive_rather_than_staged_
 
 
 def test_the_uv_binary_is_unpacked_because_the_bootstrap_copies_it_onto_path(upstream: Upstream, cache: Path) -> None:
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.staged('bin/uv') == b'UV'
 
@@ -815,7 +844,7 @@ def test_a_wheel_for_another_platform_is_left_behind_and_the_portable_one_is_not
     name, version = create_bundle.declared_closure()[0]
     upstream.platform_wheels.add(name)
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     carried = {filename for category, staged, _version, filename in built.rows if category == 'wheel' and staged == name}
     assert carried == {f'{name}-{version}-py3-none-any.whl', f'{name}-{version}-py3-none-manylinux_2_17_x86_64.whl'}
@@ -830,7 +859,7 @@ def test_every_release_asset_carries_the_digest_upstream_published_for_it(upstre
     Every digest `checksums.txt` carries has to be right, which is what this
     asserts. Which assets get a row is the sibling below.
     """
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     recorded = built.checksums
     assert recorded, 'an empty checksums.txt makes every GitHub release install fail on a missing checksum'
@@ -861,7 +890,7 @@ def test_a_go_or_cargo_asset_is_checked_on_the_side_that_can_still_ask_upstream(
     upstream.publish(CHEAT_REPO, CHEAT_TAG, {'cheat.gz': gzipped(b'CHEAT')}, checksums=False)
     upstream.publish(FNM_REPO, FNM_TAG, {'fnm.zip': zipped('fnm', b'FNM')}, checksums=False)
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     recorded = built.checksums
     published = upstream.assets[(RIPGREP_REPO, RIPGREP_TAG)]
@@ -899,7 +928,7 @@ def test_only_a_digest_actually_checked_against_upstream_is_recorded(
     lazygit = asset_named('lazygit')
     upstream.publish(LAZYGIT_REPO, LAZYGIT_TAG, {lazygit: tarball('lazygit', b'LAZYGIT')}, **publishing)
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
     assert (lazygit in built.checksums) is recorded
@@ -915,7 +944,7 @@ def test_the_archive_lands_in_the_bundle_cache_and_not_beside_the_checkout(
     never swept while `prune` printed a count."""
     monkeypatch.chdir(tmp_path)
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.archive is not None
     assert built.archive.parent == paths.archive_dir()
@@ -927,7 +956,7 @@ def test_the_archive_lands_in_the_bundle_cache_and_not_beside_the_checkout(
 def test_the_archive_holds_one_top_level_directory(upstream: Upstream, cache: Path) -> None:
     """Both stagers find the member by its `manifest.txt`, so what matters is
     that there is exactly one thing to find."""
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert {name.split('/')[0] for name in built.names()} == {create_bundle.ARCHIVE_MEMBER}
 
@@ -937,7 +966,7 @@ def test_a_windows_machine_gets_the_zip_archive_and_the_exe_suffix(upstream: Ups
     without its suffix is a file Windows declines to execute — so both are
     facts about the asset rather than decoration. `install.sh` derives the same
     name from `uname -s` and copies `bin/uv.exe` onto PATH."""
-    built = run('--machine', WINDOWS_MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{WINDOWS_MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
     staged = {(category, name): (version, filename) for category, name, version, filename in built.rows}
@@ -951,7 +980,7 @@ def test_the_name_carries_the_manifest_and_the_platform_the_build_was_asked_for(
     """The OS is read off the manifest and only the CPU is passed in. Taking
     both from the caller let a linux manifest asked for with a darwin target
     build a tarball of the wrong binaries without saying so."""
-    built = run('--machine', MACHINE, '--arch', 'arm64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'arm64')
 
     assert built.archive is not None
     assert re.fullmatch(rf'dotfiles-offline-v\d{{8}}T\d{{6}}Z-{MACHINE}-linux-arm64\.tar\.gz', built.archive.name)
@@ -975,7 +1004,7 @@ def test_the_name_carries_the_manifest_and_the_platform_the_build_was_asked_for(
 def test_an_arch_the_tool_does_not_support_is_a_usage_error_before_anything_is_fetched(upstream: Upstream, cache: Path) -> None:
     """Refused by the `Arch` annotation at the boundary rather than inside the
     build, which is why the check inside `build` needs its own case below."""
-    result = CliRunner().invoke(app, ['bundle', 'create', '--no-input', '--machine', MACHINE, '--arch', 'sparc64'])
+    result = CliRunner().invoke(app, ['bundle', 'create', '--no-input', '--profile', f'{MACHINE}.yml', '--arch', 'sparc64'])
 
     assert result.exit_code == ExitCode.USAGE
     assert upstream.fetched == []
@@ -999,15 +1028,15 @@ def test_a_refused_build_exits_issue_and_prints_no_path(upstream: Upstream, cach
     name, _ = create_bundle.declared_closure()[0]
     upstream.sdist_only.add(name)
 
-    ran = run('--machine', MACHINE, '--arch', 'x86_64')
+    ran = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert ran.exit_code == ExitCode.ISSUE
     assert ran.stdout.strip() == ''
     assert not list(paths.archive_dir().glob('*.tar.gz'))
 
 
-def test_a_machine_with_no_manifest_is_named_rather_than_built_for(upstream: Upstream, cache: Path) -> None:
-    result = CliRunner().invoke(app, ['bundle', 'create', '--no-input', '--machine', 'nowhere', '--arch', 'x86_64'])
+def test_a_profile_that_is_not_there_is_named_rather_than_built_for(upstream: Upstream, cache: Path) -> None:
+    result = CliRunner().invoke(app, ['bundle', 'create', '--no-input', '--profile', 'nowhere.yml', '--arch', 'x86_64'])
 
     assert result.exit_code == ExitCode.USAGE
     assert upstream.fetched == []
@@ -1085,7 +1114,7 @@ def test_a_build_that_stages_none_of_what_was_asked_writes_no_bundle(upstream: U
     upstream.releases.pop(TASK_REPO)
 
     with pytest.raises(create_bundle.BundleError, match='nothing asked for could be staged.*go-task'):
-        create_bundle.build(MACHINE, 'x86_64', use_cache=False, entries=('go-task',))
+        create_bundle.build(profile_of(MACHINE), 'x86_64', use_cache=False, entries=('go-task',))
 
     assert not list(paths.archive_dir().glob('*.tar.gz'))
 
@@ -1096,7 +1125,7 @@ def test_a_transient_failure_is_retried_rather_than_ending_the_build(upstream: U
     url = f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz'
     upstream.flaky[url] = create_bundle.DOWNLOAD_ATTEMPTS - 1
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
     assert upstream.fetched.count(url) == create_bundle.DOWNLOAD_ATTEMPTS
@@ -1161,7 +1190,7 @@ def test_a_tool_the_target_already_has_is_neither_downloaded_nor_recorded_as_car
     """
     report = status_reporting(tmp_path / 'box.json', machine=machine, **{address: reported})
 
-    built = run('--machine', machine, '--arch', 'x86_64', '--against', str(report))
+    built = run('--profile', f'{machine}.yml', '--arch', 'x86_64', '--against', str(report))
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
     assert built.described['current'] == dict([measured])
@@ -1181,7 +1210,7 @@ def test_a_tool_that_owes_a_companion_is_carried_even_where_the_target_has_it(up
     — the binary is not in the bundle either."""
     report = status_reporting(tmp_path / 'box.json', **{'ghrelease/fzf': '0.55.0'})
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64', '--against', str(report))
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--against', str(report))
 
     assert [name for category, name, *_ in built.rows if category in ('binary', 'extra')] == ['fzf', 'fzf-tmux', 'lazygit']
     assert built.described['current'] == {}, 'a carried tool is never also recorded as measured'
@@ -1190,7 +1219,7 @@ def test_a_tool_that_owes_a_companion_is_carried_even_where_the_target_has_it(up
 def test_the_archive_says_sparse_in_its_own_name_before_anything_is_unpacked(upstream: Upstream, cache: Path, tmp_path: Path) -> None:
     report = status_reporting(tmp_path / 'box.json', **{'ghrelease/lazygit': '0.45.0'})
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64', '--against', str(report))
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--against', str(report))
 
     assert built.archive is not None
     assert built.archive.name.endswith('-linux-x86_64-sparse.tar.gz')
@@ -1207,7 +1236,7 @@ def test_a_sparse_build_that_left_nothing_out_still_says_it_was_planned_against_
     check` exists to make impossible."""
     report = status_reporting(tmp_path / 'box.json', **{'ghrelease/lazygit': '0.1.0'})
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64', '--against', str(report))
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--against', str(report))
 
     assert built.described['current'] == {}
     assert built.described['completeness'] == str(bundle_format.Completeness.SPARSE)
@@ -1215,7 +1244,7 @@ def test_a_sparse_build_that_left_nothing_out_still_says_it_was_planned_against_
 
 
 def test_a_full_build_records_no_measurement_it_did_not_make(upstream: Upstream, cache: Path) -> None:
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.described['completeness'] == str(bundle_format.Completeness.FULL)
     assert built.described['current'] == {}
@@ -1223,7 +1252,7 @@ def test_a_full_build_records_no_measurement_it_did_not_make(upstream: Upstream,
 
 
 def test_a_path_that_is_not_a_file_is_a_usage_error(upstream: Upstream, cache: Path, tmp_path: Path) -> None:
-    argv = ['bundle', 'create', '--no-input', '--machine', MACHINE, '--arch', 'x86_64', '--against', str(tmp_path / 'absent.json')]
+    argv = ['bundle', 'create', '--no-input', '--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--against', str(tmp_path / 'absent.json')]
     result = CliRunner().invoke(app, argv)
 
     assert result.exit_code == ExitCode.USAGE
@@ -1243,10 +1272,10 @@ def test_a_path_that_is_not_a_file_is_a_usage_error(upstream: Upstream, cache: P
 
 
 def test_a_second_build_serves_the_release_assets_from_disk(upstream: Upstream, cache: Path) -> None:
-    run('--machine', MACHINE, '--arch', 'x86_64')
+    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
     upstream.fetched.clear()
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
     assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' not in upstream.fetched
@@ -1257,10 +1286,10 @@ def test_a_checksum_already_confirmed_is_not_confirmed_again(upstream: Upstream,
     """What upstream publishes for a released tag does not change, and it is
     the expensive half — one API call to find the checksums asset plus one
     download to read it."""
-    run('--machine', MACHINE, '--arch', 'x86_64')
+    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
     upstream.fetched.clear()
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert f'https://api.github.com/repos/{LAZYGIT_REPO}/releases/tags/{LAZYGIT_TAG}' not in upstream.fetched
     lazygit = asset_named('lazygit')
@@ -1279,10 +1308,10 @@ def test_a_release_that_publishes_no_checksums_is_not_asked_about_twice(upstream
     checked.
     """
     upstream.publish(LAZYGIT_REPO, LAZYGIT_TAG, {asset_named('lazygit'): tarball('lazygit', b'LAZYGIT')}, checksums=False)
-    run('--machine', MACHINE, '--arch', 'x86_64')
+    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
     upstream.fetched.clear()
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert f'https://api.github.com/repos/{LAZYGIT_REPO}/releases/tags/{LAZYGIT_TAG}' not in upstream.fetched
     assert asset_named('lazygit') not in built.checksums, 'a cached answer must not become a digest nobody checked'
@@ -1292,10 +1321,10 @@ def test_a_release_that_publishes_no_checksums_is_not_asked_about_twice(upstream
 def test_no_cache_asks_upstream_for_every_asset_again(upstream: Upstream, cache: Path) -> None:
     """The one thing no other flag reaches is a cached file that is wrong —
     truncated, or a release republished under a tag it already used."""
-    run('--machine', MACHINE, '--arch', 'x86_64')
+    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
     upstream.fetched.clear()
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64', '--no-cache')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--no-cache')
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
     assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' in upstream.fetched
@@ -1304,12 +1333,12 @@ def test_no_cache_asks_upstream_for_every_asset_again(upstream: Upstream, cache:
 def test_a_corrupt_cached_copy_is_re_downloaded_rather_than_staged(upstream: Upstream, cache: Path) -> None:
     """The digest beside an entry is what makes a truncated file a miss
     instead of a bundle full of unusable bytes."""
-    run('--machine', MACHINE, '--arch', 'x86_64')
+    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
     cached = create_bundle.cache_path_for(create_bundle.github_asset(TASK_REPO, TASK_TAG, 'task.tar.gz').key)
     cached.write_bytes(b'TRUNCATED')
     upstream.fetched.clear()
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' in upstream.fetched
     assert built.staged('go-binaries/task') == b'TASK'
@@ -1325,14 +1354,14 @@ def test_the_retention_sweep_runs_after_the_archive_rather_than_before_it(upstre
     A build must never be delayed or failed by housekeeping, which is the
     whole reason the order is this way round.
     """
-    run('--machine', MACHINE, '--arch', 'x86_64')
+    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
     orphan = create_bundle.cache_path_for(('github', 'go-task/task', 'v3.0.0', 'task.tar.gz'))
     orphan.parent.mkdir(parents=True, exist_ok=True)
     orphan.write_bytes(b'SUPERSEDED')
     age(create_bundle.cache_root(), create_bundle.CACHE_RETENTION_DAYS + 1)
     upstream.fetched.clear()
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     wanted = create_bundle.cache_path_for(create_bundle.github_asset(TASK_REPO, TASK_TAG, 'task.tar.gz').key)
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
@@ -1362,10 +1391,10 @@ def test_a_cargo_entry_with_no_release_repo_is_left_out_without_ending_the_build
     redeclare(
         declaration,
         packages={**PACKAGES, 'cargo_packages': [*PACKAGES['cargo_packages'], {'name': 'zoxide', 'description': 'Smarter cd'}]},
-        manifest={**MANIFESTS[MACHINE], 'cargo_packages': ['ripgrep', 'zoxide']},
+        profile={**PROFILES[MACHINE], 'cargo_packages': ['ripgrep', 'zoxide']},
     )
 
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
     assert [name for category, name, *_ in built.rows if category == 'cargo'] == ['ripgrep']
@@ -1384,7 +1413,7 @@ def test_a_cargo_entry_with_no_release_repo_is_left_out_without_ending_the_build
 
 
 def test_the_four_root_files_are_all_written(upstream: Upstream, cache: Path) -> None:
-    built = run('--machine', MACHINE, '--arch', 'x86_64')
+    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     root = {name.split('/')[-1] for name in built.names() if name.count('/') == 1}
     assert {bundle_format.MANIFEST, bundle_format.DOCUMENT, 'checksums.txt', 'README.txt'} <= root

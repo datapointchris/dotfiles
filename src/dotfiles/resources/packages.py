@@ -91,7 +91,7 @@ that silently never upgrades.
 
 Which entries cannot be asked is `has_currency`'s answer rather than a list here —
 an entry naming no upstream, reporting no version, or installing no binary drops
-out there, and `dotfiles machines show --json` is what enumerates them.
+out there, and `dotfiles profile show --json` is what enumerates them.
 """
 
 

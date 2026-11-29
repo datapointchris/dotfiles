@@ -538,7 +538,7 @@ def render(machine: machines.Machine, measurement: Measurement, *, when: str, sy
             RESULTS_HEADER,
             '=' * 38,
             f'Date: {when}',
-            f'Manifest: {machine.name}',
+            f'Machine: {machine.name}',
             f'OS: {system}',
             '',
             f'Summary: {reachable} reachable, {len(measurement.verdicts) - reachable} blocked',

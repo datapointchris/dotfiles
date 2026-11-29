@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from dotfiles import machine as machines
+from dotfiles import coordinates as axes
 
 REPO = Path(__file__).resolve().parent.parent.parent
 
@@ -49,17 +49,17 @@ def defined(path: Path) -> set[str]:
 
 
 def layers_for(name: str) -> list[Path]:
-    """The layer directories this machine both selects and actually has.
+    """The layer directories this platform bundle both selects and actually has.
 
     An axis earns a directory only where something differs along it, so every
-    machine names six and has one or two. The absent ones are what the glob
+    bundle names four and has one or two. The absent ones are what the glob
     silently skips and are not a fault.
     """
-    machine = machines.load(name)
-    return [REPO / 'shell' / selected for selected in machine.coordinates.directories if (REPO / 'shell' / selected).is_dir()]
+    point = axes.PLATFORM_BUNDLES[name]
+    return [REPO / 'shell' / selected for selected in point.directories if (REPO / 'shell' / selected).is_dir()]
 
 
-@pytest.mark.parametrize('name', machines.names())
+@pytest.mark.parametrize('name', sorted(axes.PLATFORM_BUNDLES))
 def test_no_two_layers_one_machine_loads_define_the_same_name(name: str) -> None:
     """A collision here is an authoring mistake, and the shells cannot see it.
 
@@ -80,6 +80,6 @@ def test_no_two_layers_one_machine_loads_define_the_same_name(name: str) -> None
 
 def test_the_machines_under_test_actually_load_layers() -> None:
     """Guards the test above: every machine having no layers would pass it vacuously."""
-    loaded = {name: layers_for(name) for name in machines.names()}
+    loaded = {name: layers_for(name) for name in sorted(axes.PLATFORM_BUNDLES)}
 
     assert any(layers for layers in loaded.values()), f'no machine selects an existing layer: {loaded}'

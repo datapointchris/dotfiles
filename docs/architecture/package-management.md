@@ -51,16 +51,11 @@ system utilities whose version does not matter, and for anything dragging large
 multimedia or compiled dependencies behind it. Read the roster with
 `dotfiles packages list --source system_packages`.
 
-#### Core vs workstation split
+#### A profile takes every system package or none
 
-System packages carry a second tier that controls *which machines* install them,
-orthogonal to the Tier 1/2/3 installation-method split above. An entry may be
-tagged `tier: core`, and untagged entries default to workstation-only. A manifest
-declares which set it wants via `system_packages: core | workstation`. A
-workstation installs everything; a minimal server installs only the core base.
-`Subscription.wants` in `src/dotfiles/machine.py` does the filtering, so there is
-still one list rather than two. See
-[Minimal Manifest for Servers](../learnings/minimal-manifest-for-servers.md).
+A profile's `system_packages: true` installs every `system_packages` row that the
+box's package manager carries, and a profile without it installs none. No
+smaller tier exists, because every box that applies this repo is a desk.
 
 ## Shell plugin load order lives in `.zshrc`, not in the manifest
 
@@ -208,7 +203,7 @@ catalog are neither PEP 440 nor consistent semver, so an expression parser over
 them would need a second comparator. Three keys map one-to-one onto three
 resolver behaviors over the one comparator in `versions.py`.
 
-A machine manifest overrides one entry's constraints by listing it as a mapping,
+A profile overrides one entry's constraints by listing it as a mapping,
 `- {name: lazygit, max_version: "0.63.0"}`, under the same rules. Why that replaces
 the row's constraints rather than merging with them is `Subscription.constraints`
 in `src/dotfiles/machine.py`.
@@ -220,7 +215,7 @@ bundle before any constraint resolves is `resolve_tag` in
 
 ### Drift Detection
 
-`dotfiles machines check` asks whether `packages.yml`, the machine manifests and
+`dotfiles tool-sets check` asks whether `packages.yml`, base's tool sets and
 what can install them still agree. It runs on every commit via pre-commit. Which
 questions it asks, and why each is a relationship no single file can answer about
 itself, are the module docstring in `src/dotfiles/validate.py`.

@@ -57,20 +57,20 @@ def needing(machine: Machine, section: str, tool: str) -> None:
     """Skip where this environment's manifest never asked for that tool.
 
     Every test here runs against whichever environment the matrix selected, and
-    the manifests differ on purpose — a server declares fewer custom installers
-    than a workstation. A test naming a specific tool is asking
+    the profiles differ on purpose, and one box declares fewer custom installers
+    than another. A test naming a specific tool is asking
     about the *installer*, and on a machine that never planned it the section
     applies correctly and the assertion fails anyway.
 
     Read from the resolved plan rather than by parsing the YAML, so a tool that
-    arrives through a coordinate or a bundle rather than a literal manifest line
+    arrives through a coordinate or a bundle rather than a literal profile line
     is counted the same way the engine counts it.
     """
     resolved = machine.exec(
         f'cd {machine.environment.home}/dotfiles && uv run dotfiles packages plan --source {section} --json 2>/dev/null'
     )
     if tool not in resolved.stdout:
-        pytest.skip(f'{machine.environment.manifest} declares no {tool} under {section}')
+        pytest.skip(f'{machine.environment.machine} declares no {tool} under {section}')
 
 
 @pytest.mark.parametrize('section', SECTIONS)

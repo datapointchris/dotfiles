@@ -21,11 +21,12 @@ from dotfiles import settings
 
 STATE_HOME = paths.STATE_HOME
 CONFIG_DIR = settings.config_file().parent
-OWNED: tuple[Path, ...] = (STATE_HOME, CONFIG_DIR)
-"""The two directories this tool owns on the box running the suite.
+DATA_DIR = paths.xdg_home('XDG_DATA_HOME', '.local/share') / 'dotfiles'
+OWNED: tuple[Path, ...] = (STATE_HOME, CONFIG_DIR, DATA_DIR)
+"""The three directories this tool owns on the box running the suite: its state, its config, and its generations and installed base.
 
 Read here, at import, while the environment is still the operator's. Tests below
-redirect `$XDG_STATE_HOME` and `$XDG_CONFIG_HOME`, and `paths` answers the
+redirect `$XDG_STATE_HOME`, `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME`, and `paths` answers the
 redirect — so a guard asking `paths` at call time would name wherever the test had
 already moved to and could never fire.
 

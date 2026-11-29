@@ -18,9 +18,9 @@ import tarfile
 from pathlib import Path
 
 import pytest
+from resolved_profiles import desk
 
 from dotfiles import catalog
-from dotfiles import machine as machines
 from dotfiles import offline_bundle
 from dotfiles import providers
 from dotfiles import reconcile
@@ -504,8 +504,8 @@ class TestSayingWhichBundle:
 class TestCoverage:
     """Which declared items a bundle can install, and which it was never built to."""
 
-    def _plan(self, name: str = 'wsl-work-workstation'):
-        return resolve.resolve(catalog.load(), machines.load(name))
+    def _plan(self):
+        return resolve.resolve(catalog.load(), desk('wsl'))
 
     def test_a_system_package_is_not_a_gap_in_a_bundle(self, staged) -> None:
         """The first version of this reported `apt`, `bash` and `ca-certificates` as
@@ -648,15 +648,9 @@ class TestRefusingAPremiseFromTheOtherBox:
 
         assert offline_bundle.stage(tarball, 'macos-personal-workstation', '').is_dir()
 
-    def test_the_resolver_answers_empty_rather_than_raising_on_a_bare_machine(self, home, monkeypatch) -> None:
-        """What feeds the case above. `Session.resolve` refuses a machine nothing
-        names, and that refusal must not reach the caller as a failed stage.
-
-        `$MACHINE` and `~/.env` both, because the resolver reads the second where
-        the first is unset — and a test that blanked only the variable would pass
-        by reading whatever machine the suite happened to run on.
-        """
-        monkeypatch.delenv('MACHINE', raising=False)
-        assert not (home / '.env').exists()
+    def test_the_resolver_answers_empty_rather_than_raising_on_a_bare_machine(self, tmp_path, monkeypatch) -> None:
+        """What feeds the case above. A box with no profile yet is refused by
+        `Session.resolve`, and that refusal must not reach the caller as a failed stage."""
+        monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'no-profile-here'))
 
         assert offline_bundle.target() == ''

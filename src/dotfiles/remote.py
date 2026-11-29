@@ -243,7 +243,7 @@ REPORTS = 'reports'
 REQUESTS = 'requests'
 """The kinds of artifact under `root`, and dotfiles decides all of them.
 
-A *shelf* is one machine's directory inside one of these — `<root>/bundles/<manifest>`
+A *shelf* is one machine's directory inside one of these — `<root>/bundles/<machine>`
 — which is what every `--machine` flag here reads and what `bundles_for`,
 `statuses_for`, `reports_for` and `requests_for` build. These are kinds, not shelves: one word for
 both would leave the term with two referents on one help screen.
@@ -263,10 +263,10 @@ describe the structure in config would be describing a fact it does not own.
 What the machine supplies is the root they hang under, which is a fact about a
 server.
 
-Keyed by *manifest* under each, never by hostname. `paths.machine_id()` is the
-bare hostname, and on the one machine this exists for that is an owner's asset
-tag — a name that has no business on a shelf beside personal artifacts. The
-manifest name is what a bundle is built for anyway, so it is also the right key.
+Keyed by the profile's `machine:` under each, never by hostname. `paths.machine_id()`
+is the bare hostname, and on a managed box that is an owner's asset tag — a name
+that has no business on a shelf beside personal artifacts. The profile's name is
+what a bundle is built for anyway, so it is also the right key.
 """
 
 

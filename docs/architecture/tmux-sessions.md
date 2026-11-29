@@ -409,8 +409,8 @@ them with `terminal-features`.
 | `apps/common/tmux-snapshots` | Lists, restores, repairs and thins the resurrect snapshots |
 | `apps/common/claude-resurrect` | Resumes a Claude session here from the warehouse's copy |
 | `configs/common/.config/tmux/tmux.conf` | Two-line status, keybindings, relocation call, plugins |
-| `configs/trust/fleet/.config/tmux/restored-programs.conf` | Programs to restart that only machines on that trust run |
-| `configs/trust/fleet/.config/tmux-restore/agents/fleet.sh` | Reopens a conversation a board opened, ahead of the board |
+| the overlay's `.config/tmux/restored-programs.conf` | Programs to restart that only machines taking that overlay run |
+| the overlay's `.config/tmux-restore/agents/fleet.sh` | Reopens a conversation a board opened, ahead of the board |
 | `apps/display/wayland/tmux-shutdown-save` | Holds a shutdown delay lock and saves when logind announces one |
 | `configs/display/wayland/.config/systemd/user/tmux-shutdown-save.service` | Runs it from login on |
 | `lib/generators/tmux.sh` in the `theme` CLI | Generates line 1's format, the colors, and how a pane that needs you draws |

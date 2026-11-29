@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import importlib
 import io
-import json
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -27,10 +26,9 @@ from dotfiles import runs
 from dotfiles import sinks
 from dotfiles import validate
 from dotfiles import vocabulary
-from dotfiles.commands import machines
+from dotfiles.commands import profile
 from dotfiles.commands import report
 from dotfiles.commands import resources
-from dotfiles.commands.machines import manifest_names
 from dotfiles.main import app
 from dotfiles.plan import Precondition
 from dotfiles.vocabulary import ExitCode
@@ -59,16 +57,14 @@ def no_event_log(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def nameless(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A machine that has not been named — every CI runner, and no developer's box.
+    """A box with no profile — every CI runner, and no developer's desk.
 
-    `~/.env` carries `MACHINE` on a real machine, and `Session.resolve` reads the
-    file as well as the environment, so both have to go. Without this the usage
-    tests below pass locally whatever the ordering is, and only the runner
-    notices — which is exactly how `--skip`'s validation slipped behind
-    `Session.resolve` and stayed there for two commits.
+    Without this the usage tests below pass on a desk whatever the ordering is,
+    and only the runner notices — which is how `--skip`'s validation once slipped
+    behind resolving the machine and stayed there for two commits.
     """
-    monkeypatch.delenv('MACHINE', raising=False)
     monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
     return tmp_path
 
 
@@ -76,9 +72,9 @@ def nameless(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     'argv',
     [
         ['packages', 'list', '--source', 'no_such_section'],
-        ['machines', 'show', 'no-such-machine'],
-        ['machines', 'edit', 'no-such-machine'],
-        ['bundle', 'create', '--machine', 'box', '--arch', 'vax'],
+        ['profile', 'show', '--profile', 'no-such-profile.yml'],
+        ['profile', 'edit', '--profile', 'no-such-profile.yml'],
+        ['bundle', 'create', '--profile', 'no-such-profile.yml', '--arch', 'vax'],
         ['check', '--skip', 'sytem'],
         ['plan', '--skip', 'plugins/tmux'],
         ['plan', '--skip', 'plugins/'],
@@ -91,9 +87,9 @@ def nameless(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_bad_input_exits_two(argv: list[str], nameless: Path) -> None:
     """Argument validation comes before anything a machine is needed for.
 
-    A typo reported as "MACHINE is unset" is the wrong error and the wrong exit
-    code: the caller retries after naming a machine and gets the same silent
-    over-skip they were trying to avoid.
+    A typo reported as "no profile" is the wrong error and the wrong exit code:
+    the caller retries after writing one and gets the same silent over-skip they
+    were trying to avoid.
     """
     assert runner.invoke(app, argv).exit_code == ExitCode.USAGE
 
@@ -109,17 +105,17 @@ def test_apply_refuses_a_declaration_with_errors(monkeypatch: pytest.MonkeyPatch
     reasoning is stronger for `apply`, which would install whatever survived the
     parse and report success — and refusing to *act* is what the read-only verb
     could not do."""
-    broken = (validate.Finding('go_tools', validate.Severity.ERROR, "manifest 'box' names 'ghost-tool'"),)
-    monkeypatch.setattr(validate, 'declaration', lambda repo=None: broken)
+    broken = (validate.Finding('go_tools', validate.Severity.ERROR, "profile 'box' names 'ghost-tool'"),)
+    monkeypatch.setattr(validate, 'declaration', lambda *_args, **_kwargs: broken)
 
     assert reconcile.apply_machine(engine.Selection.everything()) is ExitCode.ISSUE
 
 
 def test_apply_is_not_stopped_by_warnings_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An entry lands in `packages.yml` before the manifest that wants it. A tool
+    """An entry lands in `packages.yml` before the profile that wants it. A tool
     being staged must not block every install on the fleet."""
-    staged = (validate.Finding('go_tools', validate.Severity.WARNING, "'unused' is declared but no manifest names it"),)
-    monkeypatch.setattr(validate, 'declaration', lambda repo=None: staged)
+    staged = (validate.Finding('go_tools', validate.Severity.WARNING, "'unused' is declared but no profile names it"),)
+    monkeypatch.setattr(validate, 'declaration', lambda *_args, **_kwargs: staged)
 
     # Nothing selected, so no walk happens — the point is that it got past the
     # gate to the empty-selection refusal rather than stopping at the declaration.
@@ -140,7 +136,7 @@ def test_unlink_refuses_without_force() -> None:
 
 def test_no_arguments_shows_help_rather_than_acting() -> None:
     """A bare group prints the help it declares, whose opening line is dotfiles' own text."""
-    for argv, group in (([], app), (['packages'], resources.packages_app), (['report'], report.app), (['machines'], machines.app)):
+    for argv, group in (([], app), (['packages'], resources.packages_app), (['report'], report.app), (['profile'], profile.app)):
         result = runner.invoke(app, argv)
         declared = group.info.help
         assert isinstance(declared, str), f'{argv} declares no help'
@@ -158,17 +154,6 @@ def test_repo_path_prints_the_repo_and_nothing_else() -> None:
     assert result.exit_code == ExitCode.CONVERGED
     assert Path(result.output.strip()).is_dir()
     assert (Path(result.output.strip()) / 'install' / 'packages.yml').exists()
-
-
-def test_machines_list_matches_the_manifests_on_disk() -> None:
-    result = runner.invoke(app, ['machines', 'list'])
-    assert result.output.split() == manifest_names()
-    assert manifest_names(), 'no manifests found, so the assertion above is vacuous'
-
-
-def test_machines_list_json_is_a_bare_array() -> None:
-    result = runner.invoke(app, ['machines', 'list', '--json'])
-    assert json.loads(result.output) == sorted(json.loads(result.output))
 
 
 def test_version_is_the_installed_distribution() -> None:
@@ -224,15 +209,15 @@ def test_a_precondition_is_annotated_on_the_row_it_belongs_to() -> None:
     picks which terminal the suite pretends to be — and it pretends wrong for
     whoever actually ran the command.
     """
-    assert machines.precondition_note(Precondition.AMD_GPU) == r'  \[amd_gpu]'
-    assert machines.precondition_note(Precondition.GITHUB_AUTH) == r'  \[github_auth]'
-    assert machines.precondition_note(Precondition.NONE) == '', 'an item with no precondition gets no suffix'
+    assert profile.precondition_note(Precondition.AMD_GPU) == r'  \[amd_gpu]'
+    assert profile.precondition_note(Precondition.GITHUB_AUTH) == r'  \[github_auth]'
+    assert profile.precondition_note(Precondition.NONE) == '', 'an item with no precondition gets no suffix'
 
 
 def test_the_annotation_survives_the_renderer_that_used_to_eat_it() -> None:
     """The escape is the content, so one case goes through a real console: an
     unescaped `[amd_gpu]` reaches the terminal as nothing at all."""
     written = io.StringIO()
-    Console(file=written, width=200, force_terminal=False).print(f'row{machines.precondition_note(Precondition.AMD_GPU)}')
+    Console(file=written, width=200, force_terminal=False).print(f'row{profile.precondition_note(Precondition.AMD_GPU)}')
 
     assert '[amd_gpu]' in written.getvalue()

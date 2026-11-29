@@ -8,7 +8,7 @@ coordinate filter `available()` implements, and says so in its own docstring.
 
 **A `DesiredItem` is complete.** Nothing downstream needs the Machine again: if
 a fact is not on the item, it does not affect the install. That is the property
-that makes `dotfiles machines show` an audit rather than a summary — and it is a
+that makes `dotfiles profile show` an audit rather than a summary — and it is a
 precondition for the coordinate directories, where "what does this machine get"
 stops being answerable by reading one place.
 """
@@ -154,9 +154,9 @@ class Precondition(enum.StrEnum):
     the tuple because one consumer needed it.
 
     It also *cannot* be a coordinate, whatever the evidence said. Resolution is
-    machine-independent by construction — `machines check` validates every
-    manifest offline from any machine, and `machines show <other>` describes that
-    machine rather than this one — so a hardware probe inside `available()` would
+    machine-independent by construction — `tool-sets check` validates every
+    tool set offline from any machine, and `profile show --profile <other>`
+    describes that box rather than this one — so a hardware probe inside `available()` would
     make one machine's view of another's plan differ from that machine's own.
     """
 
@@ -230,7 +230,7 @@ class DesiredItem:
     None for an item nothing declares individually: a runtime is in the plan
     because the tools that need it are, and `uv` and `node` have no `runtimes` row
     at all. A `TypeVar` bounded on `Entry` would be uninhabitable for those, and a
-    synthetic entry would be a row `machines show` prints that `packages.yml` does
+    synthetic entry would be a row `profile show` prints that `packages.yml` does
     not contain.
     """
 
@@ -293,7 +293,7 @@ def configures(entry: catalog.SystemConfig, machine: machines.Machine, installed
         return False
     if entry.requires_package and entry.requires_package not in installed:
         return False
-    return not (entry.feature and not machine.wants(entry.feature))
+    return not entry.opt_in or entry.name in machine.opted_in(entry.section)
 
 
 def available(entry: catalog.Entry, coordinates: axes.Coordinates) -> bool:
@@ -304,15 +304,15 @@ def available(entry: catalog.Entry, coordinates: axes.Coordinates) -> bool:
     broken — `win32yank` exists for exactly that reason and says so in the file.
     """
     if isinstance(entry, catalog.SystemPackage):
-        if entry.excludes_host and str(coordinates.host) == entry.excludes_host:
+        if entry.excludes_virtualization and str(coordinates.virtualization) == entry.excludes_virtualization:
             return False
         return any(entry.package_for(installer) for installer in coordinates.installers)
     if isinstance(entry, catalog.MacosCask | catalog.MasApp | catalog.MacosDefault):
         return coordinates.os_family is axes.OSFamily.DARWIN
     if isinstance(entry, catalog.FlatpakApp):
         return coordinates.os_family is axes.OSFamily.LINUX
-    if isinstance(entry, catalog.GithubRelease) and entry.requires_wsl_host:
-        return coordinates.host is axes.Host.WSL
+    if isinstance(entry, catalog.GithubRelease) and entry.requires_virtualization:
+        return str(coordinates.virtualization) == entry.requires_virtualization
     if entry.excludes_os_family:
         return str(coordinates.os_family) != entry.excludes_os_family
     return True

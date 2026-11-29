@@ -31,6 +31,7 @@ from dotfiles.effects import link_through_rename
 from dotfiles.effects import run
 from dotfiles.effects import write_through_rename
 from dotfiles.profile import Profile
+from dotfiles.profile import overlay_path
 from dotfiles.refusal import Refusal
 from dotfiles.symlinks import core
 from dotfiles.symlinks import template
@@ -216,10 +217,15 @@ class Box:
     home: Path
     root: Path
     values: Mapping[str, str] = dc.field(default_factory=dict)
+    withheld: frozenset[str] = frozenset()
+    """Each `config:` path of a catalog row this box does not install, below home. No tree's file at or below one deploys."""
 
     @property
     def copying(self) -> bool:
         return bool(self.profile.deploy_by_copy)
+
+    def withholds(self, target: str) -> bool:
+        return any(target == path or target.startswith(f'{path}/') for path in self.withheld)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -260,10 +266,6 @@ class Stack:
         return next(overlay for overlay in self.overlays if overlay.name == name)
 
 
-def overlay_path(given: str, home: Path) -> Path:
-    return home / given[2:] if given.startswith(('~/', '~\\')) else Path(given)
-
-
 def overlays(box: Box) -> tuple[Overlay, ...]:
     """Base, then each overlay in the profile's order, refusing an absent path or a name two of them share."""
     stacked = [Overlay(BASE, box.base, paths.under_home(box.base, box.home))]
@@ -294,6 +296,8 @@ def placed_by(overlay: Overlay, box: Box, reserved: Collection[str]) -> dict[str
     clashes = []
     for placement in core.placements(overlay.path, box.profile.coordinates, Path(), reserved):
         target, source = placement.target.as_posix(), placement.source.relative_to(overlay.path).as_posix()
+        if box.withholds(target):
+            continue
         if target in found:
             clashes.append(f'{overlay.name}: {found[target].source} and {source} both land at ~/{target}')
             continue
@@ -651,9 +655,9 @@ class PlanRow:
         return f'{first}\n{" " * 18}{self.detail}' if self.detail else first
 
 
-def plan(box: Box) -> tuple[PlanRow, ...]:
+def plan(box: Box, built: Stack | None = None) -> tuple[PlanRow, ...]:
     """What applying now would do and what stands in its way. Reads, and never writes."""
-    built = stack(box)
+    built = built or stack(box)
     refuse_unrenderable(box, built)
     record = current_record(box.root)
     in_home = held_in_home(box, record)
@@ -862,7 +866,16 @@ def change_rows(
     box: Box, built: Stack, record: Record | None, in_home: Mapping[str, SnapshotFile], foreign: Collection[str | None]
 ) -> tuple[PlanRow, ...]:
     """How many files applying would place or remove, and each overlay's commit from the current generation's to now."""
-    differs = 0
+    differs = len(placing(box, built, in_home, foreign)) + len(dropped(box, record, in_home, built.deployed.keys()))
+    if not differs:
+        return ()
+    said = [f'{differs} file{"" if differs == 1 else "s"}', *commits_moved(built, record)]
+    return (PlanRow(Row.CHANGE, ', '.join(said)),)
+
+
+def placing(box: Box, built: Stack, in_home: Mapping[str, SnapshotFile], foreign: Collection[str | None]) -> tuple[str, ...]:
+    """Each deployed target that applying would place again, leaving out a foreign one."""
+    found = []
     for target, placed in built.deployed.items():
         if target in foreign:
             continue
@@ -874,12 +887,14 @@ def change_rows(
             or held.mode != wanted_mode(built, placed)
             or not in_place(box, target, held)
         ):
-            differs += 1
-    differs += len(dropped(box, record, in_home, built.deployed.keys()))
-    if not differs:
-        return ()
-    said = [f'{differs} file{"" if differs == 1 else "s"}', *commits_moved(built, record)]
-    return (PlanRow(Row.CHANGE, ', '.join(said)),)
+            found.append(target)
+    return tuple(found)
+
+
+def differing(box: Box, built: Stack | None = None) -> tuple[str, ...]:
+    """Each deployed target that applying now would place again, foreign ones included. Reads, and never writes."""
+    built = built or stack(box)
+    return placing(box, built, held_in_home(box, current_record(box.root)), ())
 
 
 def commits_moved(built: Stack, record: Record | None) -> Iterator[str]:
@@ -1009,6 +1024,30 @@ def remove_dropped(box: Box, record: Record | None, in_home: Mapping[str, Snapsh
             switched.failed.append((target, str(problem)))
             continue
         switched.removed.append(target)
+
+
+def withdraw(box: Box, held: HeldLock) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]]:
+    """Remove from `~` each file the current generation placed, and name each target that now holds something else.
+
+    The store keeps every generation, so the next apply places them again. A
+    target that an edit or another program replaced is left exactly as found.
+    """
+    held.require(box.root)
+    removed: list[str] = []
+    kept: list[tuple[str, str]] = []
+    for target, file in held_in_home(box, current_record(box.root)).items():
+        path = box.home / target
+        if in_place(box, target, file):
+            try:
+                path.unlink()
+                remove_empty_parents(path.parent, box.home)
+            except OSError as problem:
+                kept.append((target, str(problem)))
+                continue
+            removed.append(target)
+        elif path.exists() or path.is_symlink():
+            kept.append((target, 'holds a file the current generation did not place'))
+    return tuple(removed), tuple(kept)
 
 
 def remove_empty_parents(directory: Path, home: Path) -> None:

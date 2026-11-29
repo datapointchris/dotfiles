@@ -54,7 +54,7 @@ fixture gives.
 def brew_owns_syncthing(sandbox: Sandbox) -> Sandbox:
     """The machine 559 describes: the declaration names a release, and the binary on
     it belongs to Homebrew."""
-    sandbox.declare(packages=DECLARATION, manifest=MANIFEST)
+    sandbox.declare(packages=DECLARATION, profile=MANIFEST)
     sandbox.shadow('brew', BREW_HOLDING_SYNCTHING)
     sandbox.elsewhere('syncthing')
     return sandbox

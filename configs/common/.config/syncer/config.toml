@@ -1,0 +1,19 @@
+# syncer tool config. Every option, annotated: syncer config example config
+#
+# The registry is the machine's own, listing its own work, at the XDG config path
+# every machine has. An overlay that keeps the registry elsewhere carries its own
+# copy of this file, and its copy replaces this one whole, because syncer reads one
+# file and has no merge step.
+repos_registry = "~/.config/repos.json"
+
+default_policy = "standard"
+
+# Three minutes rather than the default two, so a remote reached through a slow proxy or
+# mirror is not counted dead while it still answers.
+git_timeout = 180
+
+# Prune a feature branch once its remote is gone and the merge target provably holds its work.
+# standard's own default:gone = report still wins on the default branch, since a role selector
+# beats "*".
+[policies.standard.rules]
+"*:gone" = "delete_local"

@@ -91,7 +91,7 @@ NOUNS = frozenset(
         'identity',
         'auth',
         'credentials',
-        'machines',
+        'tool-sets',
         'profile',
         'config',
         'report',

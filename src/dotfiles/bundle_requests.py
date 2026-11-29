@@ -1,6 +1,7 @@
 """The request a restricted box leaves for a builder, and the builder's two answers.
 
-Both ends read one directory per manifest, `<root>/requests/<manifest>/`. The box
+Both ends read one directory per box, `<root>/requests/<machine>/`, named by the
+profile's `machine:`. The box
 polls it while it waits, and a builder reads it in one pass, started by the box's
 signed push or by a schedule:
 
@@ -31,14 +32,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from dotfiles import checkout
 from dotfiles import coordinates as axes
 from dotfiles import create_bundle
+from dotfiles import installed_engine
 from dotfiles import logging
-from dotfiles import machine as machines
 from dotfiles import offline_bundle
 from dotfiles import output
 from dotfiles import paths
+from dotfiles import profile as profiles
 from dotfiles import publishing
 from dotfiles import remote as transport
 from dotfiles import request_hook
@@ -70,17 +71,31 @@ class MalformedRequest(Refusal):
     """A file on the requests shelf that does not parse as what its name says it is."""
 
 
+class Unupgraded(Refusal):
+    """A request from a box whose engine still reads a manifest, which only `dotfiles update` on that box answers."""
+
+
+def requested_profile(request: Request, shelf: str) -> profiles.Profile:
+    """The request's profile, validated as input from another machine, refused where it names another shelf's machine."""
+    declared = profiles.from_mapping(request.profile, f'the profile in request {request.id}')
+    if declared.machine != shelf:
+        raise MalformedRequest(f'request {request.id} sits on the shelf for {shelf}, and its profile names {declared.machine}')
+    return declared
+
+
 @dc.dataclass(frozen=True, slots=True)
 class Request:
     id: str
     machine: str
     arch: str
     status: str
-    """The exact status filename on the status shelf, so two boxes sharing a manifest cannot be confused."""
+    """The exact status filename on the status shelf, so two boxes sharing a machine name cannot be confused."""
     requested_at: str
     dotfiles_commit: str
     entries: tuple[str, ...] = ()
     """The entry names wanted. Empty asks for every bundled entry the status shows behind."""
+    profile: dict[str, Any] | None = None
+    """The box's profile as it wrote it, which the builder resolves against base. None in a request from an engine that read a manifest."""
 
     @property
     def filename(self) -> str:
@@ -93,7 +108,9 @@ class Request:
 def request_from(document: Any) -> Request:
     if not isinstance(document, dict):
         raise MalformedRequest(f'a request is a JSON object, and this is a {type(document).__name__}')
-    missing = [field.name for field in dc.fields(Request) if field.name != 'entries' and not isinstance(document.get(field.name), str)]
+    missing = [
+        field.name for field in dc.fields(Request) if field.name not in OPTIONAL_FIELDS and not isinstance(document.get(field.name), str)
+    ]
     if missing:
         raise MalformedRequest(f'the request carries no {", ".join(missing)}')
     unsafe = [name for name in ('id', 'status') if not bare_filename(document[name])]
@@ -102,7 +119,14 @@ def request_from(document: Any) -> Request:
     entries = document.get('entries') or []
     if not isinstance(entries, list) or not all(isinstance(name, str) for name in entries):
         raise MalformedRequest('the request names its entries as something other than a list of strings')
-    return Request(**{field.name: document[field.name] for field in dc.fields(Request) if field.name != 'entries'}, entries=tuple(entries))
+    profile = document.get('profile')
+    if profile is not None and not isinstance(profile, dict):
+        raise MalformedRequest(f'the request carries its profile as a JSON {type(profile).__name__}, not an object')
+    named = {field.name: document[field.name] for field in dc.fields(Request) if field.name not in OPTIONAL_FIELDS}
+    return Request(**named, entries=tuple(entries), profile=profile)
+
+
+OPTIONAL_FIELDS = frozenset({'entries', 'profile'})
 
 
 def bare_filename(value: str) -> bool:
@@ -188,8 +212,8 @@ def read_object(where: transport.Remote, directory: str, name: str) -> dict[str,
 
 
 def dotfiles_commit() -> str:
-    found = checkout.git(paths.REPO_ROOT, 'rev-parse', '--short=12', 'HEAD')
-    return found.stdout.strip() if found.ok else ''
+    """Which commit this box's engine was built from, else the commit its base holds, cut to twelve characters."""
+    return (installed_engine.commit() or installed_engine.base_commit(paths.REPO_ROOT))[:12]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -197,7 +221,7 @@ def dotfiles_commit() -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def obtain_bundle(machine: str | None, entries: Sequence[str]) -> Path | None:
+def obtain_bundle(profile: Path | None, entries: Sequence[str]) -> Path | None:
     """Ask a builder for a bundle carrying `entries`, wait for it, then download, verify and stage it.
 
     Returns the archive it staged, or None once the output has said why there is
@@ -205,7 +229,7 @@ def obtain_bundle(machine: str | None, entries: Sequence[str]) -> Path | None:
     one's place, or nothing arrived within `REQUEST_TIMEOUT_SECONDS`.
     """
     try:
-        return requested_and_staged(machine, tuple(sorted(set(entries))))
+        return requested_and_staged(profile, tuple(sorted(set(entries))))
     except Refusal as refused:
         said(f'no bundle was obtained: {refused}', warning=True)
         if refused.advice:
@@ -213,14 +237,14 @@ def obtain_bundle(machine: str | None, entries: Sequence[str]) -> Path | None:
         return None
 
 
-def refuse_unbundled(machine: str | None, entries: Sequence[str]) -> None:
+def refuse_unbundled(profile: Path | None, entries: Sequence[str]) -> None:
     """Refuse an entry this machine's plan bundles nothing under, before anything reaches the remote.
 
     The builder refuses the same names the same way, after a status upload and
     a wait. `create_bundle.left_out_of` is the one judge for both ends.
     """
     try:
-        create_bundle.left_out_of(Session.resolve(machine).plan, tuple(entries))
+        create_bundle.left_out_of(Session.resolve(profile).plan, tuple(entries))
     except create_bundle.BundleError as refused:
         raise Refusal(str(refused), code=ExitCode.USAGE) from refused
 
@@ -245,7 +269,7 @@ def pointed(advice: str) -> None:
     output.hint(advice)
 
 
-def requester(*, offline: bool, forced: bool) -> Callable[[str | None, Sequence[str]], Path | None] | None:
+def requester(*, offline: bool, forced: bool) -> Callable[[Path | None, Sequence[str]], Path | None] | None:
     """`obtain_bundle` where an apply may ask a builder for what it is missing, or None.
 
     `--request-bundle` always may, `--offline` included. Otherwise the box's config
@@ -261,14 +285,14 @@ def requester(*, offline: bool, forced: bool) -> Callable[[str | None, Sequence[
     return obtain_bundle
 
 
-def requested_and_staged(machine: str | None, entries: tuple[str, ...]) -> Path | None:
+def requested_and_staged(profile: Path | None, entries: tuple[str, ...]) -> Path | None:
     where = transport.reachable()
     said(f'the remote at {where.root} answers')
 
-    session = Session.resolve(machine)
+    session = Session.resolve(profile)
     named = session.machine_name
-    box = publishing.discriminator(session.machine.coordinates.network_trust)
-    published = status_document.publish(where, machine)
+    box = publishing.discriminator(publishing.configured_hostname())
+    published = status_document.publish(where, profile)
     said(f'published status {published.name}')
 
     request = Request(
@@ -279,6 +303,7 @@ def requested_and_staged(machine: str | None, entries: tuple[str, ...]) -> Path 
         requested_at=now(),
         dotfiles_commit=dotfiles_commit(),
         entries=entries,
+        profile=dc.replace(session.profile, overlays=()).as_dict(),
     )
     directory = transport.requests_for(where, named)
     already_listed = set(offline_bundle.on_remote(where, named))
@@ -443,13 +468,12 @@ def serve() -> bool:
 
 
 def serve_pass(where: transport.Remote) -> bool:
-    """Build each box's newest request on every manifest's shelf, deleting the ones it supersedes."""
-    manifests = transport.listed(where, where.directory(transport.REQUESTS)) or ()
-    declared = set(machines.names())
+    """Build each box's newest request on every machine's shelf, deleting the ones it supersedes."""
+    shelves = transport.listed(where, where.directory(transport.REQUESTS)) or ()
     clean = True
-    for machine in sorted(name.rstrip('/') for name in manifests):
-        if machine not in declared:
-            log.warning(f'{transport.REQUESTS}/{machine} names no manifest this checkout declares, so its requests are left alone')
+    for machine in sorted(name.rstrip('/') for name in shelves):
+        if not bare_filename(machine):
+            log.warning(f'{transport.REQUESTS}/{machine} is no single filename, so its requests are left alone')
             continue
         directory = transport.requests_for(where, machine)
         found = shelf_of(transport.listed(where, directory) or ())
@@ -481,13 +505,21 @@ def answer(where: transport.Remote, machine: str, request_id: str) -> bool:
     stdlib_logging.root.addHandler(tail)
     record = runs.start(identity, {'request': request_id})
     watch = runs.Stopwatch()
+    acknowledged = False
     try:
         request = request_from(read_object(where, directory, f'{request_id}{REQUEST_SUFFIX}'))
         if request.id != request_id:
             raise MalformedRequest(f'{request_id}{REQUEST_SUFFIX} names itself {request.id}')
+        if request.profile is None:
+            raise Unupgraded(
+                f'request {request_id} carries no profile, because the box that made it still reads a manifest; '
+                f'run `dotfiles update` on {machine}, then request again'
+            )
+        declared = requested_profile(request, machine)
         record.flags.update({'status': request.status, 'entries': list(request.entries), 'arch': request.arch})
         acknowledgement = Acknowledgement(request.id, now(), paths.machine_id(), os.getpid())
         put(where, directory, f'{request.id}{BUILDING_SUFFIX}', dc.asdict(acknowledgement))
+        acknowledged = True
         log.info(f'acknowledged request {request.id} for {machine}, asked for {", ".join(request.entries) or "every bundled entry"}')
         log.info(
             f'the request was made at dotfiles commit {request.dotfiles_commit or "(unknown)"}, '
@@ -502,7 +534,7 @@ def answer(where: transport.Remote, machine: str, request_id: str) -> bool:
 
         with watch.step('act'):
             archive = create_bundle.build(
-                machine, request.arch, use_cache=True, against=status, entries=request.entries, request=request.id
+                declared, request.arch, use_cache=True, against=status, entries=request.entries, request=request.id
             )
             offline_bundle.publish(where, archive)
         log.info(f'uploaded {archive.name} and its record to {transport.bundles_for(where, machine)}')
@@ -519,15 +551,19 @@ def answer(where: transport.Remote, machine: str, request_id: str) -> bool:
         return True
     except Exception as failed:
         log.error(f'request {request_id} for {machine} failed: {failed}')
+        unupgraded = isinstance(failed, Unupgraded)
         record.record_outcome(f'bundle-request/{request_id}', 'failed', str(OutcomeStatus.FAILED), watch.finish(), str(failed))
         record.record_issue(f'bundle-request/{request_id}', str(OutcomeStatus.FAILED), str(failed))
         failure = Failure(request_id, now(), paths.machine_id(), str(failed), tuple(tail.lines))
         try:
             put(where, directory, f'{request_id}{FAILED_SUFFIX}', failure.as_dict())
-            transport.remove(where, f'{directory}/{request_id}{BUILDING_SUFFIX}')
+            if acknowledged:
+                transport.remove(where, f'{directory}/{request_id}{BUILDING_SUFFIX}')
         except transport.RemoteError as unwritten:
             log.error(f'the failure could not be left on the remote either: {unwritten}')
-        return False
+            return False
+        # The box's next update answers it, and no builder can, so the pass is not failing.
+        return unupgraded
     finally:
         stdlib_logging.root.removeHandler(tail)
         try:

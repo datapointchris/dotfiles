@@ -379,7 +379,7 @@ def publish(where: transport.Remote, archive: Path) -> Record:
     if not machine:
         raise StagingError(
             f'{archive.name} does not say which machine it is for, so there is no shelf to put it on',
-            advice='rebuild it: dotfiles bundle create --machine NAME --arch ARCH',
+            advice='rebuild it: dotfiles bundle create --profile PROFILE --arch ARCH',
         )
     directory = transport.bundles_for(where, machine)
     with tempfile.TemporaryDirectory() as workspace:
@@ -437,8 +437,8 @@ def fetch(where: transport.Remote, machine: str, name: str, record: Record) -> P
 def target() -> str:
     """Which machine this box is, for the checks that need a name to compare with.
 
-    Empty rather than raising where nothing answers. A machine with no `$MACHINE`
-    and no manifest is a real state part way through a rebuild, and it is exactly
+    Empty rather than raising where nothing answers. A box with no profile yet
+    is a real state part way through a rebuild, and it is exactly
     the state that most needs to be able to unpack a bundle — so a resolver that
     refused here would make the check the reason the machine cannot be built.
     """
@@ -460,7 +460,7 @@ def this_box() -> str:
     machine has to be able to unpack a bundle.
     """
     try:
-        return publishing.discriminator(Session.resolve(None).machine.coordinates.network_trust)
+        return publishing.discriminator(publishing.configured_hostname())
     except Refusal:
         return ''
 
@@ -695,7 +695,10 @@ def stage(archive: Path, machine: str, box: str) -> Path:
         if box and described.built_for and described.built_for != box:
             raise StagingError(
                 f'{archive.name} was planned against what {described.built_for} had installed, and this box is {box}',
-                advice=f'build one against this box: dotfiles status upload, then bundle create --machine {machine} --against latest',
+                advice=(
+                    'build one against this box: dotfiles status upload, '
+                    'then bundle create --profile <a copy of its profile.yml> --against latest'
+                ),
             )
 
         if staged.exists():

@@ -1,13 +1,12 @@
 """Managing the repo itself, and updating this installation of it.
 
-`update` means what it means everywhere else in the fleet — update this tool —
-because for this tool the checkout *is* the installation. `apply` covers the
-machine, so there is nothing left for a second meaning to take.
+`update` means what it means everywhere else in the fleet — update this tool.
+It pulls the checkout, which is the base, and rebuilds the engine from it as a
+uv tool. `apply` covers the machine, so there is nothing left for a second
+meaning to take.
 
-`pyselfupdate` is deliberately not used, and its refusal to reinstall over an
-editable requirement is correct rather than a gap: dotfiles publishes no
-releases, and installing one over the working tree would destroy the thing being
-updated. Nothing should be filed to add releases here on the strength of it.
+`pyselfupdate` is deliberately not used: dotfiles publishes no releases, and the
+engine is built from the checkout that the pull just moved.
 """
 
 from __future__ import annotations
@@ -16,15 +15,13 @@ import datetime as dt
 import json
 import os
 import sys
-import tempfile
-from pathlib import Path
 
 import typer
 
 from dotfiles import bridge
 from dotfiles import checkout
+from dotfiles import installed_engine
 from dotfiles import paths
-from dotfiles import uv_lock
 from dotfiles.effects import Output
 from dotfiles.effects import run
 from dotfiles.output import console
@@ -48,13 +45,6 @@ repo_app = typer.Typer(
 DEPLOYED_PREFIXES = ('apps/', 'configs/', 'shell/')
 """A change under one of these is deployed by a symlink, so pulling it leaves the
 machine stale until the links are rebuilt. Anything else takes effect on its own."""
-
-DEPENDENCY_FILES = ('pyproject.toml', 'uv.lock')
-"""The exact bound on when an editable install goes stale.
-
-Code changes never stale it — uv points at the working tree, so a pull *is* the
-new code. Only the dependency set is resolved once at install time, so these two
-files are the whole of what a rebuild can be needed for."""
 
 
 @repo_app.command('show', epilog='Examples:\n\ndotfiles repo show — uncommitted changes, and the last commit')
@@ -106,9 +96,8 @@ def update(
     """Update this installation: pull the checkout, and repair what no update has repaired yet.
 
     Two things a pull can invalidate, repaired in the order they have to happen.
-    A changed dependency set leaves the tool venv resolved against the old one,
-    so it is reinstalled first: the relink runs the pulled source, which can
-    import a dependency only the new venv has. Deployed files that moved leave
+    An engine built from another commit than HEAD is rebuilt first, because the
+    relink has to run the pulled engine against the pulled base. Deployed files that moved leave
     the machine linked to paths that no longer exist, so the symlinks are
     rebuilt second, by a child started from the rebuilt venv. The reinstall
     replaces the virtualenv this interpreter is running from, so after it this
@@ -155,7 +144,8 @@ def update(
     success(f'pulled {len(pulled)} new commit(s)' if pulled else 'dotfiles is up to date')
 
     repaired = last_repaired()
-    if now == repaired:
+    engine = installed_engine.commit()
+    if now == repaired and engine == now:
         return
 
     # One list from the last update onward, whether a commit arrived by this pull,
@@ -164,15 +154,15 @@ def update(
     list_changes(commits_between(repaired, now) if repaired else pulled, 'Changes since your last update' if repaired else 'Changes pulled')
 
     relink: str | None = 'no earlier update is recorded on this machine'
-    rebuild: str | None = relink
     if repaired is not None:
         changed = bridge.git('diff', '--name-only', repaired, now).stdout.splitlines()
         deployed = [path for path in changed if path.startswith(DEPLOYED_PREFIXES)]
-        dependencies = [path for path in changed if path in DEPENDENCY_FILES]
         relink = f'{len(deployed)} config file(s) changed' if deployed else None
-        rebuild = f'{", ".join(dependencies)} changed' if dependencies else None
-        if not relink and not rebuild:
-            hint('none of these changes touch a deployed file or a dependency, so there is nothing to apply')
+    rebuild: str | None = None
+    if engine != now:
+        rebuild = f'the engine was built from {engine[:12]}' if engine else 'the engine is not a build of this checkout'
+    if not relink and not rebuild:
+        hint('none of these changes touch a deployed file, and the engine is this commit, so there is nothing to apply')
 
     rebuilt = True
     if rebuild:
@@ -215,15 +205,12 @@ def update(
 
 
 def reinstall() -> bool:
-    """`uv tool install --reinstall`, held to the lock the pull brought."""
+    """`uv tool install --reinstall` from the checkout, held to the lock the pull brought, as a tool rather than editable."""
     try:
-        pins = uv_lock.read(paths.REPO_ROOT)
-    except uv_lock.Unexportable as unexportable:
-        error(f'uv export would not read {paths.REPO_ROOT / uv_lock.LOCK_FILE}, so the tool venv was not rebuilt: {unexportable}')
+        return installed_engine.install_from(paths.REPO_ROOT)
+    except installed_engine.EngineError as refused:
+        error(f'{refused}, so the engine was not rebuilt')
         return False
-    with tempfile.TemporaryDirectory(prefix='dotfiles-update-') as scratch:
-        held = pins.arguments(Path(scratch)) if pins is not None else []
-        return run(['uv', 'tool', 'install', '--reinstall', *held, '--editable', str(paths.REPO_ROOT)], output=Output.STREAM).ok
 
 
 def commits_between(older: str, newer: str) -> list[str]:

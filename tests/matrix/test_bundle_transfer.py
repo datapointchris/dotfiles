@@ -122,7 +122,7 @@ class TestUploading:
     def test_the_shelf_is_keyed_on_the_manifest_the_bundle_names(
         self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]
     ) -> None:
-        """Never on the hostname. `paths.machine_id()` is an employer asset tag on
+        """Never on the hostname. `paths.machine_id()` is a managed asset tag on
         the one machine this exists for, and it has no business on a shelf beside
         personal artifacts."""
         built = archive(sandbox.root, 'dotfiles-offline-v20260909T120000Z-elsewhere-linux-x86_64', machine='wsl-work-workstation')
@@ -564,14 +564,14 @@ def test_an_uploaded_bundle_comes_back_byte_for_byte(sandbox: Sandbox, server: P
 class TestTheAutomaticPaths:
     """Both are off unless the machine turned them on, and that is the assertion.
 
-    The box this exists for sits on an employer network where the concern is
+    The box this exists for sits on a managed network where the concern is
     monitoring rather than capability, so a converge that reaches a server unasked
     is a change in posture. The loop is worth automating and is not worth
     automating quietly.
     """
 
     def staged_nothing(self, sandbox: Sandbox) -> None:
-        sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+        sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
 
     def test_an_offline_apply_fetches_nothing_by_default(self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]) -> None:
         """Paired with the exit code and a positive fact: it refused for want of a
@@ -613,7 +613,7 @@ class TestTheAutomaticPaths:
         """Paired with the exit code and a positive fact. An apply that died while
         staging satisfied the negative on its own, and this is the only thing
         pinning the publish half of "both automatic paths default off"."""
-        sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+        sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
         sandbox.stage_bundle({'lazygit': '0.45.0'})
         sandbox.installed('lazygit', '0.45.0')
 
@@ -623,7 +623,7 @@ class TestTheAutomaticPaths:
         assert not (server / 'artifacts' / 'status').exists()
 
     def test_it_publishes_where_the_machine_asked_for_that(self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]) -> None:
-        sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+        sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
         sandbox.stage_bundle({'lazygit': '0.45.0'})
         sandbox.installed('lazygit', '0.45.0')
         declare(sandbox.config, extra='publish_status_after_offline_apply = true\n')
@@ -654,7 +654,7 @@ class TestTheAutomaticPaths:
         version, which the matrix guard refuses. The run still takes the whole path
         down to the gate, which is where the publish would happen.
         """
-        sandbox.declare(packages=LAZYGIT, manifest=DECLARES_LAZYGIT)
+        sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
         declare(sandbox.config, extra='publish_status_after_offline_apply = true\n')
         skipped = list(chain.from_iterable(('--skip', resource) for resource in RESOURCES if resource != 'symlinks'))
 

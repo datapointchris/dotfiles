@@ -10,26 +10,24 @@ Shared zsh/tmux/neovim configs, automated theme switching, and a discovery syste
 
 ## Quick Start
 
-Clone, bootstrap the CLI with a machine manifest, then converge the machine:
+Clone, bootstrap the CLI, write the box's profile, then converge the machine:
 
 ```bash
 git clone https://github.com/datapointchris/dotfiles.git ~/dotfiles
 cd ~/dotfiles
-bash install.sh --machine archlinux-personal-workstation
-dotfiles apply --machine archlinux-personal-workstation
+bash install.sh
+dotfiles profile init --machine my-desk --platform archlinux
+dotfiles apply
 ```
 
 `install.sh` only puts uv and the `dotfiles` CLI on the box and prints those two
 commands back; `dotfiles plan` says what `apply` would change before it changes
 anything.
 
-The manifests this checkout carries are the files in `install/manifests/`, and
-`./install.sh --help` says what the bootstrap does. Once the CLI is on the box,
-`dotfiles machines list` names them and `dotfiles machines show <name>` says
-what one declares. `--machine` is required, but `MACHINE` in the environment
-substitutes for it — and every converged machine exports one, so a bare
-`./install.sh` there skips straight to reinstalling the CLI from whichever
-checkout the script sits in.
+A box's declaration is `~/.config/dotfiles/profile.yml`, outside this checkout.
+`dotfiles profile init --machine NAME --platform archlinux` writes one, and
+`dotfiles profile show` says what it resolves to. `./install.sh --help` says
+what the bootstrap does.
 
 A blocked download does not stop the run — the common case behind a corporate
 firewall. `apply` names what failed when it ends, and `dotfiles report latest`
@@ -39,7 +37,7 @@ See the [full documentation](https://datapointchris.github.io/dotfiles/) for det
 
 ## Structure
 
-`configs/`, `apps/`, and `shell/` all follow the same pattern: a `common/` base beside `<axis>/<value>/` directories, where the axes are the six a machine varies along (`src/dotfiles/coordinates.py`). They mean opposite things by it — `shell/` holds **layers** and sources every one a machine selects, while `configs/` and `apps/` hold **variants** and exactly one file arrives. `eza -1 -D configs apps shell` shows which directories exist, and most do not — an axis earns one only where something actually differs along it. `install/` handles provisioning — machine manifests in `install/manifests/`, the profiles they compose in `install/profiles/`, shared libraries in `install/common/`, and package definitions in `install/packages.yml`.
+`configs/`, `apps/`, and `shell/` all follow the same pattern: a `common/` base beside `<axis>/<value>/` directories, where the axes are the four a machine varies along (`src/dotfiles/coordinates.py`). They mean opposite things by it — `shell/` holds **layers** and sources every one a machine selects, while `configs/` and `apps/` hold **variants** and exactly one file arrives. `eza -1 -D configs apps shell` shows which directories exist, and most do not — an axis earns one only where something actually differs along it. `install/` handles provisioning — the tool sets a profile names in `install/tool-sets/`, shared libraries in `install/common/`, and package definitions in `install/packages.yml`.
 
 **External tools** (installed from their own repo or package index, not this one):
 
@@ -53,7 +51,7 @@ The core rule: a deployed path lives in exactly one directory. `declared()` in `
 
 This setup follows some opinionated principles that make maintenance easier:
 
-**Nothing Is Detected**: a manifest declares where a machine sits on each of the six axes in `src/dotfiles/coordinates.py`, and `dotfiles symlinks apply` deploys only the directories those coordinates select. A shell reads the answer from what is deployed, so no coordinate is written to `~/.env`. OS detection was the earlier design and it could not answer the questions that actually decide a config — whether a box is on a trusted network, or whether it is meant to be a workstation or a server.
+**Nothing Is Detected**: a box's `~/.config/dotfiles/profile.yml` says where it sits on the axes in `src/dotfiles/coordinates.py`, and `dotfiles symlinks apply` deploys only the directories those coordinates select. A shell reads the answer from what is deployed, so no coordinate is written to `~/.env`. OS detection was the earlier design and it could not answer the questions that actually decide a config — whether a box is on a trusted network, or whether it is meant to be a workstation or a server.
 
 **Fail Fast in the Provider, Keep Going in the Engine**: a provider returns a result rather than raising, so one blocked download costs that row and nothing else. `src/dotfiles/engine.py` turns a provider that does raise into a refusal and finishes the plan. You get the full error context for what broke AND a working system with just a few missing pieces.
 

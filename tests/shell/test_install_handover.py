@@ -27,6 +27,9 @@ import pytest
 from shells import REPO
 
 from dotfiles import coordinates
+from dotfiles import installed_engine
+from dotfiles import paths
+from dotfiles import profile as profiles
 from dotfiles import uv_lock
 from dotfiles.create_bundle import ARCHIVE_MEMBER
 from dotfiles.providers import toolchain
@@ -202,7 +205,7 @@ def run_bootstrap(tmp_path: Path, *archives: str, uv: str = FAKE_UV) -> tuple[su
         'PATH': f'{fake_bin}{os.pathsep}/usr/bin{os.pathsep}/bin',
     }
     ran = subprocess.run(
-        ['sh', str(BOOTSTRAP), '--machine', 'wsl-work-workstation', '--offline'],
+        ['sh', str(BOOTSTRAP), '--offline'],
         cwd=tmp_path,
         env=environment,
         capture_output=True,
@@ -339,39 +342,9 @@ def test_an_archive_carrying_no_manifest_is_refused_by_name_not_by_member(tmp_pa
     assert not argv_log.exists(), 'uv was never reached'
 
 
-def test_a_bundle_built_for_another_machine_is_refused_before_the_move(tmp_path: Path) -> None:
-    """After the bootstrap something is always staged, so `reconcile._stage_bundle`
-    never validates again on this machine. This is the path where the guard has to
-    be, and `bundle download --machine X` writes a peer's archive into the same
-    cache the bootstrap searches."""
-    name = 'dotfiles-offline-v20260810T010000Z-box-linux-x86_64'
-    bootstrap_bundle(tmp_path, name)
-    described = tmp_path / f'{name}-contents' / ARCHIVE_MEMBER / 'bundle.json'
-    described.write_text('{"machine": "macos-personal-workstation", "completeness": "full"}\n')
-    with tarfile.open(tmp_path / f'{name}.tar.gz', 'w:gz') as packed:
-        packed.add(tmp_path / f'{name}-contents' / ARCHIVE_MEMBER, arcname=ARCHIVE_MEMBER)
-
-    ran, staging, _ = run_bootstrap(tmp_path)
-
-    assert ran.returncode == 1
-    assert 'was built for macos-personal-workstation' in ran.stderr
-    assert not (staging / name).exists(), 'a refused bundle leaves nothing behind'
-
-
-def test_a_bundle_naming_no_machine_still_stages(tmp_path: Path) -> None:
-    """Silence is not evidence of a mismatch, and refusing on it would make every
-    archive built before `bundle.json` unusable — on the machine that most needs
-    to unpack one."""
-    name = 'dotfiles-offline-v20260810T010000Z-box-linux-x86_64'
-    ran, staging, _ = run_bootstrap(tmp_path, name)
-
-    assert ran.returncode == 0, ran.stderr
-    assert (staging / name / 'manifest.txt').is_file()
-
-
 def test_a_sparse_bundle_is_refused_by_the_bootstrap_and_names_the_verb_that_takes_it(tmp_path: Path) -> None:
-    """The manifest guard above cannot check a sparse bundle's premise, because two
-    machines share one manifest. The CLI compares the box discriminator, which is a
+    """A bundle's machine cannot check a sparse bundle's premise, because two boxes
+    can share one. The CLI compares the box discriminator, which is a
     hostname or a blake2b digest depending on a coordinate declared in YAML — not a
     thing to resolve in POSIX sh. A rebuild is also the state a sparse bundle serves
     worst, so this path takes full bundles only."""
@@ -433,3 +406,17 @@ def test_a_truncated_archive_leaves_the_copy_already_staged_under_that_name(tmp_
     # is what travels, where the script's checks exit 1 through `die`.
     assert ran.returncode != 0
     assert (staging / name / 'manifest.txt').read_text() == 'binary|fd|10.2.0|fd\n'
+
+
+def test_the_bootstrap_spells_each_name_it_repeats_as_its_python_owner_does(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """install.sh runs before the package exists, so it repeats these names, and each repeat is pinned to its owner."""
+    data, config = tmp_path.resolve() / 'data', tmp_path.resolve() / 'config'
+    monkeypatch.setenv('XDG_DATA_HOME', str(data))
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(config))
+    text = BOOTSTRAP.read_text()
+
+    assert f'${{XDG_DATA_HOME:-$HOME/.local/share}}/{paths.installed_base().relative_to(data).as_posix()}' in text
+    assert f'${{XDG_CONFIG_HOME:-$HOME/.config}}/{profiles.default_path().relative_to(config).as_posix()}' in text
+    assert f'"$BUNDLE"/{installed_engine.ENGINE_DIR}/dotfiles-*.whl' in text
+    assert f'"$BUNDLE/{installed_engine.BASE_DIR}"' in text
+    assert f'src/dotfiles/{installed_engine.STAMP}' in text

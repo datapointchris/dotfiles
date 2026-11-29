@@ -350,14 +350,14 @@ repos:
         name: ruff format (uv run scripts)
         types: [text]
         types_or: [file]
-        files: '^(apps/common/tmux-rearrange|apps/common/tmuxctl|apps/common/wait-for|apps/common/worktree|apps/common/zsh-startup|apps/trust/fleet/watch-ci)$'
+        files: '^(apps/common/tmux-rearrange|apps/common/tmuxctl|apps/common/wait-for|apps/common/worktree|apps/common/zsh-startup)$'
       - id: ruff-check
         alias: ruff-check-scripts
         name: ruff check (uv run scripts)
         args: [--fix]
         types: [text]
         types_or: [file]
-        files: '^(apps/common/tmux-rearrange|apps/common/tmuxctl|apps/common/wait-for|apps/common/worktree|apps/common/zsh-startup|apps/trust/fleet/watch-ci)$'
+        files: '^(apps/common/tmux-rearrange|apps/common/tmuxctl|apps/common/wait-for|apps/common/worktree|apps/common/zsh-startup)$'
 
   # A separate hook from the repo-wide mypy rather than a wider selection on it.
   # That one runs `mypy .` with pass_filenames: false, and mypy collects a
@@ -386,7 +386,7 @@ repos:
         # that share one .mypy_cache, and one crashes with an INTERNAL ERROR.
         require_serial: true
         types: [text]
-        files: '^(apps/common/tmux-rearrange|apps/common/tmuxctl|apps/common/wait-for|apps/common/worktree|apps/common/zsh-startup|apps/trust/fleet/watch-ci)$'
+        files: '^(apps/common/tmux-rearrange|apps/common/tmuxctl|apps/common/wait-for|apps/common/worktree|apps/common/zsh-startup)$'
 
 # generated:lua - Lua
   # The release binary, installed from npm at the StyLua hook's rev. StyLua's
@@ -427,7 +427,7 @@ repos:
         files: ^(apps/|shell/|configs/)
         stages: [pre-commit]
 
-      # Drift check: packages.yml ↔ manifests ↔ what can install them
+      # Drift check: packages.yml ↔ tool sets ↔ what can install them
       #
       # DOTFILES_DIR names the tree being committed rather than being inherited.
       # `.zshenv` exports it as ~/dotfiles so the CLI cannot deploy a worktree's
@@ -439,9 +439,9 @@ repos:
       # worktree that breaks its own declaration commits clean, which is the
       # drift this hook exists to catch. pre-commit runs from the top level of
       # whichever tree is committing, so $PWD is that tree.
-      - id: machines-check
-        name: dotfiles machines check (declaration drift)
-        entry: bash -c 'DOTFILES_DIR="$PWD" exec uv run dotfiles machines check'
+      - id: tool-sets-check
+        name: dotfiles tool-sets check (declaration drift)
+        entry: bash -c 'DOTFILES_DIR="$PWD" exec uv run dotfiles tool-sets check'
         language: system
         pass_filenames: false
         files: ^(install/|src/dotfiles/)

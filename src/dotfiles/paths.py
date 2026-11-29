@@ -18,27 +18,41 @@ def looks_like_repo(candidate: Path) -> bool:
     return (candidate / REPO_MARKER).is_file()
 
 
-def repo_root() -> Path:
-    """The checkout this package belongs to.
-
-    `DOTFILES_DIR` wins unconditionally, including over an incomplete synthetic
-    tree a test points it at.
-
-    **Otherwise walk up, then check the marker.** A non-editable install puts this
-    file under `site-packages`, where the same walk lands in `.../lib/python3.13`
-    — a directory that exists, so nothing raises and every path below is silently
-    wrong rather than absent.
-    """
-    if declared := os.environ.get('DOTFILES_DIR'):
-        return Path(declared).resolve()
-
-    walked = Path(__file__).resolve().parents[2]
-    return walked if looks_like_repo(walked) else (Path.home() / 'dotfiles').resolve()
-
-
 def xdg_home(variable: str, fallback: str) -> Path:
     declared = os.environ.get(variable)
     return Path(declared).expanduser().resolve() if declared else (Path.home() / fallback).resolve()
+
+
+def repo_root() -> Path:
+    """The checkout this package belongs to.
+
+    `DOTFILES_DIR` wins wherever it names a directory, including an incomplete
+    synthetic tree a test points it at. One naming no directory is a shell's
+    export outliving the clone it named, so it is passed over.
+
+    **Otherwise walk up, then check the marker.** An editable install finds its
+    checkout that way. A tool install puts this file under `site-packages`, where
+    the same walk lands in `.../lib/python3.13` — a directory that exists, so
+    nothing raises and every path below would be silently wrong rather than absent.
+
+    **A tool install reads the base a bundle left, else the clone.** A box that
+    takes its bundles keeps its base under the data directory, and a desk keeps
+    its clone at `~/dotfiles`.
+    """
+    declared = os.environ.get('DOTFILES_DIR')
+    if declared and Path(declared).expanduser().is_dir():
+        return Path(declared).expanduser().resolve()
+
+    walked = Path(__file__).resolve().parents[2]
+    if looks_like_repo(walked):
+        return walked
+    bundled = installed_base()
+    return bundled if looks_like_repo(bundled) else (Path.home() / 'dotfiles').resolve()
+
+
+def installed_base() -> Path:
+    """Where a box that takes its bundles keeps the base that the bundle carried."""
+    return xdg_home('XDG_DATA_HOME', '.local/share') / 'dotfiles' / 'base'
 
 
 def under_home(path: Path, home: Path | None = None) -> str:
@@ -62,8 +76,6 @@ PYPROJECT_FILE = REPO_ROOT / 'pyproject.toml'
 PRE_COMMIT_CONFIG = REPO_ROOT / '.pre-commit-config.yaml'
 INSTALL_DIR = REPO_ROOT / 'install'
 PACKAGES_FILE = INSTALL_DIR / 'packages.yml'
-MANIFESTS_DIR = INSTALL_DIR / 'manifests'
-PROFILES_DIR = INSTALL_DIR / 'profiles'
 FLAGS_FILE = INSTALL_DIR / 'flags.yml'
 
 # State rather than cache or data: it survives runs, nobody authored it, and
@@ -83,8 +95,8 @@ def machine_id() -> str:
     The bare lowercased hostname, which is what machine identity is everywhere
     in this tool.
 
-    **Never `$MACHINE`, which names the *manifest*.** Two machines legitimately
-    share one, so keying on it gives their status files one name, and wherever the
+    **Never the profile's `machine:`.** Two machines legitimately share one
+    name, so keying on it gives their status files one name, and wherever the
     two meet the second overwrites the first.
     """
     return socket.gethostname().split('.')[0].lower()

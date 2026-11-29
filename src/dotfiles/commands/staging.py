@@ -2,7 +2,7 @@
 
 It exists for a box behind a firewall that cannot reach GitHub. The bundle
 is built where the network is, for a machine that is not the one building it,
-which is why neither `--machine` nor `--arch` has a default.
+which is why neither `--profile` nor `--arch` has a default.
 
 One group, for every machine. A Windows box is addressed by its own manifest and
 built for like any other target, so its executables are a category inside the
@@ -16,7 +16,6 @@ import contextlib
 import dataclasses as dc
 import datetime as dt
 import shutil
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -25,14 +24,15 @@ import typer
 from dotfiles import bundle_requests
 from dotfiles import coordinates as axes
 from dotfiles import create_bundle
-from dotfiles import machine as machines
 from dotfiles import offline_bundle
 from dotfiles import paths
+from dotfiles import profile as profiles
 from dotfiles import providers
 from dotfiles import publishing
 from dotfiles import reconcile
 from dotfiles import remote as transport
 from dotfiles import status as status_document
+from dotfiles.commands import ProfileOption
 from dotfiles.commands import QuietOption
 from dotfiles.commands import VerboseOption
 from dotfiles.commands import kept
@@ -51,6 +51,8 @@ from dotfiles.output import render_row
 from dotfiles.output import section_line
 from dotfiles.output import success
 from dotfiles.output import warn
+from dotfiles.questions import asking
+from dotfiles.questions import confirmed
 from dotfiles.refusal import Refusal
 from dotfiles.results import ResourceVerdict
 from dotfiles.session import Session
@@ -63,7 +65,7 @@ bundle_app = typer.Typer(
         'Examples:\n\n'
         'dotfiles bundle request — on the blocked box: ask, wait, then stage\n\n'
         'dotfiles bundle download — on the blocked box: fetch the newest\n\n'
-        'dotfiles bundle create --machine NAME --arch x86_64 — build one by hand\n\n'
+        'dotfiles bundle create --profile box.yml --arch x86_64 — build one by hand\n\n'
         'dotfiles bundle check — what the staged bundle can and cannot install'
     ),
 )
@@ -109,20 +111,6 @@ RequestEntryOption = typer.Option(
 )
 
 
-def asking(interactive: bool | None) -> bool:
-    """Whether there is somebody to put a question to.
-
-    Injected rather than detected, and never monkeypatched. A test patching the
-    stream has it reinstalled by pytest's capture between fixture setup and the
-    test body, so the gate reads the real terminal and every case passes for the
-    wrong reason.
-
-    `None` keeps the detection as the default, so no call site carries an argument
-    it has no opinion about.
-    """
-    return sys.stdin.isatty() if interactive is None else interactive
-
-
 def pointed_at(
     value: str | None, flag: str, options: Sequence[str], question: str, *, no_input: bool, interactive: bool | None = None
 ) -> str:
@@ -140,7 +128,7 @@ def pointed_at(
 
     A value that was passed is returned unexamined. Whether it names something
     real is the caller's question and is answered where that question already
-    has one sentence — `machines.manifest_path` for a machine, the `axes.Arch`
+    has one sentence — `profile.load` for a profile, the `axes.Arch`
     annotation for a CPU. Checking here as well is how one tool comes to answer
     "no such machine" two different ways.
     """
@@ -157,18 +145,23 @@ def pointed_at(
     return options[picked - 1]
 
 
+BundleProfileOption = typer.Option(
+    None, '--profile', dir_okay=False, help='The profile of the box this bundle is for, as that box wrote it'
+)
+
+
 @bundle_app.command(
     'create',
     epilog=(
         'Examples:\n\n'
-        'dotfiles bundle create — pick the machine and CPU from a list\n\n'
-        'dotfiles bundle create --machine NAME --arch x86_64 — everything it installs\n\n'
-        'dotfiles bundle create --machine NAME --arch x86_64 --against latest — sparse\n\n'
-        'dotfiles bundle create --machine NAME --arch arm64 --entry uv — one entry'
+        'dotfiles bundle create --profile box.yml — pick the CPU from a list\n\n'
+        'dotfiles bundle create --profile box.yml --arch x86_64 — everything it installs\n\n'
+        'dotfiles bundle create --profile box.yml --arch x86_64 --against latest — sparse\n\n'
+        'dotfiles bundle create --profile box.yml --arch arm64 --entry uv — one entry'
     ),
 )
 def create(
-    machine: str = typer.Option(None, '--machine', help='Machine manifest to build for'),
+    profile: Path = BundleProfileOption,
     # Typed as the enum rather than narrowed by a `click.Choice`, which is what it
     # was: typer renders `<x86_64|arm64>` in the help and rejects anything else
     # with exit 2 from the enum alone, and importing click to say the same thing
@@ -190,13 +183,14 @@ def create(
     only signal is a bundle that installs the wrong tools, days later, somewhere
     else.
 
-    The OS is not asked for because the manifest declares it. The CPU is asked for
-    because a manifest deliberately never says one — `coordinates.Arch` is
-    measured, never declared, since no machine file states what processor a box
-    has.
+    The OS is not asked for because the profile declares it. The CPU is asked for
+    because a profile deliberately never says one — `coordinates.Arch` is
+    measured, never declared, since no profile states what processor a box has.
 
-    Both are offered as a numbered list on a terminal. Neither blocks without one:
-    without a TTY, or under `--no-input`, the usage error names the flag instead.
+    The CPU is offered as a numbered list on a terminal. Nothing blocks without
+    one: without a TTY, or under `--no-input`, the usage error names the flag.
+    The profile is read as another machine's input, so its overlays are dropped
+    and only what base declares resolves.
 
     `--no-cache` re-downloads every asset. Assets are kept for 90 days, so the
     one thing no other flag can reach is a cached file that is wrong — truncated,
@@ -218,16 +212,14 @@ def create(
     `bundle.json` as `left_out`, and the archive is named and described as sparse.
     """
     verbosity(verbose, quiet)
-    chosen_machine = pointed_at(machine, '--machine', machines.names(), 'Machine this bundle is for', no_input=no_input)
+    if profile is None:
+        raise typer.BadParameter('name the profile of the box this bundle is for', param_hint='--profile')
+    declared = profiles.load(profile)
     offered = [str(value) for value in axes.Arch]
     chosen_arch = pointed_at(str(arch) if arch else None, '--arch', offered, "That machine's CPU", no_input=no_input)
-    # The one sentence this tool has for a name nothing declares, rather than a
-    # second one worded here. It names where it looked and lists what exists, and
-    # `NoSuchMachine` carries USAGE, so it travels to the boundary as exit 2.
-    machines.manifest_path(chosen_machine)
 
     built = create_bundle.build(
-        chosen_machine, chosen_arch, use_cache=not no_cache, against=status_for(against, chosen_machine), entries=tuple(entry or ())
+        declared, chosen_arch, use_cache=not no_cache, against=status_for(against, declared.machine), entries=tuple(entry or ())
     )
 
     if print_path:
@@ -382,7 +374,7 @@ def upload(
     found = Path(archive) if archive else offline_bundle.newest()
     if found is None:
         error(f'no bundle archive in {paths.archive_dir()}, {Path.cwd()} or {Path.home()}, and none named')
-        hint('build one with: dotfiles bundle create --machine NAME --arch ARCH')
+        hint('build one with: dotfiles bundle create --profile PROFILE --arch ARCH')
         raise typer.Exit(ExitCode.ISSUE)
 
     # Before `described_record`, which stats it. A named path that is not there is
@@ -438,7 +430,7 @@ def report_retention(where: transport.Remote, machine: str) -> None:
     ),
 )
 def request(
-    machine: str = typer.Option(None, '--machine', help='Machine manifest to request for (default: this machine)'),
+    profile: Path | None = ProfileOption,
     entry: list[str] = RequestEntryOption,
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
@@ -451,8 +443,8 @@ def request(
     outruns its deadline. `bundle_requests` holds the exchange.
     """
     verbosity(verbose, quiet)
-    bundle_requests.refuse_unbundled(machine, tuple(entry or ()))
-    staged = bundle_requests.obtain_bundle(machine, tuple(entry or ()))
+    bundle_requests.refuse_unbundled(profile, tuple(entry or ()))
+    staged = bundle_requests.obtain_bundle(profile, tuple(entry or ()))
     if staged is None:
         raise typer.Exit(ExitCode.ISSUE)
     success(f'staged {staged.name}; apply installs from it whatever this network blocks')
@@ -597,7 +589,10 @@ def download(
         error(f'the remote holds no bundle for {named} at {transport.bundles_for(where, named)}')
         # This runs on the machine that will install, so its own CPU is the
         # target's. `ARCH` here exits USAGE on the very flag it is teaching.
-        hint(f'build and send one where the network reaches: dotfiles bundle create --machine {named} --arch {axes.detect_arch()}')
+        hint(
+            'build and send one where the network reaches: '
+            f"dotfiles bundle create --profile <a copy of {named}'s profile.yml> --arch {axes.detect_arch()}"
+        )
         raise typer.Exit(ExitCode.ISSUE)
 
     wanted = bundle_name or listed[0]
@@ -641,26 +636,6 @@ def describe(name: str, record: offline_bundle.Record, held: int) -> None:
     render_note(f'{held} bundle(s) on the remote for this machine')
 
 
-def confirmed(question: str, would_have: str, *, yes: bool, no_input: bool, interactive: bool | None = None) -> bool:
-    """Whether to go ahead, asked the way every prompt here is asked.
-
-    **One helper for all three prompts.** Written out at each site they drift into
-    three different declines, and the one that drifts furthest prints nothing at
-    all — a non-zero status with no reason on screen for somebody who answered
-    `n`. The caller still owns what happens next; what is shared is how the
-    question is put and what a machine without a terminal is told instead.
-
-    Default no everywhere. Two of the three are destructive, and a destructive
-    operation requires an explicit flag; the third protects a transfer that is
-    minutes on the network this exists for.
-    """
-    if yes:
-        return True
-    if no_input or not asking(interactive):
-        raise typer.BadParameter(f'--yes is required without a terminal to ask. Would have {would_have}')
-    return typer.confirm(question, default=False, err=True)
-
-
 @bundle_app.command(
     'check',
     epilog=(
@@ -670,7 +645,7 @@ def confirmed(question: str, would_have: str, *, yes: bool, no_input: bool, inte
     ),
 )
 def check(
-    machine: str = typer.Option(None, '--machine', help='Machine manifest to resolve the plan from'),
+    profile: Path | None = ProfileOption,
     as_json: bool = JsonOption,
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
@@ -689,7 +664,7 @@ def check(
     something this machine would really have failed to install.
     """
     verbosity(verbose, quiet)
-    session = Session.resolve(machine, offline=True)
+    session = Session.resolve(profile, offline=True)
 
     staged = offline_bundle.describe()
     if not staged.readable:
@@ -739,7 +714,7 @@ def check(
         # USAGE on the very flag the hint is teaching.
         hint(
             'build a newer bundle where the network reaches: '
-            f'dotfiles bundle create --machine {session.machine_name} --arch {axes.detect_arch()}'
+            f'dotfiles bundle create --profile <a copy of {paths.under_home(profiles.default_path())}> --arch {axes.detect_arch()}'
         )
     raise typer.Exit(ExitCode.DRIFT if found.uncovered else ExitCode.CONVERGED)
 

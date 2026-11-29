@@ -23,17 +23,11 @@ macos_taps:
 #   dotfiles packages list --source <x>
 
 system_packages:
-  # Tier convention (one list, no parallel core/workstation lists to drift):
-  #   tier: core   -> base tools every machine gets, INCLUDING minimal LXC
-  #                   servers and small boxes. Tag explicitly.
-  #   (no tier)    -> workstation-only extras (the default). Kept off servers.
-  # A manifest picks its tier via `system_packages: core|workstation`; a
-  # workstation request installs everything, a core request only the tagged
-  # base. The tier is honored by Subscription.wants in src/dotfiles/machine.py.
+  # One list, which a profile takes whole with `system_packages: true`. A box that
+  # takes none of it says nothing, and installs its OS packages some other way.
 
   # Essential Build Tools
   - name: build-essential
-    tier: core
     apt: build-essential
     pacman: base-devel
     description: Compiler and build tools
@@ -45,12 +39,10 @@ system_packages:
   # Declared rather than relied on: nothing else here pulls it in, and without it
   # every Arch box reports pacman unmeasurable.
   - name: pacman-contrib
-    tier: core
     pacman: pacman-contrib
     description: checkupdates, which reads pacman currency against a synced database copy
 
   - name: ca-certificates
-    tier: core
     apt: ca-certificates
     pacman: ca-certificates
     brew: ca-certificates
@@ -62,7 +54,6 @@ system_packages:
   # The entry was therefore missing on every run and reinstalled on every apply:
   # 13 of them recorded before the shared run history made it visible.
   - name: pkg-config
-    tier: core
     apt: pkg-config
     pacman: pkgconf
     brew: pkgconf
@@ -81,8 +72,6 @@ system_packages:
   # 26. Removing nvm on the grounds that switching was unused was wrong; the
   # real fault was nvm being a shell function, invisible to every
   # non-interactive shell. fnm is a binary and does not have that problem.
-  #
-  # Workstation-tier (untagged) so servers without npm_globals never pull it in.
   - name: nodejs
     brew: node
     pacman: nodejs
@@ -95,14 +84,12 @@ system_packages:
     description: npm package manager (separate package on Arch/Debian; bundled with brew node)
 
   - name: libssl-dev
-    tier: core
     apt: libssl-dev
     pacman: openssl
     description: SSL development libraries
 
   # Core Development Tools
   - name: git
-    tier: core
     apt: git
     pacman: git
     brew: git
@@ -113,14 +100,12 @@ system_packages:
     description: AWS CLI (macOS only - Linux uses official installer)
 
   - name: curl
-    tier: core
     apt: curl
     pacman: curl
     brew: curl
     description: Transfer data with URLs
 
   - name: man-db
-    tier: core
     apt: man-db
     pacman: man-db
     description: Manual page viewer (macOS has it built-in)
@@ -129,20 +114,17 @@ system_packages:
   # it, so a missing col breaks `man` and `aws <cmd> help` outright. Debian moved
   # col out of util-linux into bsdextrautils; macOS ships it at /usr/bin/col.
   - name: bsdextrautils
-    tier: core
     apt: bsdextrautils
     pacman: util-linux
     description: Provides col, which strips man page overstrike for the pager
 
   - name: wget
-    tier: core
     apt: wget
     pacman: wget
     brew: wget
     description: File retrieval
 
   - name: unzip
-    tier: core
     apt: unzip
     pacman: unzip
     brew: unzip
@@ -170,7 +152,6 @@ system_packages:
     tags: [cli, development]
 
   - name: tmux
-    tier: core
     apt: tmux
     pacman: tmux
     brew: tmux
@@ -180,7 +161,6 @@ system_packages:
   # tar shells out to the xz binary, which a minimal image does not carry — the
   # shellcheck installer extracts a .tar.xz and fails without it.
   - name: xz-utils
-    tier: core
     apt: xz-utils
     pacman: xz
     brew: xz
@@ -188,59 +168,50 @@ system_packages:
     tags: [cli, system]
 
   - name: jq
-    tier: core
     apt: jq
     pacman: jq
     brew: jq
     description: JSON processor
 
   - name: bc
-    tier: core
     apt: bc
     pacman: bc
     description: Arbitrary-precision calculator (macOS has it built-in)
 
   - name: time
-    tier: core
     apt: time
     pacman: time
     description: GNU time at /usr/bin/time, beside the shell keyword (macOS has BSD time built-in)
 
   - name: hostname
-    tier: core
     apt: hostname
     pacman: inetutils
     description: hostname, which Arch ships in inetutils (macOS has it built-in)
 
   - name: dig
-    tier: core
     apt: bind9-dnsutils
     pacman: bind
     description: dig and nslookup, which Debian ships in bind9-dnsutils and Arch in bind (macOS has them built-in)
 
   - name: diffstat
-    tier: core
     apt: diffstat
     pacman: diffstat
     brew: diffstat
     description: Histogram of insertions and deletions per file from a diff or patch
 
   - name: tree
-    tier: core
     apt: tree
     pacman: tree
     brew: tree
     description: Directory tree visualization
 
   - name: htop
-    tier: core
     apt: htop
     pacman: htop
     brew: htop
     description: Interactive process viewer
 
   - name: btop
-    tier: core
     apt: btop
     pacman: btop
     brew: btop
@@ -256,7 +227,6 @@ system_packages:
 
   # Shell
   - name: zsh
-    tier: core
     apt: zsh
     pacman: zsh
     description: Z shell (macOS has it pre-installed)
@@ -264,37 +234,37 @@ system_packages:
   # Docker (cross-platform via official repos - WSL uses Windows Docker Desktop)
   # Ubuntu: needs the official apt repo, which install/wsl/docker-repo.sh adds
   # by hand — it is a documented escape hatch, not a step the installer runs.
-  # Hence excludes_host on every apt-named entry below: without the repo, apt
+  # Hence excludes_virtualization on every apt-named entry below: without the repo, apt
   # cannot resolve them, and WSL wants Docker Desktop rather than a daemon.
   # Arch: official repos already up-to-date
   # macOS: OrbStack provides Docker CLI (see macos_casks)
   - name: docker
     apt: docker-ce
     pacman: docker
-    excludes_host: wsl
+    excludes_virtualization: wsl
     description: Docker CLI (official repositories)
 
   - name: docker-cli
     apt: docker-ce-cli
-    excludes_host: wsl
+    excludes_virtualization: wsl
     description: Docker CLI (Ubuntu official repo - separate package)
 
   - name: containerd
     apt: containerd.io
     pacman: containerd
-    excludes_host: wsl
+    excludes_virtualization: wsl
     description: Container runtime
 
   - name: docker-buildx-plugin
     apt: docker-buildx-plugin
     pacman: docker-buildx
-    excludes_host: wsl
+    excludes_virtualization: wsl
     description: Docker Buildx plugin
 
   - name: docker-compose-plugin
     apt: docker-compose-plugin
     pacman: docker-compose
-    excludes_host: wsl
+    excludes_virtualization: wsl
     description: Docker Compose V2 plugin
     # macOS: OrbStack provides docker, compose, buildx, and completions — no Homebrew packages needed
 
@@ -383,14 +353,12 @@ system_packages:
     description: FUSE 2 library (required by mount-s3 to mount S3 buckets)
 
   - name: rsync
-    tier: core
     apt: rsync
     pacman: rsync
     brew: rsync
     description: Fast incremental file transfer
 
   - name: direnv
-    tier: core
     apt: direnv
     pacman: direnv
     brew: direnv
@@ -398,7 +366,6 @@ system_packages:
 
   # Security
   - name: gnupg
-    tier: core
     apt: gnupg
     pacman: gnupg
     brew: gnupg
@@ -406,7 +373,6 @@ system_packages:
     description: GPG encryption
 
   - name: age
-    tier: core
     apt: age
     pacman: age
     brew: age
@@ -507,7 +473,6 @@ system_packages:
 
   # Shell and utilities
   - name: bash
-    tier: core
     apt: bash
     pacman: bash
     brew: bash
@@ -520,7 +485,6 @@ system_packages:
     description: Execute jobs in parallel
 
   - name: watch
-    tier: core
     apt: procps
     pacman: procps-ng
     brew: watch
@@ -528,13 +492,12 @@ system_packages:
 
   # Network Tools
   - name: nmap
-    tier: core
     apt: nmap
     pacman: nmap
     brew: nmap
     description: Network scanner
 
-  # apt-only: mount-cifs in shell/host/wsl/wsl.sh and the named wrappers around it in
+  # apt-only: mount-cifs in shell/virtualization/wsl/wsl.sh and the named wrappers around it in
   # a nonfleet box's machine-local ~/.local/shell/local.sh are the only consumers.
   # Supplies mount.cifs and cifs.upcall — without the latter the kernel
   # cannot resolve a share's hostname and the mount fails as "no route to host"
@@ -850,7 +813,7 @@ runtimes:
 # Each has a dedicated install script that reads from this config
 #
 # The asset URL is built by each script's get_download_url, never from this file.
-# binary_pattern and install_dir are therefore rejected here by `dotfiles machines check` —
+# binary_pattern and install_dir are therefore rejected here by `dotfiles tool-sets check` —
 # both were carried for 22 and 23 entries respectively while no code read either,
 # so they drifted into describing assets that no longer existed. Naming an asset
 # from data would mean the URL vocabulary living here too; that trade is the
@@ -860,7 +823,7 @@ runtimes:
 # `max_version:`, or sets a floor with `min_version:` — each a bare version, never
 # a tag, because the same release is spelled v0.56.0 here and cli/v0.9.0 by the
 # personal CLIs. A section honors a constraint where its entry class lists it in
-# `honored_constraints`; `dotfiles machines check` rejects one written anywhere
+# `honored_constraints`; `dotfiles tool-sets check` rejects one written anywhere
 # else. Vocabulary and the
 # reasoning: docs/architecture/package-management.md, "Version constraints".
 #
@@ -882,11 +845,13 @@ github_releases:
     tags: [cli, editor]
 
   - name: lazygit
+    config: [.config/lazygit]
     repo: jesseduffield/lazygit
     description: Terminal UI for git
     tags: [cli, tui, git]
 
   - name: yazi
+    config: [.config/yazi]
     repo: sxyazi/yazi
     checksum: unpublished
     description: Terminal file manager
@@ -914,6 +879,7 @@ github_releases:
   # same program, so the whole cost is that it is invoked as `gh-dash` rather than
   # as `gh dash`.
   - name: gh-dash
+    config: [.config/gh-dash]
     repo: dlvhdr/gh-dash
     description: Terminal dashboard for GitHub pull requests and issues
     tags: [cli, git, github]
@@ -954,6 +920,7 @@ github_releases:
 
   # Development Tools
   - name: zk
+    config: [.config/zk]
     repo: zk-org/zk
     checksum: unpublished
     description: Plain text note-taking assistant
@@ -994,6 +961,7 @@ github_releases:
   # and binstall names the download from the crates.io version. `supersedes`
   # removes upstream's crate, which `~/.cargo/bin` puts ahead of this on PATH.
   - name: abtop
+    config: [.config/abtop]
     repo: datapointchris/abtop
     description: htop for AI coding agents — sessions, tokens, context, quota
     tags: [cli, tui, development]
@@ -1033,6 +1001,7 @@ github_releases:
   # (Arch + WSL). macOS is the lone exception (brew — see system_packages) because atuin
   # ships no Intel-mac binary, so a Mac never plans this row.
   - name: atuin
+    config: [.config/atuin]
     repo: atuinsh/atuin
     excludes_os_family: darwin
     description: SQLite-backed shell history capturing command, exit, cwd, and session
@@ -1041,14 +1010,8 @@ github_releases:
   # Upstream publishes every platform this fleet has — linux-amd64, linux-arm64,
   # macos-amd64, macos-arm64 and a macos-universal — so nothing forces the
   # brew/pacman split atuin above documents an absolute reason for. One route
-  # everywhere, and the machines that want it name it.
-  #
-  # pacman and brew carried it before, which put it on every `workstation` tier
-  # and reachable by nothing else: the tier is the only thing a manifest can say
-  # about system packages, so a headless box at `core` had no way to ask for it
-  # and an apt platform had no key to install from. Naming it here is what lets
-  # a headless box declare it without widening what `core` means for every
-  # minimal server in the fleet.
+  # everywhere, and the tool sets that want it name it. A box that takes no
+  # system packages can still ask for it, and an apt platform needs no key.
   #
   # `supersedes` names the same word under pacman and Homebrew, which is what makes
   # this the one install path rather than a third one beside them. It is a
@@ -1071,6 +1034,7 @@ github_releases:
   # grafana-alloy with a service of its own, so `supersedes` blocks it. Two
   # copies would be two daemons on one set of ports.
   - name: alloy
+    config: [.config/alloy]
     repo: grafana/alloy
     supersedes: [grafana-alloy]
     description: OpenTelemetry Collector forwarding this machine's telemetry through a disk queue
@@ -1110,7 +1074,7 @@ github_releases:
     # Its installer skips unless /proc/version names Microsoft, so it is absent by
     # design in a container. Declared here so verification applies the same test
     # rather than reporting a machine that installed correctly as broken.
-    requires_wsl_host: true
+    requires_virtualization: wsl
     # reports_version: it takes `-o` and `-i` and nothing else. Both `--version` and
     # `version` exit 1 onto its usage text, so currency is a question the binary has
     # no way to answer and the WSL box carried an UNKNOWN row for it on every check.
@@ -1132,6 +1096,7 @@ github_releases:
   # `supersedes` removes the binary this CLI was released as under its former
   # name.
   - name: life
+    config: [.config/life]
     repo: datapointchris/life
     release_tag_prefix: "cli/"
     description: Tasks, habits, books, articles, events, countdowns, recipes
@@ -1139,6 +1104,7 @@ github_releases:
     supersedes: ['release:icb']
 
   - name: learning
+    config: [.config/learning]
     repo: datapointchris/learning
     release_tag_prefix: "cli/"
     requires_github_auth: true
@@ -1146,6 +1112,7 @@ github_releases:
     tags: [cli, personal]
 
   - name: nomad
+    config: [.config/nomad]
     repo: datapointchris/nomad
     release_tag_prefix: "cli/"
     requires_github_auth: true
@@ -1153,6 +1120,7 @@ github_releases:
     tags: [cli, personal]
 
   - name: meso
+    config: [.config/meso]
     repo: datapointchris/meso
     release_tag_prefix: "cli/"
     description: Fitness — mesocycle programming, workout logging, measurements
@@ -1167,12 +1135,14 @@ github_releases:
     tags: [cli, tui, personal]
 
   - name: ypl
+    config: [.config/ypl]
     repo: datapointchris/ypl
     release_tag_prefix: "cli/"
     description: Organize YouTube playlists of long DJ mixes, over the ypl server
     tags: [cli, personal]
 
   - name: slate
+    config: [.config/slate]
     repo: datapointchris/slate
     release_tag_prefix: "cli/"
     description: Work tracker built for coding agents
@@ -1207,7 +1177,7 @@ github_releases:
 # Tools with bespoke install logic that doesn't match other categories.
 # Each has a dedicated function in src/dotfiles/providers/custom.py, and this
 # section is the source of truth: every entry must have one, verified by
-# `dotfiles machines check`. See docs/architecture/custom-installers.md.
+# `dotfiles tool-sets check`. See docs/architecture/custom-installers.md.
 #
 # bundle_install_script: true marks installers whose downloadable script should
 # be cached in offline bundles (see src/dotfiles/create_bundle.py).
@@ -1774,6 +1744,7 @@ uv_tools:
       description: Find broken file references and fragile path patterns
 
     - name: syncer
+      config: [.config/syncer]
       index: datapointchris
       repo: datapointchris/syncer
       description: Sync files and directories
@@ -1784,6 +1755,7 @@ uv_tools:
       description: Search and show reference cards, Labs, a tool registry, and the shell's own functions and keybindings
 
     - name: indy
+      config: [.config/indy]
       index: datapointchris
       repo: datapointchris/indy
       description: Semantic search index for local codebases, docs, and notes
@@ -1848,12 +1820,14 @@ uv_tools:
 
 git_uv_tools:
   - name: psyche
+    config: [.config/psyche]
     repo: https://github.com/datapointchris/psyche.git
     requires_github_auth: true
     supersedes: ['uv:digest']
     description: Analyze web articles and sources parsed elsewhere with Claude, building a searchable knowledge base
 
   - name: homelab
+    config: [.config/homelab]
     repo: https://github.com/datapointchris/homelab.git
     subdirectory: cli
     requires_github_auth: true
@@ -1956,6 +1930,7 @@ go_tools:
   # One run of that binary after the data moves creates an empty database at the
   # old path, and this tool then stops until the file is gone.
   - name: projects
+    config: [.config/projects]
     package: github.com/datapointchris/projects
     github_repo: datapointchris/projects
     binary_pattern: "projects_{version_num}_{os}_{go_arch}.tar.gz"
@@ -1975,18 +1950,22 @@ go_tools:
     supersedes: ['release:glow']
 
   - name: forge
+    config: [.config/forge]
     package: github.com/datapointchris/forge
     github_repo: datapointchris/forge
     binary_pattern: "forge_{version_num}_{os}_{go_arch}.tar.gz"
     description: Run commands and dies across all git repos
 
   - name: fleet
+    config: [.config/fleet]
     package: github.com/datapointchris/fleet
+    requires_github_auth: true
     github_repo: datapointchris/fleet
     binary_pattern: "fleet_{version_num}_{os}_{go_arch}.tar.gz"
     description: Reports across the whole repo portfolio, including every open PR
 
   - name: ingestion
+    config: [.config/ingestion]
     package: github.com/datapointchris/ingestion
     github_repo: datapointchris/ingestion
     binary_pattern: "ingestion_{version_num}_{os}_{go_arch}.tar.gz"
@@ -2017,6 +1996,7 @@ go_tools:
     description: Jira issues, sprints, and transitions from the terminal
 
   - name: ifiles
+    config: [.config/ifiles]
     package: github.com/datapointchris/ifiles
     github_repo: datapointchris/ifiles
     binary_pattern: "ifiles_{version_num}_{os}_{go_arch}.tar.gz"

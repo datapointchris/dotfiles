@@ -35,9 +35,9 @@ import httpx2
 import pytest
 
 from dotfiles import catalog
+from dotfiles import coordinates as axes
 from dotfiles import create_bundle
 from dotfiles import github_release
-from dotfiles import machine as machines
 from dotfiles import plan as planning
 from dotfiles.coordinates import Arch
 from dotfiles.coordinates import OSFamily
@@ -100,11 +100,10 @@ def build_corpus() -> list[Case]:
     """
     declared = declaration()
     cases: set[Case] = set()
-    for name in machines.names(REPO_ROOT):
-        machine = machines.load(name, REPO_ROOT)
+    for point in axes.PLATFORM_BUNDLES.values():
         for entry in declared.section('github_releases'):
-            if machine.subscription('github_releases').wants(entry) and planning.available(entry, machine.coordinates):
-                cases.update((entry.name, *target) for target in OS_TARGETS[machine.coordinates.os_family])
+            if planning.available(entry, point):
+                cases.update((entry.name, *target) for target in OS_TARGETS[point.os_family])
     return sorted(cases)
 
 
@@ -709,7 +708,7 @@ class TestBundledCorpus:
     def test_every_section_declaring_a_checksum_refuses_a_word_outside_the_vocabulary(self):
         """The `problems` override is three verbatim copies of one line, one per
         class, and nothing asserted any of them existed — deleting one left both
-        `dotfiles machines check` and the whole suite green.
+        `dotfiles tool-sets check` and the whole suite green.
 
         Driven off `dc.fields`, so a fourth section carrying the field is covered
         without this being widened."""

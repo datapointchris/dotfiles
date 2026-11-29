@@ -7,7 +7,7 @@ this is and what it wants running, `identity` says who its commits come from.
 Neither reads `packages.yml`, so a row here can attribute its exit code to the
 one file it wrote.
 
-Every state is built out of real files under the sandbox — a manifest, a
+Every state is built out of real files under the sandbox — a profile, a
 `flags.yml`, `~/.env` itself, and a git configuration git actually reads —
 because both resources measure files and nothing else. Nothing in `src/dotfiles/`
 is patched, and no test asserts against the developer's own machine.
@@ -21,6 +21,7 @@ failed on a healthy box.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -38,12 +39,12 @@ from matrix.harness import unwrapped
 Run = Callable[..., Invocation]
 Arrange = Callable[[Sandbox], None]
 
-MACOS_MACHINE: dict[str, Any] = {'machine': 'other', 'platform': 'macos'}
+MACOS_MACHINE: dict[str, Any] = {'schema_version': 1, 'machine': 'other', 'platform': 'macos'}
 
 ALPHA_ON: dict[str, Any] = {'flags': [{'name': 'ALPHA_FLAG', 'description': 'first flag', 'default': True}]}
 ALPHA_OFF: dict[str, Any] = {'flags': [{'name': 'ALPHA_FLAG', 'description': 'first flag', 'default': False}]}
 
-LOCAL_VALUE: dict[str, Any] = {'required': [{'name': 'MATRIX_LOCAL_VALUE', 'description': 'an employer hostname'}]}
+LOCAL_VALUE: dict[str, Any] = {'required': [{'name': 'MATRIX_LOCAL_VALUE', 'description': 'a hostname only this box knows'}]}
 """A name no shell on any machine exports, so the register is answered by the
 sandbox alone. `WINDOWS_USER` would be the real one and is deliberately not used:
 `settings.resolve` reads `os.environ` for a value with no `SHARED_PATHS` entry, so
@@ -62,7 +63,7 @@ IDENTITY = '[user]\n\tname = Synthetic Box\n\temail = box@example.invalid\n'
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def redeclare(sandbox: Sandbox, manifest: dict[str, Any] | None = None, flags: dict[str, Any] | None = None) -> None:
+def redeclare(sandbox: Sandbox, profile: dict[str, Any] | None = None, flags: dict[str, Any] | None = None) -> None:
     """Change the declaration and leave `~/.env` as it was, which is the drift.
 
     `sandbox.declare` settles afterwards, so it can express what a machine
@@ -70,7 +71,9 @@ def redeclare(sandbox: Sandbox, manifest: dict[str, Any] | None = None, flags: d
     repo moved and the machine has not regenerated, which is how a flag's new
     default reaches nothing.
     """
-    harness.write_declaration(sandbox.repo, manifest=manifest or harness.MINIMAL_MANIFEST, flags=flags, machine=sandbox.machine)
+    harness.write_declaration(
+        sandbox.repo, profile=profile or harness.MINIMAL_PROFILE, flags=flags, machine=sandbox.machine, profile_path=sandbox.profile_path
+    )
 
 
 def below_the_marker(sandbox: Sandbox, *lines: str) -> None:
@@ -115,17 +118,13 @@ def flag_overridden_below_the_marker(sandbox: Sandbox) -> None:
     below_the_marker(sandbox, 'export ALPHA_FLAG=false\n')
 
 
-def identity_overridden_below_the_marker(sandbox: Sandbox) -> None:
-    below_the_marker(sandbox, 'export MACHINE="elsewhere"\n')
-
-
 def required_value_unset(sandbox: Sandbox) -> None:
     sandbox.declare(flags=LOCAL_VALUE)
 
 
 def required_value_answered(sandbox: Sandbox) -> None:
     sandbox.declare(flags=LOCAL_VALUE)
-    below_the_marker(sandbox, 'export MATRIX_LOCAL_VALUE=some-employer-host\n')
+    below_the_marker(sandbox, 'export MATRIX_LOCAL_VALUE=some-managed-host\n')
 
 
 def required_file_absent(sandbox: Sandbox) -> None:
@@ -164,7 +163,6 @@ ENV_STATES = [
     pytest.param(no_env_file, ExitCode.DRIFT, 1, ExitCode.CONVERGED, 0, id='no-env-file'),
     pytest.param(flag_default_moved, ExitCode.DRIFT, 1, ExitCode.CONVERGED, 0, id='flag-default-moved'),
     pytest.param(flag_overridden_below_the_marker, ExitCode.CONVERGED, 0, ExitCode.CONVERGED, 0, id='flag-overridden-by-hand'),
-    pytest.param(identity_overridden_below_the_marker, ExitCode.CONVERGED, 0, ExitCode.ISSUE, 1, id='identity-overridden-by-hand'),
     pytest.param(required_value_unset, ExitCode.CONVERGED, 0, ExitCode.ISSUE, 1, id='required-value-unset'),
     pytest.param(required_value_answered, ExitCode.CONVERGED, 0, ExitCode.CONVERGED, 0, id='required-value-answered'),
     pytest.param(required_file_absent, ExitCode.CONVERGED, 0, ExitCode.ISSUE, 1, id='required-file-absent'),
@@ -219,7 +217,6 @@ def test_plan_and_check_keep_opposite_halves_of_one_env_measurement(
     [
         pytest.param(no_env_file, ExitCode.CONVERGED, id='no-env-file'),
         pytest.param(flag_default_moved, ExitCode.CONVERGED, id='flag-default-moved'),
-        pytest.param(identity_overridden_below_the_marker, ExitCode.ISSUE, id='identity-overridden-by-hand'),
         pytest.param(required_value_unset, ExitCode.ISSUE, id='required-value-unset'),
         pytest.param(required_file_absent, ExitCode.ISSUE, id='required-file-absent'),
     ],
@@ -263,7 +260,7 @@ def test_an_apply_with_nothing_to_repair_does_not_rewrite_the_file(sandbox: Sand
     round rewriting a file that had not moved. The file's own bytes are the
     evidence, since a rewrite that changed nothing is still the write this forbids.
     """
-    identity_overridden_below_the_marker(sandbox)
+    flag_nothing_declares(sandbox)
     settled = (sandbox.home / '.env').read_text()
 
     cli('env', 'apply')
@@ -284,18 +281,19 @@ def test_an_apply_with_nothing_to_repair_does_not_rewrite_the_file(sandbox: Sand
     ],
 )
 def test_show_renders_the_generated_section_for_the_machine_named(sandbox: Sandbox, cli: Run, named: str) -> None:
-    """`--machine` selects a manifest, so `show` answers for a box this one is not.
+    """`--profile` names another box's profile, so `show` answers for a box this one is not.
 
     That is what makes it useful before an install: the file it prints is the file
-    `apply` would write on the machine named, and this machine's own `~/.env` takes
-    no part in it.
+    `apply` would write on the box named, and this box's own `~/.env` takes no part
+    in it.
     """
-    harness.write_declaration(sandbox.repo, manifest=MACOS_MACHINE, machine='other')
+    other = sandbox.root / 'other.yml'
+    other.write_text(json.dumps(MACOS_MACHINE))
 
-    ran = cli('env', 'show', '--machine', named)
+    ran = cli('env', 'show', *(('--profile', str(other)) if named == 'other' else ()))
 
     assert ran.exit_code == ExitCode.CONVERGED
-    assert f'export MACHINE="${{MACHINE:-{named}}}"' in ran.stdout
+    assert f'# Generated for {named} from its profile' in ran.stdout
 
 
 def test_show_writes_nothing_at_all(sandbox: Sandbox, cli: Run) -> None:
@@ -307,7 +305,7 @@ def test_show_writes_nothing_at_all(sandbox: Sandbox, cli: Run) -> None:
     ran = cli('env', 'show')
 
     assert ran.exit_code == ExitCode.CONVERGED
-    assert 'export MACHINE=' in ran.stdout, 'it rendered the file it declined to write'
+    assert '# Generated for box from its profile' in ran.stdout, 'it rendered the file it declined to write'
     assert not sandbox.env_file.exists()
 
 
@@ -318,7 +316,7 @@ def test_show_names_a_required_value_without_carrying_one(sandbox: Sandbox, cli:
 
     ran = cli('env', 'show')
 
-    assert 'MATRIX_LOCAL_VALUE - an employer hostname' in ran.stdout
+    assert 'MATRIX_LOCAL_VALUE - a hostname only this box knows' in ran.stdout
     assert 'export MATRIX_LOCAL_VALUE' not in ran.stdout
 
 
@@ -595,14 +593,14 @@ def test_a_human_run_prints_the_verdict_on_stdout_and_its_evidence_on_stderr(san
 
 def test_a_check_lists_what_it_looked_at_and_was_happy_with(sandbox: Sandbox, cli: Run) -> None:
     """The other half of a measurement. `diff` returns only what differs, so
-    everything a healthy machine holds was invisible — and the name selecting the
-    manifest every other resource resolves against is exactly what someone looking
-    at this file wants to see the value of."""
-    required_value_unset(sandbox)
+    everything a healthy machine holds was invisible — and a flag every other
+    resource reads is exactly what someone looking at this file wants to see the
+    value of."""
+    sandbox.declare(flags={**ALPHA_ON, **LOCAL_VALUE})
 
     ran = cli('env', 'check')
 
-    assert 'matched MACHINE box' in unwrapped(ran.stderr)
+    assert 'matched ALPHA_FLAG' in unwrapped(ran.stderr)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -695,13 +693,12 @@ def test_show_names_the_dangling_home_gitconfig_that_check_reports(sandbox: Sand
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# A --machine naming no manifest
+# A --profile naming no file
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-UNKNOWN_MACHINE = ('--machine', 'nosuch')
-
-READ_VERBS = [
+VERBS = [
+    pytest.param(('env', 'apply'), id='env-apply'),
     pytest.param(('env', 'plan'), id='env-plan'),
     pytest.param(('env', 'check'), id='env-check'),
     pytest.param(('env', 'show'), id='env-show'),
@@ -710,41 +707,16 @@ READ_VERBS = [
 ]
 
 
-def test_the_write_verb_names_the_missing_manifest_and_the_ones_that_exist(sandbox: Sandbox, cli: Run) -> None:
-    """The write verb names the manifest it looked for and the ones that exist, and
-    answers the code every read verb answers.
-
-    The write verb and the read verbs answer alike, because the typo is the same
-    typo whichever verb is given it. A verb diagnosing it as an Issue would be
-    reporting a fault in the machine, and the machine is fine.
-    """
-    ran = cli('env', 'apply', *UNKNOWN_MACHINE)
+@pytest.mark.parametrize('argv', VERBS)
+def test_every_verb_reports_a_profile_that_is_not_there_by_its_path(sandbox: Sandbox, cli: Run, argv: tuple[str, ...]) -> None:
+    """The typo is the same typo whichever verb is given it, so each answers exit 2
+    and names the path. A verb diagnosing it as an Issue would be reporting a fault
+    in the machine, and the machine is fine. `test_composite.py` carries the rest
+    of the reasoning."""
+    ran = cli(*argv, '--profile', 'nosuch.yml', catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.USAGE
-    assert 'nosuch: has no manifest at' in unwrapped(ran.stderr)
-    assert 'Available: box' in unwrapped(ran.stderr)
-
-
-@pytest.mark.parametrize('argv', READ_VERBS)
-def test_a_read_verb_reports_a_machine_with_no_manifest_rather_than_crashing(sandbox: Sandbox, cli: Run, argv: tuple[str, ...]) -> None:
-    """A `--machine` naming no manifest is reported with the name, under exit 2.
-
-    `Session.machine` is lazy precisely so a run that never asks about a machine
-    pays nothing, and that once put the first read of the manifest inside the walk
-    rather than at `Session.resolve`. `assess` evaluates `session.plan` outside the
-    `try` that `measure` wraps each resource in, so the declaration failing to
-    load was not the refusal the walk turns every exception into — it escaped as a
-    traceback. `Session.resolve` now reads the manifest itself, which is what puts
-    the failure back in front of the handler.
-
-    The code is the one claim this file shares with `test_symlinks.py`,
-    `test_auth_credentials.py` and `test_composite.py`, and the latter carries the
-    reasoning.
-    """
-    ran = cli(*argv, *UNKNOWN_MACHINE, catch_exceptions=True)
-
-    assert ran.exit_code == ExitCode.USAGE
-    assert 'nosuch' in ran.stderr
+    assert 'nosuch.yml' in ran.stderr
 
 
 # ─────────────────────────────────────────────────────────────────────────────

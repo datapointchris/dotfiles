@@ -69,23 +69,6 @@ could change a real root would be the one that looks most harmless.
 """
 
 
-def owned_from_the_environment() -> tuple[Path, Path]:
-    """The two roots spelled from the variables `paths` reads, rather than from
-    `guards.OWNED`.
-
-    A second keying, so the assertion using it compares two derivations instead of
-    comparing the guard's declaration with itself. Nothing has to be assumed about
-    which fixtures redirect the variables: an autouse fixture that started doing so
-    would make the two derivations disagree, and that assertion is what says so.
-    """
-    state = os.environ.get('XDG_STATE_HOME')
-    config = os.environ.get('XDG_CONFIG_HOME')
-    return (
-        (Path(state) if state else Path.home() / '.local' / 'state').expanduser().resolve() / 'dotfiles',
-        (Path(config) if config else Path.home() / '.config').expanduser().resolve() / 'dotfiles',
-    )
-
-
 class RaisesWhenMeasured:
     """A resource whose `observe` raises, so the engine's boundary is what is under
     test and nothing reaches the world to get there."""
@@ -168,14 +151,10 @@ def test_a_refusal_survives_the_boundary_the_engine_wraps_a_resource_in(monkeypa
     monkeypatch.setattr(engine, 'resources', lambda: {'packages': RaisesWhenMeasured(WroteOntoThisMachine('probe'))})
 
     with pytest.raises(WroteOntoThisMachine):
-        list(engine.assess(Session(machine_name=MACHINE)))
+        list(engine.assess(Session()))
 
 
 # ── what the guard covers ─────────────────────────────────────────────────────
-
-
-def test_the_guarded_roots_are_the_two_directories_this_tool_owns() -> None:
-    assert owned_from_the_environment() == guards.OWNED
 
 
 def test_every_write_verb_is_refused_on_each_owned_root_and_under_it() -> None:

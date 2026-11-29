@@ -504,7 +504,7 @@ def upload(
     ),
 )
 def download(
-    machine: str = typer.Option(None, '--machine', help="Whose shelf to read, by its manifest's name (default: this machine's)"),
+    machine: str = typer.Option(None, '--machine', help="Whose shelf to read, by its profile's machine name (default: this machine's)"),
     limit: int = LimitOption,
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
@@ -582,7 +582,6 @@ def send(identifier: str | None) -> tuple[str, int]:
     """
     where = transport.reachable()
     session = Session.resolve(None)
-    trust = session.machine.coordinates.network_trust
 
     directory = transport.reports_for(where, session.machine_name)
     chosen = [find(identifier)] if identifier else runs.list_runs(machine=paths.MACHINE_ID)
@@ -591,7 +590,7 @@ def send(identifier: str | None) -> tuple[str, int]:
         raise typer.Exit(ExitCode.ISSUE)
 
     already = frozenset(transport.listed(where, directory) or ())
-    identities = publishing.identifying(trust)
+    identities = publishing.identifying(publishing.configured_hostname())
     sent = 0
     # One directory for the whole send, removed when it ends. A record and its
     # log share a stem and differ by suffix, and two runs cannot share a

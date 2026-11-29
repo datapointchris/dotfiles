@@ -1,14 +1,14 @@
 """Build an offline installation bundle for dotfiles.
 
 Downloads every GitHub release binary, cargo binary, Go binary and install
-script a manifest asks for, verifies each against the checksum its release
+script a profile asks for, verifies each against the checksum its release
 published, and writes them into one tarball for a machine that cannot reach the
 network.
 
 Reached only through `dotfiles bundle create`, which calls `build` directly.
 
 Output:
-    dotfiles-offline-v{YYYYMMDDTHHMMSSZ}-{manifest}-{os}-{arch}.tar.gz
+    dotfiles-offline-v{YYYYMMDDTHHMMSSZ}-{machine}-{os}-{arch}.tar.gz
 
 Streams: everything a person reads goes to stderr, and stdout carries the
 tarball path under --print-path and nothing else, so the build can be piped
@@ -18,6 +18,7 @@ into whatever consumes the bundle.
 from __future__ import annotations
 
 import contextlib
+import dataclasses as dc
 import datetime as dt
 import gzip
 import json
@@ -39,8 +40,10 @@ import httpx2
 from dotfiles import catalog
 from dotfiles import effects
 from dotfiles import github_release
+from dotfiles import installed_engine
 from dotfiles import machine as machines
 from dotfiles import paths
+from dotfiles import profile as profiles
 from dotfiles import publishing
 from dotfiles import releases as upstream_releases
 from dotfiles import resolve
@@ -120,17 +123,18 @@ BUNDLE_README = """\
 Dotfiles Offline Installers
 ============================
 
-Copy this tarball to ~/ on the target machine, clone the repo, and run the
-bootstrap in offline mode — it finds and unpacks the tarball itself:
+Copy this tarball to ~/ on the target machine, beside the box's
+~/.config/dotfiles/profile.yml. Unpack it, then run the bootstrap from the base
+it carries, in offline mode:
 
-  git clone https://github.com/datapointchris/dotfiles.git
-  cd dotfiles && ./install.sh --machine <name> --offline
-  dotfiles apply --machine <name> --offline
+  tar -xzf <this tarball> && sh installers/base/install.sh --offline
+  dotfiles apply --offline
 
-The bootstrap installs the CLI and stops, printing that second line back.
-Everything comes out of $XDG_CACHE_HOME/dotfiles/staged/<this bundle's name>/.
-bin/uv and wheels/ are what let the bootstrap install the CLI with no network
-at all; the rest is what the apply then installs onto the machine.
+The bootstrap installs the CLI from engine/ and stops, printing that second line
+back. Everything comes out of $XDG_CACHE_HOME/dotfiles/staged/<this bundle's
+name>/. bin/uv, wheels/ and engine/ are what let the bootstrap install the CLI
+with no network at all; base/ is what the apply deploys, and the rest is what it
+installs onto the machine.
 
 Directory Structure:
   <bundle name>/
@@ -140,6 +144,8 @@ Directory Structure:
   |-- README.txt      # this file
   |-- bin/            # the uv binary
   |-- wheels/         # the CLI's own dependency closure
+  |-- engine/         # the CLI's wheel, built from the commit base/ holds
+  |-- base/           # the trees an apply deploys, at that commit
   |-- binaries/       # GitHub release binaries + cargo tools
   |-- go-binaries/    # pre-built Go tool binaries
   |-- winget-binaries/ # Windows .exe files for a machine that cannot reach the Store
@@ -178,11 +184,11 @@ class BundleError(Refusal):
     """A failure that should end the build with a message rather than a traceback."""
 
 
-def bundle_name(manifest: str, os_name: str, arch: str, when: dt.datetime, *, sparse: bool = False) -> str:
+def bundle_name(machine: str, os_name: str, arch: str, when: dt.datetime, *, sparse: bool = False) -> str:
     """Stamped to the second in UTC, so a name orders and dates itself.
 
     Three things read this stamp and a day is too coarse for all of them. Two
-    builds of one manifest in a day collide outright. `offline_bundle.newest`
+    builds for one machine in a day collide outright. `offline_bundle.newest`
     ranks archives by sorting their names, and a tie there is decided by whatever
     order the filesystem listed them. And `bundle download` reports how long ago a
     bundle was built, which is the question a person asks first — "today" is not
@@ -192,7 +198,7 @@ def bundle_name(manifest: str, os_name: str, arch: str, when: dt.datetime, *, sp
     would interleave them wrongly for half the year.
     """
     stamped = when.astimezone(dt.UTC).strftime('%Y%m%dT%H%M%SZ')
-    return f'dotfiles-offline-v{stamped}-{manifest}-{os_name}-{arch}{"-sparse" if sparse else ""}'
+    return f'dotfiles-offline-v{stamped}-{machine}-{os_name}-{arch}{"-sparse" if sparse else ""}'
 
 
 @dataclass(frozen=True)
@@ -739,7 +745,7 @@ class Bundle:
         says what it is: planned against a report, and it left nothing out.
 
         `built_for` is which *box* the premise came from, where `machine` is the
-        manifest. Two machines share one manifest, so the manifest cannot say
+        profile's name. Two boxes can share one profile, so the profile cannot say
         whether a sparse bundle's omissions are true of the box unpacking it — and
         the builder never knows which box it is building for. Recorded here so the
         target, which does know, can refuse it.
@@ -999,7 +1005,7 @@ def add_winget_binaries(bundle: Bundle, cache: DownloadCache, items: tuple[Desir
 
     The category whose machine cannot use its declared installer at all. Everywhere
     else the bundle is an alternative to a slow or unreachable source; here the
-    restricted network blocks the Store outright, so a Windows manifest that declares
+    restricted network blocks the Store outright, so a Windows profile that declares
     only `winget_packages` has exactly one install route and this is the other end
     of it. That is what the `repo` and `asset` columns are declared for.
 
@@ -1259,9 +1265,9 @@ WHEEL_PLATFORMS = {
 """The `(prefix, suffix)` a wheel's platform tag has to carry, per target.
 
 Total over `OSFamily` x `Arch` rather than over the families that existed when it
-was written. `wheel_matches` subscripts it directly, so a coordinate a manifest
+was written. `wheel_matches` subscripts it directly, so a coordinate a profile
 can legally declare and this cannot answer is a bare `KeyError` from the middle of
-a download loop — which is what a Windows manifest got, on the first wheel PyPI
+a download loop — which is what a Windows profile got, on the first wheel PyPI
 serves for any platform. A bundle for that machine could not be built at all,
 which is a strange way for a table to report a missing row.
 """
@@ -1426,6 +1432,22 @@ def add_wheels(bundle: Bundle, cache: DownloadCache) -> None:
             bundle.record('wheel', name, version, file['filename'])
 
 
+def add_engine_and_base(bundle: Bundle) -> None:
+    """The engine's wheel and the base at the commit it was built from, both or neither.
+
+    A box that takes its bundles runs that wheel and deploys that base, so it needs
+    no clone. A base that names no commit carries neither, because a wheel could
+    not then say which engine it is.
+    """
+    if not installed_engine.base_commit(paths.REPO_ROOT):
+        log.warning(f'{paths.REPO_ROOT} names no commit, so this bundle carries no engine and no base')
+        return
+    log.info('Building the engine and copying the base...')
+    wheel = installed_engine.build_wheel(paths.REPO_ROOT, bundle.staging / installed_engine.ENGINE_DIR)
+    installed_engine.export_base(paths.REPO_ROOT, bundle.staging / installed_engine.BASE_DIR)
+    log.info(f'  engine {wheel.name} and base at {installed_engine.base_commit(paths.REPO_ROOT)[:12]}')
+
+
 def version_the_script_installs(entry: catalog.CustomInstaller) -> str:
     """The tool version a staged install script produces, or '' where nothing says.
 
@@ -1507,7 +1529,7 @@ def within(items: tuple[DesiredItem, ...], entries: tuple[str, ...]) -> tuple[De
 
 
 def build(
-    manifest_name: str,
+    profile: profiles.Profile,
     arch: str,
     use_cache: bool,
     when: dt.datetime | None = None,
@@ -1520,11 +1542,15 @@ def build(
     A return value, not a printed side effect: that is the whole reason this
     file is not a shell script.
 
-    The OS is read off the manifest and only the CPU is passed in, which is the
-    split `Target` already makes: a manifest declares what a machine is, and no
-    manifest anywhere says what processor it runs on. Taking both from a caller
-    let them contradict each other, and a linux manifest asked for with a darwin
-    target built a tarball of the wrong binaries without saying so.
+    The OS is read off the profile and only the CPU is passed in, which is the
+    split `Target` already makes: a profile declares what a machine is, and no
+    profile says what processor it runs on. Taking both from a caller let them
+    contradict each other, and a linux box asked for with a darwin target built a
+    tarball of the wrong binaries without saying so.
+
+    **The profile is input from another machine**, so its overlays are dropped and
+    only what base declares resolves. A request's profile comes off a shared
+    remote, and an overlay path it names is a path on that box, never here.
 
     `against` is a status document the target published, and it makes the build
     *sparse*: every tool it reports at the version upstream currently publishes is
@@ -1533,20 +1559,22 @@ def build(
     carried less would be indistinguishable from one that failed to carry more.
 
     The document is refused where it names a different machine. A bundle is built
-    for one manifest and its contents are that manifest's plan, so diffing it
+    for one profile and its contents are that profile's plan, so diffing it
     against another machine's report omits whatever the two happen to share and
     reports the result as measured.
     """
     # The same resolution the install performs, for a machine that is not this one
     # and a target that need not be its own. Asking the resolver rather than
-    # re-reading the manifest is what stops the bundle staging one set of tools
+    # re-reading the profile is what stops the bundle staging one set of tools
     # while `dotfiles apply` on the target goes looking for another — and it is
-    # what makes a coordinate the manifest declares (`requires_wsl_host`) narrow
+    # what makes a coordinate the profile declares (`requires_virtualization`) narrow
     # the bundle, which a filter over entry names cannot see.
+    machine_name = profile.machine
     try:
-        machine = machines.load(manifest_name)
+        base_only = dc.replace(profile, overlays=())
+        machine = machines.load(base_only, paths.REPO_ROOT, source=Path(f'{machine_name}.yml'), home=Path.home())
         plan = resolve.resolve(catalog.load(), machine)
-    except (catalog.CatalogError, machines.MachineError) as refused:
+    except (catalog.CatalogError, machines.MachineError, profiles.ProfileError) as refused:
         raise BundleError(str(refused)) from refused
 
     if arch not in set(Arch):
@@ -1554,19 +1582,19 @@ def build(
 
     os_name = str(machine.coordinates.os_family)
     reported = read_status(against) if against else None
-    if reported is not None and reported.get('machine') != manifest_name:
+    if reported is not None and reported.get('machine') != machine_name:
         raise BundleError(
-            f'{against} reports {reported.get("machine")!r} and this builds for {manifest_name!r}\n'
+            f'{against} reports {reported.get("machine")!r} and this builds for {machine_name!r}\n'
             'a sparse bundle diffs one machine against its own report, never against another one'
         )
 
     left_out = left_out_of(plan, entries)
 
     built_at = when or dt.datetime.now(dt.UTC)
-    name = bundle_name(manifest_name, os_name, arch, built_at, sparse=reported is not None or bool(entries))
+    name = bundle_name(machine_name, os_name, arch, built_at, sparse=reported is not None or bool(entries))
     log.info(f'Creating offline bundle: {name}')
     log.info(f'Target platform: {os_name}/{arch}')
-    log.info(f'Manifest filter: {manifest_name}')
+    log.info(f'Profile: {machine_name}')
     if entries:
         log.info(f'Scoped to {", ".join(sorted(entries))}, leaving out {len(left_out)} other entry(s)')
     if request:
@@ -1581,7 +1609,7 @@ def build(
     tarball_path = paths.archive_dir() / f'{name}.tar.gz'
 
     with tempfile.TemporaryDirectory() as workspace:
-        bundle = Bundle(Path(workspace) / ARCHIVE_MEMBER, os_name, arch, manifest_name, built_at)
+        bundle = Bundle(Path(workspace) / ARCHIVE_MEMBER, os_name, arch, machine_name, built_at)
         if reported is not None and against is not None:
             bundle.built_for = publishing.published_by(reported, against.name)
             bundle.plan_against(against, reported)
@@ -1592,6 +1620,7 @@ def build(
 
         add_uv(bundle, cache)
         add_wheels(bundle, cache)
+        add_engine_and_base(bundle)
         add_github_releases(bundle, cache, within(plan.for_section('github_releases'), entries))
         add_go_binaries(bundle, cache, within(plan.for_section('go_tools'), entries))
         add_cargo_binaries(bundle, cache, within(plan.for_section('cargo_packages'), entries))
@@ -1627,9 +1656,9 @@ def build(
     # A requested bundle is collected and staged by the box that asked for it.
     if not request:
         log.info('To use this bundle:')
-        log.info('  1. Copy the tarball to ~/ or ~/dotfiles/ on the target machine')
-        log.info('  2. Bootstrap: ./install.sh --machine <name> --offline')
-        log.info('  3. Install:   dotfiles apply --machine <name> --offline')
+        log.info('  1. Copy the tarball to ~/ on the target machine, beside its ~/.config/dotfiles/profile.yml')
+        log.info('  2. Bootstrap: ./install.sh --offline')
+        log.info('  3. Install:   dotfiles apply --offline')
 
     # After the tarball, so a build is never delayed or failed by housekeeping.
     if cache.enabled:

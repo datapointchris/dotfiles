@@ -30,11 +30,13 @@ import shlex
 import tempfile
 from pathlib import Path
 
+import yaml
 from harness import DOCKER_DIR
 from harness import Environment
 from harness import Machine
 from harness import container_name
 from harness import docker
+from harness import profile_document
 
 NETWORK = 'dotfiles-e2e-exchange'
 """The docker network both containers join, so each resolves the other by name."""
@@ -58,12 +60,12 @@ BUILDER = Environment(
     image='dotfiles-test-base:ubuntu-26.04',
     user='testuser',
     home='/home/testuser',
-    manifest='wsl-work-workstation',
+    machine='wsl-work-workstation',
     build_image=('bash', str(DOCKER_DIR / 'build-base.sh')),
 )
 """The machine with a network, building for the machine without one.
 
-Its manifest is the *target's*, because that is what a bundle is built against —
+Its machine is the *target's*, because that is what a bundle is built against —
 the builder never installs anything and its own coordinates are never consulted.
 Not firewalled, and that is the whole point of it: `bundle create` resolves every
 upstream version and downloads every asset, which is what the offline box cannot
@@ -258,11 +260,11 @@ def stage_full_bundle(builder: Machine, machine: Machine) -> str:
     Where `install.sh --offline` looks, which is the home directory. No transport,
     per `carry` — this is the bundle that arrives before there is anything to run.
     """
-    built = build_bundle_in(builder, machine.environment.manifest)
+    built = build_bundle_in(builder, machine.environment)
     return carry(builder, machine, built)
 
 
-def build_bundle_in(builder: Machine, manifest: str, *, against: str | None = None) -> str:
+def build_bundle_in(builder: Machine, target: Environment, *, against: str | None = None) -> str:
     """Build a bundle inside the builder and return the path it printed.
 
     `--print-path` makes the archive's name the build's return value. The log
@@ -275,9 +277,12 @@ def build_bundle_in(builder: Machine, manifest: str, *, against: str | None = No
     a fact to rely on.
     """
     against_flag = f' --against {shlex.quote(against)}' if against else ''
+    profile = f'{builder.environment.home}/target-profiles/{target.machine}.yml'
+    document = shlex.quote(yaml.safe_dump(profile_document(target), sort_keys=False))
+    builder.exec(f'mkdir -p "$(dirname {profile})" && printf %s {document} > {profile}', check=True)
     built = builder.exec(
         f'cd {builder.environment.home}/dotfiles && '
-        f'uv run dotfiles bundle create --machine {shlex.quote(manifest)} --arch x86_64{against_flag} --print-path',
+        f'uv run dotfiles bundle create --profile {shlex.quote(profile)} --arch x86_64{against_flag} --print-path',
         check=True,
     )
     path = built.stdout.strip().splitlines()[-1] if built.stdout.strip() else ''

@@ -18,12 +18,13 @@
 # is how a row says it is one of the exceptions.
 #
 # Narrowing is per entry, and an entry carries only the key that decides it:
-#   requires_package   a system package this machine's manifest installs
-#   feature            a manifest boolean
-#   <axis>             any coordinate SystemConfig carries a field for, today
-#                      os_family, host, display_stack, network_trust and
-#                      package_manager
-# An entry with none of them applies to every machine.
+#   requires_package   a system package this machine's profile installs
+#   opt_in: true       the row applies only where a profile or tool set names it,
+#                      under its section's key
+#   <axis>             any coordinate SystemConfig carries a field for: os_family,
+#                      virtualization, display_stack and package_manager
+# An entry with none of them applies to every machine. An overlay's system.yml
+# adds rows under the same section keys, and a name both declare is refused.
 #
 # `scope: user` on a systemd unit narrows nothing. It says which manager reads
 # and writes the row — `systemctl --user`, against the calling account rather
@@ -84,17 +85,6 @@ systemd_units:
     scope: user
     needs_root: false
     enabled: false
-
-  # The unit file deploys from configs/trust/fleet/ to every machine on that trust,
-  # and only a manifest setting `desk_runner` enables it. It loads its own client
-  # and secret, kept apart from every other unit's environment.
-  - name: fleet-desk-runner.service
-    description: Run what this desk's sessions queued
-    feature: desk_runner
-    scope: user
-    needs_root: false
-    enabled: true
-    active: true
 
   # The save tmux needs at a shutdown, taken before anything is stopped. Continuum
   # saves only while a client draws the status line, so this is also the one save
@@ -423,33 +413,10 @@ managed_files:
   # other account on the machine.
   - name: zdotdir
     description: XDG zsh config location, system-wide
-    feature: configure_zsh
+    opt_in: true
     path: /etc/zshenv
     alternate_path: /etc/zsh/zshenv
     append_line: export ZDOTDIR="$HOME/.config/zsh"
-
-  # pam_faillock ships this file as comments alone, so its built-in deny=3 is what
-  # runs. Three is low enough that one tool retrying sudo without a tty spends the
-  # whole budget before a human is ever prompted, and locks the account for the
-  # ten minutes `unlock_time` defaults to. Appending is the whole override: every
-  # other setting stays on the built-in default because every other line is a
-  # comment.
-  #
-  # Five rather than more, because this is a brute-force control and every step up
-  # buys attempts for whoever is guessing. Five clears the retrying-tool case and
-  # stays inside what a hardening baseline asks for.
-  #
-  # `network_trust: fleet`, because loosening an authentication control is a
-  # decision about a machine, and off the fleet the machine is somebody else's.
-  # Rewriting /etc/security/faillock.conf on a managed box is this repo weakening a
-  # security control on hardware it does not own — and the built-in deny=3 is a
-  # perfectly good answer there.
-  - name: faillock-deny
-    description: Failed authentications tolerated before the account locks
-    os_family: linux
-    network_trust: fleet
-    path: /etc/security/faillock.conf
-    append_line: deny = 5
 
   # `/etc/vivaldi/policies`, not `/etc/opt/vivaldi/policies`. Every guide online
   # says the latter, because that is where Google-branded Chrome reads; Vivaldi
@@ -527,7 +494,7 @@ managed_files:
 login_shell:
   - name: zsh
     description: The login shell for this account
-    feature: configure_zsh
+    opt_in: true
 
 # ── macOS preferences ───────────────────────────────────────────
 # Every `defaults` key this repo owns. Unprivileged both ways — a Mac's
@@ -1013,7 +980,7 @@ steps:
     needs_root: false
   - name: windows-fonts
     description: fontconfig pointing at the Windows user font directory
-    host: wsl
+    virtualization: wsl
 
   # tmux and nvim resize on ctrl+shift+arrow. Windows Terminal binds the up and
   # down chords to scrolling by default and never passes them to WSL, so left and
@@ -1022,27 +989,8 @@ steps:
   # and color schemes and no key bindings.
   - name: windows-terminal-resize-keys
     description: Windows Terminal leaving ctrl+shift+up and ctrl+shift+down to tmux and nvim
-    host: wsl
+    virtualization: wsl
 
-  # A scheduled job writes /etc/hosts from the fleet's inventory with
-  # `sudo -n /usr/bin/tee /etc/hosts`, and this rule is what lets it do so with
-  # nobody there. Without it the job is refused, never prompted: a sudo that
-  # prompts with no terminal fails authentication, and pam_faillock counts every
-  # one toward faillock-deny's limit above.
-  #
-  # tee rather than a script installed for the purpose. It is the operating
-  # system's own file in a directory only root writes, and sudoers matches its
-  # argument exactly, so the rule writes /etc/hosts and nothing else. The content
-  # arrives on stdin as data.
-  #
-  # `network_trust: fleet` for faillock-deny's reason: loosening sudo is a
-  # decision about a machine this repo's owner owns. Linux only, because only
-  # the Linux boxes run the schedule. Nothing in the rule is Linux-specific.
-  - name: etc-hosts-sudo-grant
-    description: sudo runs /usr/bin/tee /etc/hosts for this account without a password
-    os_family: linux
-    network_trust: fleet
-    needs_root: true
 
 # Commands this account runs on an interval. `providers/timers.py` installs them
 # and `timer_reports.py` records each run. Windows has neither manager, so every
@@ -1054,104 +1002,8 @@ user_timers:
     every: 1d
     excludes_os_family: windows
 
-  - name: repos-fetch
-    description: Fetch the remotes of every clone syncer tracks
-    argv: [syncer, fetch]
-    every: 10m
-    network_trust: fleet
-    excludes_os_family: windows
-
-  - name: repos-apply
-    description: Carry out each clone's syncer policy, cloning any registered repo this box lacks
-    argv: [syncer, apply]
-    every: 1d
-    network_trust: fleet
-    excludes_os_family: windows
-
-  # The poll that carries a new commit on the Claude Code profile's source to every
-  # box but the one that landed it, whose post-merge hook applies at once. A run
-  # with nothing new is one fetch and builds nothing.
-  - name: claude-baseline-apply
-    description: Pull the Claude Code profile's source checkout and apply it to ~/.claude where main has moved
-    argv: [~/tools/claude/scripts/pull-checkout-and-apply-baseline]
-    every: 1m
-    network_trust: fleet
-    excludes_os_family: windows
-
-  # A session leaves this desk a week after its last write, once the warehouse
-  # rebuilds each of its files byte for byte, and a restore brings it back. A run
-  # checks at most 2 GiB, so a desk's backlog leaves over several days.
-  - name: claude-sessions-age-out
-    description: Remove this desk's Claude Code sessions past a week that the warehouse rebuilds byte for byte
-    argv: [fleet, machine, claude-sessions, age-out]
-    every: 1d
-    at: "04:30"
-    network_trust: fleet
-    excludes_os_family: windows
-
-  # A new server's host key reaches every other desk at its next run. The desk
-  # that provisioned the server learned the key when it read it.
-  - name: known-hosts-apply
-    description: Converge this desk's known_hosts to the declared host key of each server
-    argv: [fleet, machine, known-hosts, apply]
-    every: 1h
-    network_trust: fleet
-    excludes_os_family: windows
-
-  # These run only where a manifest sets primary_workstation. What they build
-  # syncs to the other machines, or reads this machine's own sessions.
-  - name: exemplar-pull
-    description: Fast-forward the read-only reference clones under ~/code/refs
-    argv: [syncer, apply, -c, ~/.local/share/terminal-library-fleet/exemplar-repos.json]
-    every: 1w
-    network_trust: fleet
-    feature: primary_workstation
-    excludes_os_family: windows
-  - name: indy-index
-    description: Re-index indy's search store
-    argv: [indy, index]
-    every: 1d
-    at: "07:00"
-    network_trust: fleet
-    feature: primary_workstation
-    excludes_os_family: windows
-  - name: worker-health
-    description: Whether each headless Claude worker on this machine is still producing
-    argv: [uv, run, --script, ~/.claude/hooks/worker-health, --save, --json]
-    every: 1d
-    network_trust: fleet
-    feature: primary_workstation
-    excludes_os_family: windows
 
 # Commands this account keeps running, each started again whenever it exits.
 # `providers/user_services.py` installs them. A row applies only where the plan
 # installs the program its argv starts, so a box without that program owes nothing.
-user_services:
-  # Every file a Claude Code session writes beside its transcript, sent whole over
-  # OTLP through this desk's Alloy on 127.0.0.1:4318. Its ledger keeps a restart
-  # from sending a file again. It exits when an install replaces its binary, and
-  # the restart runs the new one.
-  - name: session-files-ship
-    description: Send each file Claude Code sessions write beside their transcripts to the warehouse
-    argv: [fleet, warehouse, session-files, ship]
-    network_trust: fleet
-    excludes_os_family: windows
-
-  # Every version of a file people edit, as a synced folder writes it or a landing
-  # moves a checkout's default branch, sent through the same Alloy. Its ledgers keep a
-  # restart from sending a version again, and a first start sends each synced
-  # file once. It exits when an install replaces its binary.
-  - name: file-versions-ship
-    description: Send each version of an edited file to the warehouse as it is written
-    argv: [fleet, warehouse, file-versions, ship]
-    network_trust: fleet
-    excludes_os_family: windows
-
-  # The clock behind the waybar pill: it counts the time since the last nudge at
-  # this desk and nudges toward the next thing at the interval. Only a manifest
-  # setting `desk_nudge` runs it. `doit desk-nudge pause` holds the nudge, because
-  # apply starts a stopped unit again. It exits when an install replaces its binary.
-  - name: desk-nudge
-    description: Count the time since the last nudge at this desk and nudge toward the next thing at the interval
-    argv: [doit, desk-nudge, watch]
-    feature: desk_nudge
+user_services: []

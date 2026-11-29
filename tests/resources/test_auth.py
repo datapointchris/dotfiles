@@ -1,4 +1,4 @@
-"""The tools a machine declares under `auth:`: probed locally, never repaired.
+"""The tools a profile declares under `logged_in_clis:`: probed locally, never repaired.
 
 Every probe is exercised against a shadowed binary or a real file under
 `tmp_path`, so nothing here reads whichever tools the machine running the suite
@@ -13,13 +13,10 @@ import contextlib
 import os
 import sqlite3
 import stat
-from itertools import chain
 from pathlib import Path
 
 import pytest
 
-from dotfiles import machine as machines
-from dotfiles import paths
 from dotfiles.plan import Preconditions
 from dotfiles.privilege import Privilege
 from dotfiles.resources import OutcomeStatus
@@ -47,12 +44,13 @@ def build(tmp_path: Path, *tools: str) -> Session:
     seam `GIT_CONFIG_GLOBAL` gives `test_identity.py` rather than a patch.
     """
     install = tmp_path / 'install'
-    (install / 'manifests').mkdir(parents=True, exist_ok=True)
+    install.mkdir(parents=True, exist_ok=True)
     (install / 'packages.yml').write_text('{}')
     (install / 'flags.yml').write_text('{}')
     declared = ''.join(f'  - {tool}\n' for tool in tools)
-    (install / 'manifests' / 'box.yml').write_text(f'machine: box\nplatform: linux\nauth:\n{declared}')
-    return Session(machine_name='box', repo=tmp_path, home=tmp_path)
+    logins = f'logged_in_clis:\n{declared}' if tools else ''
+    (tmp_path / 'profile.yml').write_text(f'schema_version: 1\nmachine: box\nplatform: linux\n{logins}')
+    return Session(profile_path=tmp_path / 'profile.yml', repo=tmp_path, home=tmp_path)
 
 
 @pytest.fixture
@@ -75,36 +73,6 @@ def xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def changes(session: Session) -> tuple:
     return auth.RESOURCE.diff(session.plan, auth.RESOURCE.observe(session, session.plan))
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# The declaration against the code
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def declared_tools() -> set[str]:
-    return set(chain.from_iterable(machines.load(name, paths.REPO_ROOT).auth for name in machines.names(paths.REPO_ROOT)))
-
-
-def test_every_declared_tool_has_a_probe() -> None:
-    """The direction that matters: a name nothing implements reads as converged.
-
-    `observe` answers `UNKNOWN` for one, which `sift` counts as unmeasured and
-    keeps out of the exit code — so a typo in an `auth:` list would leave the
-    machine looking sound while the tool it meant to ask about went unasked.
-    """
-    named = declared_tools()
-
-    assert named <= set(auth.PROBES), f'declared with no probe: {sorted(named - set(auth.PROBES))}'
-
-
-def test_every_probe_is_declared_by_some_manifest() -> None:
-    """The other direction, and the half `validate.py` structurally cannot ask: a
-    synthetic tree can replace the manifests while these functions are always the
-    real ones. A probe nothing declares is dead code that reads as maintained."""
-    named = declared_tools()
-
-    assert set(auth.PROBES) <= named, f'probes nothing declares: {sorted(set(auth.PROBES) - named)}'
 
 
 LOCAL_PROBES = {f'{tool} auth status' for tool in KEYCHAIN_CLIS} | {'bbkt config path token'}
@@ -190,7 +158,7 @@ def test_a_probe_that_never_answered_is_not_evidence_about_a_credential(
 ) -> None:
     """`effects.run` reports a deadline as an exit code rather than an exception, so
     a hung keychain daemon arrives looking exactly like a clean "logged out" — and
-    the deadline is per tool, over as many as a manifest declares. Read as logged
+    the deadline is per tool, over as many as a profile declares. Read as logged
     out it advises a login on a machine that may well have one."""
     executable(fake_bin, tool, '#!/bin/sh\nsleep 30\n')
     monkeypatch.setattr(auth.evidence, 'PROBE_SECONDS', 0.2)

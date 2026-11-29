@@ -31,8 +31,9 @@ mapping to anything watching. Run it when you need the answer, not on a schedule
 
 `dotfiles bundle create` writes one tarball for a machine that is not the one
 running it. `src/dotfiles/create_bundle.py` says what goes into it, and
-`dotfiles bundle create --help` says why neither `--machine` nor `--arch` has a
-default.
+`dotfiles bundle create --help` says why neither `--profile` nor `--arch` has a
+default. The profile is a copy of the restricted box's own
+`~/.config/dotfiles/profile.yml`.
 
 The bundle carries the bootstrap as well as the tools: `uv` for the target
 platform, and a wheelhouse holding the CLI's own dependency closure. Without
@@ -46,7 +47,7 @@ that changes every build. `dotfiles bundle upload` finds the newest itself, whic
 is why the handoff is two commands rather than a substitution:
 
 ```bash
-dotfiles bundle create --machine wsl-work-workstation --arch x86_64
+dotfiles bundle create --profile wsl-work-profile.yml --arch x86_64
 dotfiles bundle upload
 ```
 
@@ -69,7 +70,7 @@ Then, from the restricted box:
 
 ```bash
 dotfiles bundle download
-dotfiles apply --machine wsl-work-workstation --offline
+dotfiles apply --offline
 dotfiles status upload
 ```
 
@@ -90,7 +91,7 @@ The record says what the run decided and the log beside it says what it ran,
 which is the pair that answers a converge nobody was watching.
 
 On a machine with no CLI yet the bootstrap comes first.
-`./install.sh --machine NAME --offline` finds the newest archive in the download
+`./install.sh --offline` finds the newest archive in the download
 cache, beside the checkout or in `$HOME`, unpacks it under
 `$XDG_CACHE_HOME/dotfiles/staged/`, installs uv and the CLI from it with no index
 at all, and prints the apply line above. The flag means a different thing on
@@ -99,8 +100,8 @@ blocked items from it and contacts no remote.
 
 ## The config names what this network blocks, and one apply routes around it
 
-This box is only partly blocked. Its config, deployed from
-`configs/trust/nonfleet/.config/dotfiles/config.toml`, lists the hosts it refuses
+This box is only partly blocked. Its config, deployed from the box's local
+overlay at `~/.config/dotfiles/local-overlay/`, lists the hosts it refuses
 under `[network] blocked`. `dotfiles network check` probes the hosts the plan
 reaches. It names a refused host the list leaves out, and a listed host that
 answers.
@@ -115,7 +116,7 @@ That makes the whole box one command, after the checkout is current:
 
 ```bash
 dotfiles update
-dotfiles apply --machine wsl-work-workstation
+dotfiles apply
 ```
 
 apt is asked what is behind, plugin checkouts are pulled, and TPM and lazy sync
@@ -137,7 +138,7 @@ the restricted box already has, scoped to packages and toolchains and to nothing
 Then, where the network is:
 
 ```bash
-dotfiles bundle create --machine wsl-work-workstation --arch x86_64 --against latest
+dotfiles bundle create --profile wsl-work-profile.yml --arch x86_64 --against latest
 dotfiles bundle upload
 ```
 
@@ -202,7 +203,7 @@ The bundle carries them, the same way it carries every other category.
 
 Each `winget_packages` row in `install/packages.yml` names a GitHub repo and
 asset alongside the Store id, so one declaration is installable two ways.
-`bundle create --machine windows-work-workstation` stages the `.exe` from the
+`bundle create --profile` for the Windows box stages the `.exe` from the
 release and verifies it against the published checksum.
 `src/dotfiles/providers/winget.py` says which source a run prefers and why that
 is decided by what arrived rather than by a mode.

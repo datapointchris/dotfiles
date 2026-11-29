@@ -1791,7 +1791,7 @@ def test_a_copy_a_declared_package_owns_is_explained(tmp_path: Path, fake_bin: P
     executable(second_bin(tmp_path, monkeypatch), 'frob')
     executable(fake_bin, 'pacman', OWNED_BY_FROBNICATE)
     declared = {**CARGO_TOOL, 'system_packages': [{'name': 'frobnicate', 'apt': 'frobnicate', 'pacman': 'frobnicate'}]}
-    live = session(tmp_path, declared, {**DECLARES_FROB, 'system_packages': 'workstation'})
+    live = session(tmp_path, declared, {**DECLARES_FROB, 'system_packages': True})
 
     assert shadow_changes(live) == []
 
@@ -1925,7 +1925,7 @@ def test_a_machine_declaring_no_owned_tools_reports_none_of_theirs(tmp_path: Pat
     go_bin(tmp_path)
     fake_go(monkeypatch, fake_bin, ('frobnicate', 'github.com/go-task/frobnicate'))
     system_only = {'system_packages': [{'name': 'frobnicate', 'apt': 'frobnicate', 'pacman': 'frobnicate'}]}
-    live = session(tmp_path, system_only, {'machine': 'box', 'platform': 'linux', 'system_packages': 'workstation'})
+    live = session(tmp_path, system_only, {'machine': 'box', 'platform': 'linux', 'system_packages': True})
 
     assert undeclared_own(live) == []
 

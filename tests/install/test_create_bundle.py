@@ -551,8 +551,8 @@ class TestBundleRoundTrip:
 class TestWingetBundling:
     """The only category whose machine cannot use its declared installer at all.
 
-    The employer network blocks the Store outright, so `winget_packages` is not a
-    section with a slow alternative — a Windows manifest declaring only these rows
+    The managed network blocks the Store outright, so `winget_packages` is not a
+    section with a slow alternative — a Windows profile declaring only these rows
     has one install route, and this is the other end of it. A section that goes
     unstaged leaves that machine with the blocked route and nothing else.
 

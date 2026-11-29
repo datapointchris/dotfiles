@@ -59,12 +59,11 @@ How a run renders on screen is `src/dotfiles/output.py`, which argues its own
 choices. None of that reaches `--json`, which a caller parses instead of the
 screen; [Observability](observability.md) has its shape.
 
-## The bootstrap prints two commands and runs neither
+## The bootstrap prints the commands that converge the box and runs none of them
 
-`./install.sh --machine NAME` gets a bare machine as far as this CLI, and then
-prints the `plan` and `apply` that converge it. It validates the manifest name
-itself — the only check in the system that does — because the CLI that would
-answer the question does not exist yet.
+`./install.sh` gets a bare machine as far as this CLI, and then prints the
+`plan` and `apply` that converge it. A box with no profile yet gets the `profile
+init` line first, because nothing converges without the profile.
 
 Printing rather than running is deliberate. Ending in `exec dotfiles apply` meant
 a bare `./install.sh` on a WSL box whose `~/.env` already named it went straight
@@ -115,29 +114,23 @@ is free at a prompt and correct offline, which is why it dates itself.
 
 ## The machine environment (`~/.env`)
 
-`~/.env` is the first thing `.zshrc` sources, and where every command not given
-`--machine` learns which machine it is on. It answers which machine this is
-(`MACHINE`) and which features it wants running (the flags from
-`install/flags.yml`), and it carries secrets that must never be checked in.
+`~/.env` is the first thing `.zshrc` sources. It answers which features this
+machine wants running (the flags from `install/flags.yml`), and it carries
+secrets that must never be checked in.
 `dotfiles env` maintains it at the first stage of every apply, and
 `src/dotfiles/envfile.py` holds the OVERRIDES split that makes regenerating a
 file full of API tokens safe.
 
-`MACHINE` names a manifest and the resolver derives everything else from it. No
-coordinate reaches this file, for the reasons [the architecture
-overview](index.md) gives.
+No coordinate reaches this file, for the reasons [the architecture
+overview](index.md) gives, and neither does the machine's name: the profile at
+`~/.config/dotfiles/profile.yml` is what names the box. A session refuses while
+`~/.env` or the environment still sets `MACHINE`, and prints the step that
+removes the line, because reading a profile there would converge something
+other than what the box was set up as.
 
-Placing this file by hand is therefore the whole of the pre-install bootstrap.
-`session.resolve_machine` reads the file when `$MACHINE` is unset, so a rebuild
-that restores `~/.env` first never needs `--machine` on anything. Reading the file
-rather than only the environment is what makes that work outside a login shell: a
-scheduled `check` inherits no `~/.env` at all.
-
-That bootstrap is genuinely circular, since the manifest `~/.env` names is what
-generates `~/.env`. A bare machine therefore has one line to type by hand, and
-only `MACHINE=`; the first `dotfiles apply --machine NAME` fills in the rest.
-Hand-authoring the whole file is what left `NVIM_AI_ENABLED` set on every machine
-and read by nothing, with no way to say which had drifted.
+The first `dotfiles apply` writes the whole file from the profile.
+Hand-authoring it is what left `NVIM_AI_ENABLED` set on every machine and read
+by nothing, with no way to say which had drifted.
 
 ### Which gates are flags
 
@@ -187,9 +180,9 @@ standing in for a condition that turned out not to need expressing, because
 capture is scoped to the watched directories and a machine without them writes
 nothing. The gate existed only because a `dir =` local checkout errors on every
 startup when the directory is absent. That is a fact about local specs rather than
-about machines. The spec lives under `configs/trust/fleet/` because it records
-keystrokes, and a nonfleet box is someone else's machine. Trust is the coordinate
-that says so, and a trust variant states it without Lua reading any coordinate.
+about machines. The spec lives in the fleet's private overlay because it records
+keystrokes, and a box with no overlay is someone else's machine. The overlay
+says so without Lua reading any coordinate.
 
 `core/options.lua` keeps its check and spells it `WSL_DISTRO_NAME`, which WSL
 sets itself. It read `DOTFILES_HOST == 'wsl'` first, on the reasoning that
@@ -289,8 +282,8 @@ are different verdicts with different repairs, and both are reported before
 either is acted on.
 
 `dotfiles packages check` answers that on demand, and is deliberately separate
-from `dotfiles machines check`, which runs on every commit: that one compares
-`packages.yml` against the manifests and what can install them, and a machine
+from `dotfiles tool-sets check`, which runs on every commit: that one compares
+`packages.yml` against the tool sets and what can install them, and a machine
 part-way through a rollout is not a repo defect that should fail a commit.
 
 ### What a provider is allowed to claim
@@ -325,7 +318,7 @@ can never reach.
 **A machine that will never hold an atuin account does not declare one.** `auth:`
 is the roster of logins a machine has to be able to make, so a permanent no
 belongs there rather than in a row explaining itself on every run. The nonfleet
-box is that machine: its copy of the config is the `trust/nonfleet` one, sync is off
+box is that machine: its `auth:` roster leaves atuin out, and sync is off
 because a git-only node behind a corporate firewall is the wrong place to send
 shell history from.
 

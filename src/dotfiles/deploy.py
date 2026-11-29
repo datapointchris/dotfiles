@@ -21,12 +21,14 @@ from pathlib import Path
 from rich.markup import escape
 
 from dotfiles import coordinates as axes
+from dotfiles import generations
 from dotfiles.effects import Output
 from dotfiles.effects import run
 from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.output import err_console
 from dotfiles.output import hint
+from dotfiles.resources import Verdict
 from dotfiles.resources import symlinks
 from dotfiles.session import Session
 from dotfiles.symlinks import core
@@ -43,12 +45,8 @@ ALLOY_RELOAD_URL = 'http://127.0.0.1:12345/-/reload'
 ALLOY_RELOAD_SECONDS = 10
 CURL_HTTP_ERROR = 22
 
-PERSONAL_IDENTITY = Path.home() / '.config' / 'git' / 'personal.gitconfig'
-"""The identity the repo ships, included unconditionally on a fleet machine."""
-
 LOCAL_IDENTITY = Path.home() / '.config' / 'git' / 'local.gitconfig'
-"""The identity the repo declares and never holds, on a machine whose default is
-not the personal one.
+"""The identity the repo declares and never holds, which every workstation keeps in its own backup.
 
 Named for what it is to this repo — machine-local, like `~/.local/shell/local.sh`
 beside it — rather than for whose address it happens to carry. A name describing
@@ -65,7 +63,7 @@ GIT_CONFIG_STUB = """\
 # reason it must not be a link: git follows one when writing, so an entry point
 # linked into the checkout takes an identity with it.
 #
-# It carries no [user] of its own. Identity arrives through the trust include, and
+# It carries no [user] of its own. Identity arrives through local.gitconfig, and
 # useConfigOnly refuses a commit while nothing has set one.
 [include]
 path = ~/.config/git/common.gitconfig
@@ -78,7 +76,7 @@ def identity_in(path: Path) -> str:
     return result.stdout.strip() if result.ok else ''
 
 
-def ensure_git_config_entry(coordinates: axes.Coordinates) -> None:
+def ensure_git_config_entry() -> None:
     """Give `git config --global` somewhere to write that is not this repo.
 
     git writes to `~/.config/git/config` only while `~/.gitconfig` is absent, and
@@ -97,28 +95,19 @@ def ensure_git_config_entry(coordinates: axes.Coordinates) -> None:
         GIT_CONFIG_ENTRY.parent.mkdir(parents=True, exist_ok=True)
         GIT_CONFIG_ENTRY.write_text(GIT_CONFIG_STUB)
         hint(f'created {GIT_CONFIG_ENTRY}')
-    retire_home_gitconfig(coordinates)
+    retire_home_gitconfig()
 
 
-def retire_home_gitconfig(coordinates: axes.Coordinates) -> Path | None:
+def retire_home_gitconfig() -> Path | None:
     """Remove any `~/.gitconfig`, and answer where an identity in it should go.
 
     git prefers it over `~/.config/git/config` for reads and writes both, so one
-    left behind silently out-ranks the entire include chain — the identity a trust
-    variant supplies would resolve, and then lose to whatever is in here.
+    left behind silently out-ranks the entire include chain — the identity
+    `local.gitconfig` supplies would resolve, and then lose to whatever is in here.
 
-    An identity in it is never deleted, but where it should go depends on the
-    machine. Off the fleet it is the only copy of an address the repo
-    deliberately does not hold, so it moves to the machine-local identity file.
-    On a fleet machine the repo already ships that address in
-    personal.gitconfig, so there is nothing to preserve and the file is simply
-    in the way. A rescue file advised there names a destination the fleet trust
-    variant never includes.
-
-    **The destination is returned, and the hint is derived from it.** The two
-    branches otherwise differ in nothing but the sentence they print, so the one
-    thing that separates them would exist only inside prose — and a caller, this
-    function's own tests included, would have no value to read.
+    An identity in it is never deleted. No tree ships an identity, so the file may
+    hold the only copy of an address, and it moves to the machine-local identity
+    file.
     """
     if not HOME_GITCONFIG.exists():
         # `exists()` follows a link, so a dangling one reads as absent here and
@@ -128,10 +117,8 @@ def retire_home_gitconfig(coordinates: axes.Coordinates) -> Path | None:
         return None
     if identity := identity_in(HOME_GITCONFIG):
         err_console.print(f'  [red]✗[/] ~/.gitconfig holds {identity} and out-ranks ~/.config/git/config')
-        rescue = None if coordinates.network_trust is axes.NetworkTrust.FLEET else LOCAL_IDENTITY
-        already = f'this machine already has that identity from {PERSONAL_IDENTITY.name}, so'
-        hint(f'move it into {rescue}, then delete ~/.gitconfig' if rescue else f'{already} delete ~/.gitconfig')
-        return rescue
+        hint(f'move it into {LOCAL_IDENTITY}, then delete ~/.gitconfig')
+        return LOCAL_IDENTITY
     HOME_GITCONFIG.unlink()
     hint(f'removed {HOME_GITCONFIG} — the entry point is now {GIT_CONFIG_ENTRY}')
     return None
@@ -152,7 +139,7 @@ def epilogue(session: Session) -> None:
     restart stops it before Hyprland's dispatcher starts the new one. dunst is
     reloaded only there too, because it runs inside that session.
     """
-    ensure_git_config_entry(session.machine.coordinates)
+    ensure_git_config_entry()
     if reload_compositor(session.machine.coordinates):
         restart_idle_daemon()
         reload_notification_daemon()
@@ -160,101 +147,87 @@ def epilogue(session: Session) -> None:
 
 
 def unlink(session: Session) -> bool:
-    """Remove what this repo deployed, coordinate directories first.
+    """Remove what this repo deployed: what the current generation placed, then any link an older engine left.
 
-    One pass per deploy mechanism, because one machine can be holding the output
-    of each. The link and rendered passes run everywhere: a machine whose manifest
-    has since declared `deploy_by_copy` still holds the links it deployed before
-    that. The copy pass runs only where the manifest declares `deploy_by_copy`,
-    and it is what makes this verb's promise true there — a pass that can see only
-    symlinks removes nothing on a machine whose every target is a regular file,
-    and then reports a machine it has left fully deployed as unconfigured.
+    An engine before generations linked `~` straight into base and the overlays,
+    so that pass runs on every box: a box that switched still holds the links of
+    any file nothing has deployed since.
 
-    Every pass is driven by the same declaration the deployment is, so a tree
-    gaining a coordinate directory cannot leave a deployed path that one pass
-    misses.
-
-    A declared path still holding a file the repo does not declare is left alone
-    and named, and the run is an issue rather than converged. The exit code is the
+    A target holding a file the generation did not place is left alone and
+    named, and the run is an issue rather than converged. The exit code is the
     half a caller reads, and the whole claim of this verb is that the machine is
     unconfigured afterwards.
     """
     home = session.home.resolve()
     err_console.print('[bold blue]Removing what this repo deployed[/]')
-    triples = list(core.sources(session.repo, session.machine.coordinates, home))
-    for source, _, origin in reversed(triples):
-        if source.is_dir():
-            core.remove_symlinks(source, origin, target_dir=home)
+    boxed = symlinks.box(session)
+    if session.held is not None:
+        removed, kept = generations.withdraw(boxed, session.held)
+    else:
+        with generations.apply_lock(boxed.root) as held:
+            removed, kept = generations.withdraw(boxed, held)
+    err_console.print(f'[green]Removed {len(removed)} {"copies" if boxed.copying else "links"} the current generation placed[/]')
 
-    rendered, kept = symlinks.remove_rendered(session)
-    if rendered or kept:
-        err_console.print(f'[green]Removed {rendered} rendered files[/]')
-
-    if session.machine.wants(symlinks.DEPLOY_BY_COPY):
-        removed, kept_copies = symlinks.remove_copies(session)
-        err_console.print(f'[green]Removed {removed} copies[/]')
-        kept += kept_copies
+    for tree in (session.repo, *session.machine.overlays):
+        for source, _, origin in reversed(list(core.sources(tree, session.machine.coordinates, home))):
+            if source.is_dir():
+                core.remove_symlinks(source, origin, target_dir=home)
 
     for target, because in kept:
-        err_console.print(f'  [yellow]✗[/] {target} ({because})')
+        err_console.print(f'  [yellow]✗[/] ~/{target} ({because})')
     if kept:
         hint('this machine is not fully unconfigured; each path above is left exactly as it was found')
     return not kept
 
 
 def show(session: Session, as_json: bool = False) -> None:
-    """Every declared link and where it currently stands.
+    """Every target the stack deploys, the tree that supplies it, and whether `~` holds it.
 
-    Declared rather than discovered, so a link that was never deployed appears
-    here too. A walk of `$HOME` could list only what already exists.
+    Read from the stack rather than from `$HOME`, so a target that was never
+    deployed appears here too.
 
     The rows and the closing count are this read's result, so they go to stdout
     where a pipe or a `--json` parser reads them.
     """
     observed = symlinks.RESOURCE.observe(session, session.plan)
-    verdicts = {change.item: change for change in symlinks.RESOURCE.diff(session.plan, observed)}
+    waiting = {
+        change.item: change
+        for change in symlinks.RESOURCE.diff(session.plan, observed)
+        if change.item != symlinks.GENERATION_ITEM and not symlinks.orphan(change)
+    }
 
-    # Only the declared links that drifted. `verdicts` also holds a row per orphan,
-    # and an orphan is by definition not declared — that is why it is pruned rather
-    # than repaired — so counting it here would report a healthy machine as having
-    # a declared link that did not land.
-    undeployed = sum(1 for link in observed.links if link.address in verdicts)
+    def verdict(target: str) -> str | None:
+        if target in waiting:
+            return str(waiting[target].verdict)
+        return str(Verdict.STALE) if target in observed.differing else None
 
     if as_json:
         emit_json(
             {
                 'machine': session.machine_name,
-                'links': [
-                    {
-                        'address': link.address,
-                        'target': str(link.target),
-                        'verdict': None if (change := verdicts.get(link.address)) is None else str(change.verdict),
-                    }
-                    for link in observed.links
+                'deploys_by': 'copy' if observed.copying else 'link',
+                'deployed': [
+                    {'target': f'~/{target}', 'from': placed.overlay, 'source': placed.source, 'verdict': verdict(target)}
+                    for target, placed in observed.deployed.items()
                 ],
-                'orphans': [str(path) for path in observed.orphans],
-                'orphaned_renderings': [
-                    {'target': str(orphaned.target), 'template': orphaned.templates[0].address} for orphaned in observed.orphaned_renderings
-                ],
-                'declared': len(observed.links),
-                'not_deployed': undeployed,
+                'orphans': [*(f'~/{target}' for target in observed.leaving), *(str(path) for path in observed.orphans)],
+                'declared': len(observed.deployed),
+                'not_deployed': sum(1 for target in observed.deployed if verdict(target) is not None),
             }
         )
         return
 
-    for link in observed.links:
-        change = verdicts.get(link.address)
-        mark = '[green]→[/]' if change is None else '[yellow]✗[/]'
-        note = '' if change is None else f'  ({change.verdict})'
-        console.print(f'  {mark} {link.address} → {link.target}{note}')
-
+    for target, placed in observed.deployed.items():
+        said = verdict(target)
+        mark = '[green]→[/]' if said is None else '[yellow]✗[/]'
+        note = '' if said is None else f'  ({said})'
+        console.print(f'  {mark} ~/{target} ← {placed.overlay}:{placed.source}{note}')
+    for target in observed.leaving:
+        console.print(f'  [red]✗[/] ~/{target} (no tree declares it, so an apply removes it)')
     for path in observed.orphans:
         console.print(f'  [red]✗[/] {path} (source gone)')
-
-    for orphaned in observed.orphaned_renderings:
-        console.print(f'  [red]✗[/] {orphaned.target} (template gone: {orphaned.templates[0].address})')
-
-    console.print(f'\n{len(observed.links)} declared, {undeployed} not deployed as declared')
+    pending = sum(1 for target in observed.deployed if verdict(target) is not None)
+    console.print(f'\n{len(observed.deployed)} declared, {pending} not deployed as declared')
 
 
 def reload_compositor(coordinates: axes.Coordinates) -> bool:

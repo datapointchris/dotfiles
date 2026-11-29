@@ -124,7 +124,7 @@ def rustup_placed(sandbox: Sandbox, script: str) -> Path:
 
 def declares(sandbox: Sandbox, **gates: Any) -> None:
     """The plugin catalog, with this machine subscribing to exactly `gates`."""
-    sandbox.declare(packages=PLUGINS, manifest={**BARE, **gates})
+    sandbox.declare(packages=PLUGINS, profile={**BARE, **gates})
 
 
 def reached_through(caught: pytest.ExceptionInfo[BaseException], module: str) -> bool:
@@ -241,7 +241,7 @@ def test_a_runtime_is_planned_by_the_tool_section_that_needs_it(
     runtime — those were removed because one could be set with no tools at all —
     so the tool list is the only thing that decides."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, **subscribes})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, **subscribes})
 
     ran = cli('toolchains', 'plan')
 
@@ -255,7 +255,7 @@ def test_declaring_a_runtime_in_the_catalog_puts_it_on_no_machine(
     `registry.UNPROVIDED` says about it. A machine declaring no tools gets uv and
     nothing else, however many rows the catalog carries."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest=BARE)
+    sandbox.declare(packages=RUNTIMES, profile=BARE)
 
     listed = cli('toolchains', 'plan')
     counted = cli('toolchains', 'plan', '--json')
@@ -280,7 +280,7 @@ def test_a_machine_that_needs_a_runtime_it_lacks_is_drift_rather_than_an_issue(
     verb adopting the other's.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
 
     planned = resource(cli('toolchains', 'plan', '--json'), 'toolchains')
     checked = resource(cli('toolchains', 'check', '--json'), 'toolchains')
@@ -324,7 +324,7 @@ def test_a_runtime_is_measured_against_the_floor_its_catalog_row_declares(
     `stale` — a distinction this table exists to draw and the count erased.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
     if reports is not None:
         rustup_placed(sandbox, f'#!/bin/sh\nprintf "%s\\n" "{reports}"\n')
 
@@ -342,7 +342,7 @@ def test_a_runtime_in_place_that_will_not_answer_counts_as_absent(
     """A half-extracted install leaves a `rustc` where the row looks that exits 1 on
     `--version`."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
     rustup_placed(sandbox, REFUSED)
 
     ran = cli('toolchains', 'plan')
@@ -366,7 +366,7 @@ def test_a_go_on_path_cannot_satisfy_the_toolchain_a_fixed_path_answers_for(
     answered for it is not.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'go_tools': ['task']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'go_tools': ['task']})
     sandbox.installed('go', 'go version go9.9.9 linux/amd64')
 
     ran = cli('toolchains', 'plan')
@@ -384,7 +384,7 @@ def test_the_runtimes_that_install_under_home_ask_for_no_password(
     without acquiring anything — and a plan of two missing runtimes states nought.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'cargo_packages': ['ripgrep'], 'npm_globals': ['bash-language-server']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep'], 'npm_globals': ['bash-language-server']})
 
     ran = cli('toolchains', 'plan', '--json')
     findings = resource(ran, 'toolchains')['findings']
@@ -421,7 +421,7 @@ def test_applying_a_missing_runtime_is_stopped_at_the_network_it_would_reach(
     about the developer's `/usr/local`.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
 
     with pytest.raises(ReachedTheNetwork) as reached:
         cli('toolchains', 'apply')
@@ -435,7 +435,7 @@ def test_an_offline_apply_with_no_staged_bundle_says_so_and_stops(
     """The bundle directory is deliberately absent until a test stages one, because
     `stage_bundle` reads an existing directory as already-staged."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
 
     ran = cli('toolchains', 'apply', '--offline')
 
@@ -471,7 +471,7 @@ def test_an_offline_runtime_is_refused_where_nothing_stages_it_and_fails_where_i
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
     sandbox.stage_bundle({'lazygit': '0.45.0'})
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, **subscribes})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, **subscribes})
     if helper:
         sandbox.installed(helper)
 
@@ -487,7 +487,7 @@ def test_an_offline_runtime_is_refused_where_nothing_stages_it_and_fails_where_i
 
 
 def test_the_toolchain_list_is_the_runtimes_section_and_nothing_else(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    sandbox.declare(packages=RUNTIMES, manifest=BARE)
+    sandbox.declare(packages=RUNTIMES, profile=BARE)
 
     ran = cli('toolchains', 'list', '--json')
 
@@ -503,7 +503,7 @@ def test_a_toolchain_nothing_declares_is_refused_rather_than_answered_emptily(sa
     `sys.exit` — argparse's convention, where 1 means failed, arriving in a tool
     where 1 means the machine has drift.
     """
-    sandbox.declare(packages=RUNTIMES, manifest=BARE)
+    sandbox.declare(packages=RUNTIMES, profile=BARE)
 
     ran = cli('toolchains', 'show', 'haskell', catch_exceptions=True)
 
@@ -512,7 +512,7 @@ def test_a_toolchain_nothing_declares_is_refused_rather_than_answered_emptily(sa
 
 
 def test_showing_a_toolchain_prints_the_runtimes_row_it_names(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    sandbox.declare(packages=RUNTIMES, manifest=BARE)
+    sandbox.declare(packages=RUNTIMES, profile=BARE)
 
     ran = cli('toolchains', 'show', 'rust')
 
@@ -525,7 +525,7 @@ def test_toolchains_show_is_scoped_to_the_runtimes_it_is_the_noun_for(sandbox: S
     the way `toolchains list` already refuses to list anything but runtimes. A noun
     whose `show` ignores its own scope makes the address vocabulary a suggestion.
     """
-    sandbox.declare(packages=RUNTIMES, manifest=BARE)
+    sandbox.declare(packages=RUNTIMES, profile=BARE)
 
     assert cli('toolchains', 'show', 'ripgrep', catch_exceptions=True).exit_code != ExitCode.CONVERGED
 
@@ -534,7 +534,7 @@ def test_the_plugin_list_covers_every_plugin_section_the_resource_owns(sandbox: 
     """A declared plugin that `plugins plan` reports and `plugins apply` clones has
     to be nameable by `plugins list`, or the list is a different roster from the
     resource under the same noun."""
-    sandbox.declare(packages=PLUGINS, manifest={**BARE, 'shell_plugins': True, 'tmux_plugins': True, 'yazi_plugins': True})
+    sandbox.declare(packages=PLUGINS, profile={**BARE, 'shell_plugins': True, 'tmux_plugins': True, 'yazi_plugins': True})
 
     ran = cli('plugins', 'list', '--json')
 
@@ -791,7 +791,7 @@ def test_applying_clones_each_declared_plugin_to_the_path_its_program_reads(sand
             'shell_plugins': [{'name': 'forgit', 'repo': str(upstream)}],
             'yazi_plugins': [{'name': 'git', 'repo': str(monorepo), 'subdirectory': 'git.yazi'}],
         },
-        manifest={**BARE, 'shell_plugins': True, 'yazi_plugins': True},
+        profile={**BARE, 'shell_plugins': True, 'yazi_plugins': True},
     )
 
     ran = cli('plugins', 'apply')
@@ -840,7 +840,7 @@ def test_narrowing_a_write_to_a_section_reaches_the_runtime_that_section_needs(
     honored `needed_by`.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
     sandbox.installed('rg', 'ripgrep 14.1.1')
 
     with pytest.raises(ReachedTheNetwork) as reached:
@@ -856,7 +856,7 @@ def test_narrowing_a_read_to_a_section_reports_the_runtime_it_selected(
     The runtime is in the selection deliberately, so it belongs in the answer —
     either as a second row or folded into the one that is printed."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
     sandbox.installed('rg', 'ripgrep 14.1.1')
 
     ran = cli('packages', 'plan', '--source', 'cargo_packages', '--json')
@@ -878,7 +878,7 @@ def test_narrowing_to_one_entry_keeps_the_runtime_that_entry_needs(
     raises from is what says the runtime was reached rather than the release cache.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
     sandbox.installed('rg', 'ripgrep 14.1.1')
 
     with pytest.raises(ReachedTheNetwork) as reached:
@@ -903,7 +903,7 @@ def test_narrowing_to_one_entry_drops_the_runtimes_nothing_named_needs(
     matrix already makes.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'cargo_packages': ['ripgrep'], 'go_tools': ['task']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep'], 'go_tools': ['task']})
 
     ran = cli('plan', '--entry', 'ripgrep')
 
@@ -926,7 +926,7 @@ def test_applying_one_named_runtime_converges_it_and_leaves_a_missing_neighbor_a
     afterwards shows node was still missing and reachable.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'npm_globals': ['bash-language-server']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'npm_globals': ['bash-language-server']})
     sandbox.installed('uv', 'uv 0.9.8')
     asked: list[bool] = []
 
@@ -956,7 +956,7 @@ def test_a_name_no_planned_runtime_carries_is_refused_naming_the_ones_this_machi
     """`go` is a runtime the registry has and this machine does not plan, so it is
     refused and left off the list."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'npm_globals': ['bash-language-server']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'npm_globals': ['bash-language-server']})
 
     ran = cli('toolchains', verb, '--entry', 'go')
 
@@ -978,7 +978,7 @@ def test_a_read_verb_puts_its_document_alone_on_stdout(
     """The machine contract both nouns share. One stray diagnostic on stdout turns a
     `--json` parse into a syntax error rather than the warning it was."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, manifest={**BARE, 'cargo_packages': ['ripgrep'], 'shell_plugins': True})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep'], 'shell_plugins': True})
 
     ran = cli(address, verb, '--json')
 

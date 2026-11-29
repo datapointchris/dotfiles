@@ -52,7 +52,7 @@ DECLARATION = {
 `--package` name that the declaration knows and this machine does not.
 """
 
-MANIFEST = {'machine': 'box', 'platform': 'linux', 'github_releases': ['lazygit'], 'uv_tools': ['ruff']}
+PROFILE = {'machine': 'box', 'platform': 'linux', 'github_releases': ['lazygit'], 'uv_tools': ['ruff']}
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +68,7 @@ def two_providers(sandbox: Sandbox) -> Sandbox:
     narrowing rather than about currency, so the entry declares that it has no
     version to report and the question is never put.
     """
-    sandbox.declare(packages=DECLARATION, manifest=MANIFEST)
+    sandbox.declare(packages=DECLARATION, profile=PROFILE)
     sandbox.installed('lazygit')
     sandbox.uv_installed('ruff')
     return sandbox
@@ -96,6 +96,7 @@ def test_every_flag_that_narrowed_or_authorized_the_run_is_in_its_record(sandbox
         'entry': ['ruff'],
         'force': True,
         'reinstall': False,
+        'discard_drift': False,
     }
 
 
@@ -311,7 +312,7 @@ def test_a_package_reaches_the_runtime_its_section_declares(sandbox: Sandbox, cl
     pair, because the claim is that one machine reads one way whichever narrowing
     named it.
     """
-    sandbox.declare(packages=DECLARATION, manifest={**MANIFEST, 'go_tools': ['task']})
+    sandbox.declare(packages=DECLARATION, profile={**PROFILE, 'go_tools': ['task']})
 
     named = addresses(cli('packages', 'plan', '--package', 'task', '--json'))
 

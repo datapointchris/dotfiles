@@ -55,17 +55,17 @@ def session(
     **overrides: Any,
 ) -> Session:
     repo = tmp_path / 'repo'
-    (repo / 'install' / 'manifests').mkdir(parents=True, exist_ok=True)
+    (repo / 'install').mkdir(parents=True, exist_ok=True)
     (repo / 'install' / 'packages.yml').write_text(yaml.safe_dump(packages, sort_keys=False))
     (repo / 'install' / 'flags.yml').write_text('{}')
-    (repo / 'install' / 'manifests' / 'box.yml').write_text(yaml.safe_dump(manifest, sort_keys=False))
+    (repo / 'profile.yml').write_text('schema_version: 1\n' + yaml.safe_dump(manifest, sort_keys=False))
     # Absent rather than empty when nothing is declared, because that is the state
     # every other test in this file runs in and the one a synthetic tree has.
     if system_config is not None:
         (repo / 'install' / 'system.yml').write_text(yaml.safe_dump(system_config, sort_keys=False))
     home = tmp_path / 'home'
     home.mkdir(exist_ok=True)
-    return Session(machine_name='box', repo=repo, home=home, **overrides)
+    return Session(profile_path=repo / 'profile.yml', repo=repo, home=home, **overrides)
 
 
 @pytest.fixture(autouse=True)
@@ -133,7 +133,7 @@ def only_item(live: Session):
     return items[0]
 
 
-WORKSTATION = {'machine': 'box', 'platform': 'linux', 'system_packages': 'workstation'}
+WORKSTATION = {'machine': 'box', 'platform': 'linux', 'system_packages': True}
 
 
 def test_the_declared_package_name_is_what_is_looked_for(tmp_path: Path) -> None:
@@ -160,7 +160,7 @@ def test_an_aur_package_is_answered_by_pacman(tmp_path: Path) -> None:
     live = session(
         tmp_path,
         {'system_packages': [{'name': 'visual-studio-code', 'aur': 'visual-studio-code-bin'}]},
-        {'machine': 'box', 'platform': 'archlinux', 'system_packages': 'workstation'},
+        {'machine': 'box', 'platform': 'archlinux', 'system_packages': True},
     )
 
     assert registry.evidence_for(only_item(live), {'pacman': frozenset({'visual-studio-code-bin'})}).verdict is Verdict.MATCHED
@@ -576,8 +576,8 @@ def test_a_manager_whose_bootstrap_refuses_installs_nothing_through_it(tmp_path:
 # Casks, App Store apps and flatpak apps
 # ─────────────────────────────────────────────────────────────────────────────
 
-MAC = {'machine': 'box', 'platform': 'macos', 'system_packages': 'workstation'}
-ARCH = {'machine': 'box', 'platform': 'archlinux', 'system_packages': 'workstation', 'flatpak': True}
+MAC = {'machine': 'box', 'platform': 'macos', 'system_packages': True}
+ARCH = {'machine': 'box', 'platform': 'archlinux', 'system_packages': True, 'flatpak_apps': True}
 
 
 def test_casks_install_in_one_brew_call(tmp_path: Path, fake_bin: Path, manager, bootstraps) -> None:
@@ -944,7 +944,7 @@ def only_change(live: Session) -> Change:
 # ─────────────────────────────────────────────────────────────────────────────
 
 ROCM = {'system_packages': [{'name': 'ollama', 'pacman': 'ollama-rocm', 'requires_amd_gpu': True}]}
-ARCH_BOX: dict[str, Any] = {'machine': 'box', 'platform': 'archlinux', 'system_packages': 'workstation'}
+ARCH_BOX: dict[str, Any] = {'machine': 'box', 'platform': 'archlinux', 'system_packages': True}
 EMPTY_INVENTORY = '#!/bin/sh\nexit 0\n'
 """A pacman that answers with nothing installed, so these read the declaration
 rather than the Arch box running the suite — which really does have ollama-rocm."""
@@ -1024,12 +1024,11 @@ def test_the_probe_is_the_kernel_driver_node_rather_than_a_test_flag(monkeypatch
 # A package the machine has and the declaration does not name
 # ─────────────────────────────────────────────────────────────────────────────
 
-MAC = {'machine': 'box', 'platform': 'macos', 'system_packages': 'workstation'}
-MAC_CORE = {'machine': 'box', 'platform': 'macos', 'system_packages': 'core'}
-"""A Mac subscribing to the base tier, which is the manifest that declines an entry.
+MAC = {'machine': 'box', 'platform': 'macos', 'system_packages': True}
+MAC_DECLINING = {'machine': 'box', 'platform': 'macos'}
+"""A Mac whose profile takes no system packages, which is the profile that declines an entry.
 
-`workstation` takes everything, so a machine on it can never reach `DECLINED` — the
-first macOS manifest to subscribe at `core` is where that state becomes reachable.
+`system_packages: true` takes everything, so a box on it can never reach `DECLINED`.
 """
 
 DECLARES_BAT = {'system_packages': [{'name': 'bat', 'brew': 'bat', 'apt': 'bat'}]}
@@ -1147,13 +1146,13 @@ def test_a_package_the_file_carries_and_this_machine_does_not_is_not_called_abse
     assert strays(live) == {'ntfy': system.Standing.OTHER_MANAGERS, CONTROL: system.Standing.UNKNOWN}
 
 
-def test_a_renamed_entry_the_manifest_declines_is_not_called_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_renamed_entry_the_profile_declines_is_not_called_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The catalog side is spelled the way the plan side is. Built from `entry.name`
     alone, brew's `sevenzip` was unknown to one half of the comparison and declared
     to the other, and the row told a reader `packages.yml` does not carry an entry
     sitting in it."""
     chose(monkeypatch, 'sevenzip', CONTROL)
-    live = session(tmp_path, {'system_packages': [{'name': '7zip', 'brew': 'sevenzip', 'apt': 'p7zip-full'}]}, MAC_CORE)
+    live = session(tmp_path, {'system_packages': [{'name': '7zip', 'brew': 'sevenzip', 'apt': 'p7zip-full'}]}, MAC_DECLINING)
 
     assert strays(live) == {'sevenzip': system.Standing.DECLINED, CONTROL: system.Standing.UNKNOWN}
 

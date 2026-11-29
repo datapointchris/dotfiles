@@ -13,7 +13,7 @@ have, `binary_pattern` naming assets that do not exist.
 
 Everything is collected before anything is raised. A caller fixing `packages.yml`
 wants every problem in it, not the first one — which is also what lets
-`dotfiles machines check` render this as a report instead of a stack trace.
+`dotfiles tool-sets check` render this as a report instead of a stack trace.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import re
 import typing
 from collections.abc import Iterator
 from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from typing import ClassVar
@@ -333,6 +334,15 @@ class Entry:
     `Precondition.NONE`, the absence of the gate.
     """
 
+    config: tuple[str, ...] = ()
+    """The paths below home that this row's program reads its config from.
+
+    A file that any tree holds under one of these paths deploys only where the
+    profile installs this row, as dpkg's conffiles belong to their package. A path
+    that no row names deploys wherever its tree applies. `dotfiles tool-sets check`
+    refuses two rows naming one path.
+    """
+
     requires_amd_gpu: bool = False
     """Whether this entry is a ROCm build, useless without an AMD device.
 
@@ -469,36 +479,38 @@ class Entry:
             found.append(f"declares 'version_source' as {self.version_source!r}, which is not one of {', '.join(sorted(VERSION_SOURCES))}")
 
         found.extend(os_family_problems(self.excludes_os_family))
+        found.extend(
+            f'names config path {path!r}, which is not a relative path below home'
+            for path in self.config
+            if not path or path.startswith(('/', '~', '..')) or '\\' in path
+        )
         return tuple(found)
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
 class SystemPackage(Entry):
-    """Installed by the OS package manager. The one section with a tier.
+    """Installed by the OS package manager.
 
-    A `core` entry goes on every machine including a minimal LXC server;
-    untagged means workstation-only, so a heavy new package can never silently
-    bloat a server. One list rather than parallel per-tier lists, which would
-    drift.
+    A profile's `system_packages: true` installs each row that names a package
+    under the box's manager.
     """
 
     section: ClassVar[str] = 'system_packages'
 
-    tier: str = ''
     apt: str = ''
     pacman: str = ''
     brew: str = ''
     aur: str = ''
 
-    excludes_host: str = ''
-    """One host whose package manager cannot resolve this entry, however it is named.
+    excludes_virtualization: str = ''
+    """One virtualization whose package manager cannot resolve this entry, however it is named.
 
     The negative form, and the only negative narrowing in the file, because the
     fact being recorded is negative: the docker family lives in Docker's own apt
     repository, which `docker-repo.sh` adds by hand as a documented escape hatch
     and no installer configures. Ubuntu-on-metal would be the same, and Arch is
     unaffected because pacman carries docker in the official repos — so this is a
-    fact about one host rather than about apt.
+    fact about WSL rather than about apt.
 
     `install/wsl/system-packages.sh` said it as a `grep -v -E` over five package
     names piped between the parser and apt, which excluded them from the install
@@ -534,8 +546,10 @@ class SystemPackage(Entry):
         found = []
         if not any(self.package_for(manager) for manager in managers):
             found.append(f'names no package under any of {", ".join(managers)}, so no machine can install it')
-        if self.excludes_host and self.excludes_host not in set(axes.AXIS_TYPES['host']):
-            found.append(f'excludes host {self.excludes_host!r}, which is not a host. Known: {", ".join(axes.AXIS_TYPES["host"])}')
+        if self.excludes_virtualization and self.excludes_virtualization not in set(axes.Virtualization):
+            found.append(
+                f'excludes virtualization {self.excludes_virtualization!r}. Known: {", ".join(axes.Virtualization)}',
+            )
         installs_as = {name for manager in managers if (name := self.package_for(manager))}
         if own := sorted(installs_as & set(self.supersedes)):
             found.append(
@@ -561,7 +575,9 @@ class GithubRelease(Entry):
 
     repo: str
     binary_link: str = ''
-    requires_wsl_host: bool = False
+    requires_virtualization: str = ''
+    """The one virtualization this release installs under, such as `wsl` for a bridge to the Windows side."""
+
     checksum: str = CHECKSUM_REQUIRED
 
     supersedes: tuple[str, ...] = ()
@@ -598,7 +614,12 @@ class GithubRelease(Entry):
         return owner_of(self.repo)
 
     def problems(self) -> tuple[str, ...]:
-        return (*checksum_problems(self, self.checksum), *supersedes_problems(self.supersedes), *Entry.problems(self))
+        unknown = (
+            (f'requires virtualization {self.requires_virtualization!r}. Known: {", ".join(axes.Virtualization)}',)
+            if self.requires_virtualization and self.requires_virtualization not in set(axes.Virtualization)
+            else ()
+        )
+        return (*unknown, *checksum_problems(self, self.checksum), *supersedes_problems(self.supersedes), *Entry.problems(self))
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
@@ -1013,32 +1034,22 @@ class SystemConfig(Entry):
     """
 
     os_family: str = ''
-    host: str = ''
+    virtualization: str = ''
     display_stack: str = ''
-    network_trust: str = ''
     package_manager: str = ''
-    """Coordinate narrowings, and only the five anything declares.
+    """Coordinate narrowings, one per axis.
 
     Hyprland replacing gdm is a fact about the display stack, not about Arch; the
-    Windows font path is a fact about the host, not about Ubuntu. Another axis is
-    another field when a row needs one — until then declaring it is a load-time
-    error rather than a key read by nothing.
+    Windows font path is a fact about WSL, not about Ubuntu.
 
     `package_manager` is for a row whose scope is the distribution itself.
     `journal-size` caps the systemd journal on the pacman machines and leaves
     every other distribution on its packaged default, and no other coordinate
     says "Arch".
 
-    `network_trust` exists because of `faillock-deny`. Loosening an
-    authentication control is a defensible choice on a machine on its own network
-    and is somebody else's decision on a managed one, so the row has to be able to
-    say which machines it describes. A rewrite of `/etc/security/faillock.conf`
-    that reached a managed box would be this repo weakening a security control on
-    hardware it does not own.
-
-    `capacity` was a fourth for one commit, for the rows that pointed a tool at
-    the shared registry. Those rows became config files the tools read for
-    themselves, so the field went back out under the same rule that admitted it.
+    A row that only some network's boxes may run, such as `faillock-deny`, lives in
+    the overlay that those boxes' profiles name, so no axis says which network a
+    box is on.
     """
 
     requires_package: str = ''
@@ -1046,17 +1057,16 @@ class SystemConfig(Entry):
     docker's group on a server that never installs docker would create a group
     for nothing, and report drift forever on a machine with nothing wrong."""
 
-    feature: str = ''
-    """Only where the manifest sets this boolean — `configure_zsh` and its kind."""
+    opt_in: bool = False
+    """The row applies only where the profile, or one of its tool sets, names it under its section's key."""
 
     @property
     def narrowing(self) -> dict[str, str]:
         """The coordinates this row narrows on, keyed as `Coordinates` spells them."""
         declared = (
             ('os_family', self.os_family),
-            ('host', self.host),
+            ('virtualization', self.virtualization),
             ('display_stack', self.display_stack),
-            ('network_trust', self.network_trust),
             ('package_manager', self.package_manager),
         )
         return {axis: value for axis, value in declared if value}
@@ -1451,19 +1461,24 @@ def parsed(source: Path) -> dict[str, Any]:
         raise CatalogError((DeclarationIssue(source.name, f'will not parse as YAML — {unparseable}'),)) from unparseable
 
 
-def load(path: Path | None = None, *, system: Path | None = None) -> Catalog:
+def load(path: Path | None = None, *, system: Path | None = None, overlays: Sequence[Path] = ()) -> Catalog:
     """Parse and validate the whole declaration, or raise with every problem in it.
 
     Two files, one object. `system` defaults to `system.yml` beside the packages
     file rather than to an absolute path, so a test pointing `path` at a
     synthetic tree gets that tree's system declaration — or, where it wrote none,
     an empty one — instead of silently reading the real machine's.
+
+    Each overlay's `install/system.yml` adds its rows to base's under the same
+    section keys. A row name that two files declare in one section is refused.
     """
     source = path or paths.PACKAGES_FILE
     system_source = system or (source.parent / 'system.yml')
+    overlay_systems = tuple(found for overlay in overlays if (found := overlay / 'install' / 'system.yml').is_file())
     declared = {
         source: parsed(source),
         system_source: parsed(system_source) if system_source.is_file() else {},
+        **{overlay_system: parsed(overlay_system) for overlay_system in overlay_systems},
     }
 
     issues: list[DeclarationIssue] = []
@@ -1471,6 +1486,17 @@ def load(path: Path | None = None, *, system: Path | None = None) -> Catalog:
 
     for section, cls in ALL_SECTIONS.items():
         rows, section_issues = build(declared[file_for(cls, source, system_source)].get(section), cls)
+        if cls.declared_in == 'system.yml':
+            for overlay_system in overlay_systems:
+                added, added_issues = build(declared[overlay_system].get(section), cls)
+                taken = {row.name for row in rows}
+                issues.extend(
+                    DeclarationIssue(section, f'{row.name} is declared in both base and {overlay_system}')
+                    for row in added
+                    if row.name in taken
+                )
+                rows = (*rows, *(row for row in added if row.name not in taken))
+                section_issues.extend(added_issues)
         entries[section] = rows
         issues.extend(section_issues)
 
@@ -1482,9 +1508,10 @@ def load(path: Path | None = None, *, system: Path | None = None) -> Catalog:
     issues.extend(unlocked)
 
     for file, raw in declared.items():
-        known = set(SYSTEM_SECTIONS) if file == system_source else set(SECTIONS) | BARE_SECTIONS
+        is_system = file == system_source or file in overlay_systems
+        known = set(SYSTEM_SECTIONS) if is_system else set(SECTIONS) | BARE_SECTIONS
         for unknown in sorted(set(raw) - known):
-            where = 'system.yml' if file == system_source else 'packages.yml'
+            where = 'system.yml' if is_system else 'packages.yml'
             issues.append(DeclarationIssue(unknown, f'is not a section any reader knows, so nothing reads it out of {where}'))
 
     if issues:
@@ -1661,7 +1688,7 @@ def typed(key: str, annotation: Any, value: Any) -> Any:
         return value
     if annotation is bool and isinstance(value, bool):
         return value
-    # bool is a subclass of int, so `requires_wsl_host: true` would otherwise
+    # bool is a subclass of int, so `requires_github_auth: true` would otherwise
     # pass as an id.
     if annotation is int and isinstance(value, int) and not isinstance(value, bool):
         return value

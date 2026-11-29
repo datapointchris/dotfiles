@@ -71,7 +71,6 @@ another of its own runs is using, and `docker rm -f` then kills that install.
 
 from __future__ import annotations
 
-import shlex
 import subprocess
 from collections.abc import Iterator
 
@@ -88,6 +87,7 @@ from harness import build_base
 from harness import clear_shadow_calls
 from harness import container_name
 from harness import copy_repo
+from harness import declare_box
 from harness import declared_items
 from harness import docker
 from harness import github_token
@@ -315,17 +315,8 @@ def container(request: pytest.FixtureRequest) -> Iterator[Machine]:
             for command in environment.prepare:
                 subject.exec(command, user='root', check=True)
 
-            # Inside the guard with `prepare`, and for the same reason: this is
-            # setup for a container nothing has installed into. Written over a
-            # reused container it destroys the `~/.env` the install generated —
-            # a 45-byte stub naming no MACHINE replacing the manifest-derived
-            # file — and `--installed` then fails three tests that read it, with
-            # "~/.env does not declare this machine" against a machine that
-            # declared itself correctly half an hour earlier.
-            if environment.env_file:
-                subject.exec(f'printf %s {shlex.quote(environment.env_file)} > {environment.home}/.env', check=True)
-
         copy_repo(subject)
+        declare_box(subject)
         plant_python_shadow(subject)
 
         yield subject

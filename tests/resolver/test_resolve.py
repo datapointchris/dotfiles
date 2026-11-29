@@ -8,16 +8,18 @@ from typing import Any
 
 import pytest
 import yaml
+from resolved_profiles import desk
+from resolved_profiles import resolved
 
 from dotfiles import catalog
-from dotfiles import coordinates as axes
 from dotfiles import machine as machines
 from dotfiles import plan as planning
+from dotfiles import profile as profiles
 from dotfiles import registry
 from dotfiles import resolve
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MACHINES = machines.names(REPO_ROOT)
+WINDOWS = {'package_manager': 'winget', 'os_family': 'windows', 'display_stack': 'none', 'virtualization': 'none'}
 
 
 @pytest.fixture(scope='module')
@@ -25,22 +27,23 @@ def declaration() -> catalog.Catalog:
     return catalog.load(REPO_ROOT / 'install' / 'packages.yml')
 
 
-def planned(declaration: catalog.Catalog, name: str, **kwargs: Any) -> planning.Plan:
-    return resolve.resolve(declaration, machines.load(name, REPO_ROOT), **kwargs)
+def box(root: Path, declared: dict[str, Any]) -> machines.Machine:
+    """The profile `declared` resolved against the base tree at `root`."""
+    loaded = profiles.from_mapping({'schema_version': profiles.SCHEMA_VERSION, **declared}, 'profile.yml')
+    return machines.load(loaded, root, source=Path('profile.yml'), home=root)
 
 
 def synthetic(
-    tmp_path: Path, declared: dict[str, Any], manifest: dict[str, Any], profiles: dict[str, Any] | None = None, **narrowing: Any
+    tmp_path: Path, declared: dict[str, Any], profile: dict[str, Any], tool_sets: dict[str, Any] | None = None, **narrowing: Any
 ) -> planning.Plan:
     install = tmp_path / 'install'
-    (install / 'manifests').mkdir(parents=True, exist_ok=True)
+    install.mkdir(parents=True, exist_ok=True)
     (install / 'packages.yml').write_text(yaml.safe_dump(declared, sort_keys=False))
-    (install / 'manifests' / 'box.yml').write_text(yaml.safe_dump(manifest, sort_keys=False))
-    for name, body in (profiles or {}).items():
-        (install / 'profiles').mkdir(exist_ok=True)
-        (install / 'profiles' / f'{name}.yml').write_text(yaml.safe_dump(body, sort_keys=False))
+    for name, body in (tool_sets or {}).items():
+        (install / 'tool-sets').mkdir(exist_ok=True)
+        (install / 'tool-sets' / f'{name}.yml').write_text(yaml.safe_dump(body, sort_keys=False))
     (install / 'flags.yml').write_text('{}')
-    return resolve.resolve(catalog.load(install / 'packages.yml'), machines.load('box', tmp_path), **narrowing)
+    return resolve.resolve(catalog.load(install / 'packages.yml'), box(tmp_path, profile), **narrowing)
 
 
 def test_wsl_plans_none_of_the_docker_packages_its_apt_repo_does_not_carry(declaration: catalog.Catalog) -> None:
@@ -52,13 +55,12 @@ def test_wsl_plans_none_of_the_docker_packages_its_apt_repo_does_not_carry(decla
     reported five packages missing forever on a machine deliberately never going
     to have them. Docker Desktop on the Windows side is what serves that host.
     """
-    machine = machines.load('wsl-work-workstation', REPO_ROOT)
-    plan = resolve.resolve(declaration, machine)
+    plan = resolve.resolve(declaration, desk('wsl'))
 
     planned = {item.name for item in plan.for_section('system_packages')}
-    excluded = {entry.name for entry in declaration.section('system_packages') if getattr(entry, 'excludes_host', '') == 'wsl'}
+    excluded = {entry.name for entry in declaration.section('system_packages') if getattr(entry, 'excludes_virtualization', '') == 'wsl'}
 
-    assert excluded, 'nothing declares excludes_host, so this asserts nothing'
+    assert excluded, 'nothing declares excludes_virtualization, so this asserts nothing'
     assert not (planned & excluded)
 
 
@@ -100,42 +102,17 @@ def test_a_platform_exclusive_section_resolves_only_where_it_can_install(
 ) -> None:
     """A Mac is not declining flatpak and Arch is not declining casks — neither
     can have the other, which is different from not wanting it."""
-    name = next(machine for machine in MACHINES if machines.load(machine, REPO_ROOT).platform_label == platform)
-
-    assert bool(planned(declaration, name).for_section(section)) is expected
+    assert bool(resolve.resolve(declaration, resolved(platform)).for_section(section)) is expected
 
 
-def test_a_tool_requiring_a_wsl_host_resolves_only_there(declaration: catalog.Catalog) -> None:
-    """win32yank exists on the wsl manifest and nowhere else, and says in the file
-    that it is declared so verification does not report a correct machine broken."""
-    on_wsl = {item.name for item in planned(declaration, 'wsl-work-workstation').for_section('github_releases')}
-    on_arch = {item.name for item in planned(declaration, 'archlinux-personal-workstation').for_section('github_releases')}
+def test_a_release_requiring_wsl_resolves_only_there(declaration: catalog.Catalog) -> None:
+    """A profile names win32yank for every box that takes it, and the row's own
+    `requires_virtualization` keeps it off a box with no Windows side."""
+    on_wsl = {item.name for item in resolve.resolve(declaration, resolved('wsl', github_releases=['win32yank'])).items}
+    on_arch = {item.name for item in resolve.resolve(declaration, resolved('archlinux', github_releases=['win32yank'])).items}
 
     assert 'win32yank' in on_wsl
     assert 'win32yank' not in on_arch
-
-
-def test_the_windows_machine_plans_every_winget_row_and_nothing_else_does(declaration: catalog.Catalog) -> None:
-    """Subscription, not availability — which is why the assertion is two-sided.
-
-    `plan.available` has no rule for these, unlike the three sections beside it
-    that a coordinate rules out. It could: a Mac cannot run winget any more than
-    Arch can run a cask. What stops the rule being written today is that a Linux
-    machine installing winget packages is not hypothetical — the WSL box does
-    exactly that across `/mnt/c`, and forbidding it by `os_family` would decide
-    against that before the verb doing it has been retired.
-
-    So nothing but the manifest keeps these off every other machine, and this
-    is what says so the day one of them names a row.
-    """
-    declared = {entry.name for entry in declaration.section('winget_packages')}
-    on_windows = {item.name for item in planned(declaration, 'windows-work-workstation').for_section('winget_packages')}
-
-    assert declared, 'nothing declares a winget package, so this asserts nothing'
-    assert on_windows == declared
-    for name in MACHINES:
-        if name != 'windows-work-workstation':
-            assert not planned(declaration, name).for_section('winget_packages'), name
 
 
 def test_every_winget_row_resolves_to_the_binary_it_puts_on_path(declaration: catalog.Catalog) -> None:
@@ -144,13 +121,14 @@ def test_every_winget_row_resolves_to_the_binary_it_puts_on_path(declaration: ca
     `evidence.by_command` asks PATH about, so a row whose `command` went missing
     would report itself installed on a machine that has no such executable.
     """
-    plan = planned(declaration, 'windows-work-workstation')
-    resolved = {item.name: item.executable for item in plan.for_section('winget_packages')}
+    every_row = [entry.name for entry in declaration.section('winget_packages')]
+    plan = resolve.resolve(declaration, resolved(WINDOWS, winget_packages=every_row))
+    executables = {item.name: item.executable for item in plan.for_section('winget_packages')}
 
-    assert resolved['ripgrep'] == 'rg'
-    assert resolved['fd-find'] == 'fd'
-    assert resolved['git-delta'] == 'delta'
-    assert all(resolved.values()), 'a row with no executable is measured by nothing'
+    assert executables['ripgrep'] == 'rg'
+    assert executables['fd-find'] == 'fd'
+    assert executables['git-delta'] == 'delta'
+    assert all(executables.values()), 'a row with no executable is measured by nothing'
 
 
 DEPLOYED_TREES = ('apps', 'configs', 'shell')
@@ -206,7 +184,7 @@ def test_a_system_package_with_no_name_under_this_manager_is_not_planned(tmp_pat
     plan = synthetic(
         tmp_path,
         {'system_packages': [{'name': 'hyprland', 'pacman': 'hyprland'}, {'name': 'git', 'apt': 'git', 'pacman': 'git'}]},
-        {'machine': 'box', 'platform': 'linux', 'system_packages': 'workstation'},
+        {'machine': 'box', 'platform': 'linux', 'system_packages': True},
     )
 
     assert [item.name for item in plan.for_section('system_packages')] == ['git']
@@ -217,7 +195,7 @@ def test_an_aur_only_entry_is_planned_on_pacman(tmp_path: Path) -> None:
     plan = synthetic(
         tmp_path,
         {'system_packages': [{'name': 'visual-studio-code', 'aur': 'visual-studio-code-bin'}]},
-        {'machine': 'box', 'platform': 'archlinux', 'system_packages': 'workstation'},
+        {'machine': 'box', 'platform': 'archlinux', 'system_packages': True},
     )
 
     assert [item.name for item in plan.for_section('system_packages')] == ['visual-studio-code']
@@ -231,26 +209,25 @@ def test_an_aur_only_entry_is_planned_on_pacman(tmp_path: Path) -> None:
 def test_the_plan_is_ordered_by_stage(declaration: catalog.Catalog) -> None:
     """Ordering is a real dependency chain: symlinks land after the tools that
     provide `task` and before tpm reads the tmux config they deploy."""
-    stages = [item.stage for item in planned(declaration, 'archlinux-personal-workstation').items]
+    stages = [item.stage for item in resolve.resolve(declaration, desk('archlinux')).items]
 
     assert stages == sorted(stages)
 
 
-def test_an_item_names_the_file_that_pulled_it_in(declaration: catalog.Catalog, tmp_path: Path) -> None:
-    """A profile's row names the profile, so `machines show` answers which file to edit."""
+def test_an_item_names_the_file_that_pulled_it_in(tmp_path: Path) -> None:
+    """A tool set's row names the tool set, so `profile show` answers which file to edit."""
     plan = synthetic(
         tmp_path,
         {'go_tools': [{'name': name, 'package': f'example.com/{name}'} for name in ('own', 'task', 'gdu')]},
-        {'machine': 'box', 'platform': 'linux', 'profiles': ['desk'], 'go_tools': ['own']},
-        profiles={'desk': {'profiles': ['shell'], 'go_tools': ['task']}, 'shell': {'go_tools': ['gdu']}},
+        {'machine': 'box', 'platform': 'linux', 'tool_sets': ['desk'], 'go_tools': ['own']},
+        tool_sets={'desk': {'tool_sets': ['shell'], 'go_tools': ['task']}, 'shell': {'go_tools': ['gdu']}},
     )
 
     assert {item.name: item.reason.selector for item in plan.for_section('go_tools')} == {
-        'own': 'manifest:go_tools',
-        'task': 'profile:desk',
-        'gdu': 'profile:shell',
+        'own': 'profile:go_tools',
+        'task': 'tool-set:desk',
+        'gdu': 'tool-set:shell',
     }
-    assert planned(declaration, 'linux-lxc-server').for_section('system_packages')[0].reason.selector == 'tier:core'
 
 
 def test_an_entry_that_installs_no_binary_has_no_executable_to_look_for(tmp_path: Path) -> None:
@@ -292,10 +269,12 @@ def test_a_declared_install_path_becomes_the_evidence(tmp_path: Path) -> None:
 def test_a_private_repo_carries_a_precondition_rather_than_being_dropped(declaration: catalog.Catalog) -> None:
     """Credentials are state a machine can lose, unlike a coordinate — so the item
     stays planned and the run says why it was skipped."""
-    plan = planned(declaration, 'archlinux-personal-workstation')
+    named = [entry.name for entry in declaration.section('go_tools') if entry.requires_github_auth]
+    plan = resolve.resolve(declaration, resolved('archlinux', go_tools=named))
     private = [item for item in plan.items if item.precondition is planning.Precondition.GITHUB_AUTH]
 
-    assert private, 'the declaration has private-repo tools; none carried a precondition'
+    assert named, 'nothing declares requires_github_auth, so this asserts nothing'
+    assert {item.name for item in private} == set(named)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -308,7 +287,7 @@ WANTS_GO = {'machine': 'box', 'platform': 'linux', 'go_tools': ['task']}
 
 
 def test_a_runtime_is_planned_because_the_tools_that_need_it_are(tmp_path: Path) -> None:
-    """Never because a manifest said `go: true` — that boolean was removed, since
+    """Never because a profile said `go: true` — that boolean was removed, since
     it said nothing the tool list did not and could be set with no tools at all."""
     plan = synthetic(tmp_path, {'runtimes': RUNTIMES, **GO_TOOL}, WANTS_GO)
 
@@ -333,7 +312,7 @@ def test_uv_is_planned_for_every_machine(tmp_path: Path) -> None:
 def test_a_runtime_carries_the_row_that_declares_its_floor(tmp_path: Path) -> None:
     """And carries None where there is no row. `uv` and `node` have none at all, so
     an item with no entry is the case `Entry | None` exists for rather than an
-    error — a synthetic row would be one `machines show` prints and `packages.yml`
+    error — a synthetic row would be one `profile show` prints and `packages.yml`
     does not contain."""
     plan = synthetic(tmp_path, {'runtimes': RUNTIMES, **GO_TOOL}, WANTS_GO)
     carried = {item.name: item.entry for item in plan.for_section('runtimes')}
@@ -355,13 +334,7 @@ def test_owner_narrowing_drops_the_runtimes_whole(tmp_path: Path) -> None:
     """A runtime belongs to nobody, so filtering by owner would drop every one of
     them for answering `owner is None` — the wrong reason. `--mine` means "just my
     tools" and must not turn into a toolchain install nobody asked for."""
-    install = tmp_path / 'install'
-    (install / 'manifests').mkdir(parents=True)
-    (install / 'packages.yml').write_text(yaml.safe_dump({'runtimes': RUNTIMES, **GO_TOOL}, sort_keys=False))
-    (install / 'manifests' / 'box.yml').write_text(yaml.safe_dump(WANTS_GO, sort_keys=False))
-    (install / 'flags.yml').write_text('{}')
-
-    plan = resolve.resolve(catalog.load(install / 'packages.yml'), machines.load('box', tmp_path), owner='go-task')
+    plan = synthetic(tmp_path, {'runtimes': RUNTIMES, **GO_TOOL}, WANTS_GO, owner='go-task')
 
     assert [item.address for item in plan.items] == ['go/task']
 
@@ -376,9 +349,9 @@ WANTS_TPM = {**WANTS_GO, 'tmux_plugins': True}
 
 
 def narrowed_to(
-    tmp_path: Path, entries: frozenset[str], declared: dict[str, Any] | None = None, manifest: dict[str, Any] | None = None
+    tmp_path: Path, entries: frozenset[str], declared: dict[str, Any] | None = None, profile: dict[str, Any] | None = None
 ) -> list[str]:
-    plan = synthetic(tmp_path, declared or {'runtimes': RUNTIMES, **GO_TOOL}, manifest or WANTS_GO, entries=entries)
+    plan = synthetic(tmp_path, declared or {'runtimes': RUNTIMES, **GO_TOOL}, profile or WANTS_GO, entries=entries)
     return [item.address for item in plan.items]
 
 
@@ -437,7 +410,7 @@ def test_an_entry_naming_a_row_that_belongs_to_no_section_keeps_no_runtime(tmp_p
 def test_owner_narrows_to_one_github_owner(declaration: catalog.Catalog) -> None:
     """The whole of `--mine`. The `owner_aware` column in phases.sh was a
     hand-maintained restatement of a fact already in the data."""
-    plan = planned(declaration, 'archlinux-personal-workstation', owner='datapointchris')
+    plan = resolve.resolve(declaration, desk('archlinux'), owner='datapointchris')
 
     owned = [item.entry for item in plan.items if item.entry is not None]
 
@@ -449,30 +422,10 @@ def test_owner_narrows_to_one_github_owner(declaration: catalog.Catalog) -> None
 def test_owner_leaves_registry_sourced_sections_empty(declaration: catalog.Catalog) -> None:
     """npm, PyPI and apt entries have no owner and correctly match nothing, so
     their provider resolves to zero items and is skipped for being empty."""
-    plan = planned(declaration, 'archlinux-personal-workstation', owner='datapointchris')
+    plan = resolve.resolve(declaration, desk('archlinux'), owner='datapointchris')
 
     assert plan.for_section('npm_globals') == ()
     assert plan.for_section('system_packages') == ()
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# The axes fixture matrix
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def test_the_four_manifests_do_not_collapse_an_axis() -> None:
-    """A fixture set that collapses an axis tests only the shapes it already covers.
-
-    Asserted per axis rather than as a total, because a set that collapses to one
-    value is the case a reader would not notice.
-    """
-    seen: dict[str, set[str]] = {axis: set() for axis in axes.AXES}
-    for name in MACHINES:
-        for axis, value in machines.load(name, REPO_ROOT).coordinates.as_dict().items():
-            seen[axis].add(value)
-
-    collapsed = [axis for axis, values in seen.items() if len(values) < 2]
-    assert not collapsed, f'every real manifest agrees on {collapsed}, so nothing here tests those axes'
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -480,14 +433,13 @@ def test_the_four_manifests_do_not_collapse_an_axis() -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def system_plan(tmp_path: Path, system_config: dict[str, Any], manifest: dict[str, Any], **kwargs: Any) -> planning.Plan:
+def system_plan(tmp_path: Path, system_config: dict[str, Any], profile: dict[str, Any], **kwargs: Any) -> planning.Plan:
     install = tmp_path / 'install'
-    (install / 'manifests').mkdir(parents=True)
+    install.mkdir(parents=True, exist_ok=True)
     (install / 'packages.yml').write_text(yaml.safe_dump({'system_packages': [{'name': 'docker', 'pacman': 'docker'}]}))
     (install / 'system.yml').write_text(yaml.safe_dump(system_config, sort_keys=False))
-    (install / 'manifests' / 'box.yml').write_text(yaml.safe_dump(manifest, sort_keys=False))
     (install / 'flags.yml').write_text('{}')
-    return resolve.resolve(catalog.load(install / 'packages.yml'), machines.load('box', tmp_path), **kwargs)
+    return resolve.resolve(catalog.load(install / 'packages.yml'), box(tmp_path, profile), **kwargs)
 
 
 def test_the_system_sections_resolve_after_the_packages_they_read() -> None:
@@ -524,7 +476,7 @@ def test_an_entry_is_dropped_where_the_package_it_configures_is_not_installed(tm
     a group configured for nothing and report drift forever on a correct box."""
     declared = {'group_memberships': [{'name': 'docker', 'requires_package': 'docker', 'create_group': True}]}
 
-    with_docker = system_plan(tmp_path / 'a', declared, {'machine': 'box', 'platform': 'archlinux', 'system_packages': 'workstation'})
+    with_docker = system_plan(tmp_path / 'a', declared, {'machine': 'box', 'platform': 'archlinux', 'system_packages': True})
     without = system_plan(tmp_path / 'b', declared, {'machine': 'box', 'platform': 'archlinux', 'system_packages': False})
 
     # The `manager/*` rows come from the same plan and are not what this is about:
@@ -540,17 +492,17 @@ def test_a_service_applies_only_where_the_plan_installs_its_program(tmp_path: Pa
     """A box that never installs the program owes no unit, so its apply has nothing to fail."""
     declared = {'user_services': [{'name': 'keeper', 'argv': ['docker', 'events']}]}
 
-    with_it = system_plan(tmp_path / 'a', declared, {'machine': 'box', 'platform': 'archlinux', 'system_packages': 'workstation'})
+    with_it = system_plan(tmp_path / 'a', declared, {'machine': 'box', 'platform': 'archlinux', 'system_packages': True})
     without = system_plan(tmp_path / 'b', declared, {'machine': 'box', 'platform': 'archlinux', 'system_packages': False})
 
     assert [item.address for item in with_it.for_resource('system') if item.provider == 'user-service'] == ['user-service/keeper']
     assert without.for_resource('system') == ()
 
 
-def test_a_feature_narrows_an_entry_to_the_manifests_that_asked_for_it(tmp_path: Path) -> None:
-    declared = {'login_shell': [{'name': 'zsh', 'feature': 'configure_zsh'}]}
+def test_an_opt_in_row_applies_only_where_the_profile_names_it(tmp_path: Path) -> None:
+    declared = {'login_shell': [{'name': 'zsh', 'opt_in': True}]}
 
-    asked = system_plan(tmp_path / 'a', declared, {'machine': 'box', 'platform': 'linux', 'configure_zsh': True})
+    asked = system_plan(tmp_path / 'a', declared, {'machine': 'box', 'platform': 'linux', 'login_shell': ['zsh']})
     silent = system_plan(tmp_path / 'b', declared, {'machine': 'box', 'platform': 'linux'})
 
     assert [item.address for item in asked.for_resource('system')] == ['login-shell/zsh']
@@ -561,16 +513,16 @@ def test_every_narrowing_on_an_entry_has_to_hold(tmp_path: Path) -> None:
     """They compose by conjunction, so an entry needing two conditions says both
     rather than needing a new combined axis invented for it."""
     declared = {'systemd_units': [{'name': 'docker.socket', 'requires_package': 'docker', 'display_stack': 'wayland'}]}
-    plan = system_plan(tmp_path, declared, {'machine': 'box', 'platform': 'linux', 'system_packages': 'workstation'})
+    plan = system_plan(tmp_path, declared, {'machine': 'box', 'platform': 'linux', 'system_packages': True})
 
     assert plan.for_resource('system') == ()
 
 
 def test_the_reason_names_what_put_the_row_in_the_plan(tmp_path: Path) -> None:
-    """`machines show` is an audit, not a listing: under coordinate directories
+    """`profile show` is an audit, not a listing: under coordinate directories
     "what does this machine get" stops being answerable by reading one place."""
     declared = {'group_memberships': [{'name': 'docker', 'requires_package': 'docker'}]}
-    plan = system_plan(tmp_path, declared, {'machine': 'box', 'platform': 'archlinux', 'system_packages': 'workstation'})
+    plan = system_plan(tmp_path, declared, {'machine': 'box', 'platform': 'archlinux', 'system_packages': True})
 
     assert [item.reason.selector for item in plan.for_resource('system') if item.provider == 'group'] == ['package:docker']
 
@@ -586,7 +538,7 @@ def test_system_configuration_runs_after_everything_it_configures(tmp_path: Path
     """The docker group needs docker, the login shell needs zsh, and nothing
     installed later needs any of them."""
     declared = {'login_shell': [{'name': 'zsh'}]}
-    plan = system_plan(tmp_path, declared, {'machine': 'box', 'platform': 'linux', 'system_packages': 'workstation'})
+    plan = system_plan(tmp_path, declared, {'machine': 'box', 'platform': 'linux', 'system_packages': True})
 
     stages = [item.stage for item in plan.items]
     assert max(stages) is planning.Stage.SYSTEM_CONFIG

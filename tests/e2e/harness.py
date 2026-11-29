@@ -21,22 +21,28 @@ import json
 import os
 import shlex
 import subprocess
+import tempfile
 import warnings
+from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 from itertools import chain
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
+
+import yaml
 
 from dotfiles import catalog
 from dotfiles import engine
 from dotfiles import evidence as ev
+from dotfiles import generations
 from dotfiles import machine as machines
 from dotfiles import network
 from dotfiles import paths
+from dotfiles import profile as profiles
 from dotfiles import resolve
-from dotfiles import routing
 from dotfiles.plan import DesiredItem
 from dotfiles.plan import Precondition
 from dotfiles.providers import clone
@@ -111,27 +117,47 @@ def container_name(*parts: str) -> str:
 
 DOCKER_DIR = UNDER_TEST / 'tests' / 'install' / 'docker'
 
-RESTRICTED_MANIFEST = 'wsl-work-workstation'
-"""Whose plan the restricted rehearsal resolves, and the only thing read off a machine.
+BLOCKED_HOSTS = (
+    'claude.ai',
+    'github-releases.githubusercontent.com',
+    'objects.githubusercontent.com',
+    'proxy.golang.org',
+    'raw.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+)
+"""The hosts this rig's firewall blackholes, and the `[network] blocked` list of the
+restricted boxes' local overlay.
 
-The manifest names the tools, so `network.derive` builds every URL an install
-would reach from the declaration itself. Nothing here records what any real
-network answered, which is the property that matters: a recorded verdict can only
-be re-taken from the network it describes, so it goes stale between runs and the
-rehearsal drifts from the declaration it is supposed to be testing.
+Declared once, so the rehearsal blocks exactly what an apply there routes around.
+The three githubusercontent CDNs are how a path-scoped block becomes a host rule:
+github.com has to stay reachable for clones and the API, so the only way to refuse
+a release download is to take down the hosts an asset redirects to.
 """
 
-BLOCKED_HOSTS = tuple(
-    sorted(routing.declared_in(routing.trust_copy(UNDER_TEST, machines.load(RESTRICTED_MANIFEST).coordinates.network_trust)) or ())
-)
-"""The hosts this rig's firewall blackholes: the `[network] blocked` list the
-restricted manifest's config declares.
+LOCAL_OVERLAY = '~/.config/dotfiles/local-overlay'
+"""Where a box keeps the overlay only it carries, as a profile names it."""
 
-Read from that file rather than restated, so the rehearsal blocks exactly what an
-apply on that machine routes around. The three githubusercontent CDNs are how a
-path-scoped block becomes a host rule: github.com has to stay reachable for clones
-and the API, so the only way to refuse a release download is to take down the
-hosts an asset redirects to.
+RESTRICTED_CONFIG = """\
+[schedule]
+enabled = false
+
+[network]
+blocked = [
+{blocked}
+]
+""".format(blocked='\n'.join(f'  "{host}",' for host in BLOCKED_HOSTS))
+"""The restricted boxes' `dotfiles` config: no timer, and the hosts the network refuses."""
+
+DESK: dict[str, Any] = {'system_packages': True, 'tool_sets': ['software-development']}
+"""A workstation's profile: every system package, and base's development tool set."""
+
+WORK_DESK: dict[str, Any] = {'platform': 'wsl', **DESK, 'overlays': [LOCAL_OVERLAY]}
+"""The WSL box behind a managed network, whose local overlay names what that network refuses.
+
+Its tools are what `network.derive` builds every URL an install would reach from,
+so nothing here records what any real network answered. A recorded verdict can only
+be re-taken from the network it describes, so it goes stale between runs and the
+rehearsal drifts from the declaration it is supposed to be testing.
 """
 
 UNDECLARED_BLOCK = 'awscli.amazonaws.com'
@@ -241,11 +267,11 @@ def blocked_in(environment: Environment | None = None) -> tuple[str, ...]:
 
 
 def measured_probes(environment: Environment | None = None) -> tuple[Probe, ...]:
-    """Every source the restricted manifest's plan reaches, verdict included.
+    """Every source the restricted profile's plan reaches, verdict included.
 
     Resolved from the declaration through `network.derive`, which is the same
     function `dotfiles network check` builds its requests from — so a tool added
-    to the manifest is rehearsed without anyone regenerating a file. A recorded
+    to the profile is rehearsed without anyone regenerating a file. A recorded
     measurement could only ever be re-taken behind the firewall it described, and
     went stale between every one of those runs.
 
@@ -254,7 +280,7 @@ def measured_probes(environment: Environment | None = None) -> tuple[Probe, ...]
     in a log — clone-based installers dying is the shape it takes, since theme,
     font, bashselfupdate and every zsh plugin come down that way.
     """
-    derived = network.derive(machines.load(RESTRICTED_MANIFEST))
+    derived = network.derive(planned_machine(RESTRICTED))
     blocked = blocked_in(environment)
     return tuple(
         Probe(
@@ -316,18 +342,17 @@ class Environment:
     image: str
     user: str
     home: str
-    manifest: str
+    machine: str
+    """The profile's `machine:`, which a run record, a bundle's name and a shelf carry."""
+
+    profile: Mapping[str, Any] = field(default_factory=dict)
+    """The profile this box applies, less `schema_version` and `machine`."""
+
+    local_overlay: Mapping[str, str] = field(default_factory=dict)
+    """Each file of the overlay at `LOCAL_OVERLAY`, by its path inside the overlay."""
 
     prepare: tuple[str, ...] = ()
     """Root commands run in the container before the repo arrives."""
-
-    env_file: str | None = None
-    """`~/.env` contents, or None to let install.sh generate it — which is what is
-    being rehearsed. Hand-writing a stub hid two bugs at once: `env sync` failed
-    because uv is installed by a later stage and the warning said it was
-    "continuing with the existing file", meaning the stub; and the stub carried no
-    MACHINE, so manifest-derived verification checked 45 things instead of 138 and
-    still reported success."""
 
     firewalled: bool = False
     """Blackhole what a managed network was measured blocking.
@@ -385,7 +410,8 @@ ARCHLINUX = Environment(
     image='archlinux:latest',
     user='archlinuxuser',
     home='/home/archlinuxuser',
-    manifest='archlinux-personal-workstation',
+    machine='archlinux-personal-workstation',
+    profile={'platform': 'archlinux', **DESK},
     # git only, and sudo for the stages that need it. No python either, which is
     # the state the other three images cannot reach — `plant_python_shadow` gives
     # every environment the hostile version of the same question.
@@ -404,7 +430,9 @@ WSL = Environment(
     image='wsl-ubuntu:26.04',
     user='ubuntu',
     home='/home/ubuntu',
-    manifest='wsl-work-workstation',
+    machine='wsl-work-workstation',
+    profile=WORK_DESK,
+    local_overlay={'configs/common/.config/dotfiles/config.toml': RESTRICTED_CONFIG},
     prepare=("printf '%s\\n' 'ubuntu ALL=(ALL) NOPASSWD: ALL' >> /etc/sudoers",),
     build_image=('bash', str(DOCKER_DIR / 'build-wsl-image.sh'), '26.04'),
 )
@@ -414,7 +442,9 @@ OFFLINE = Environment(
     image='dotfiles-test-base:ubuntu-26.04',
     user='testuser',
     home='/home/testuser',
-    manifest='wsl-work-workstation',
+    machine='wsl-work-workstation',
+    profile=WORK_DESK,
+    local_overlay={'configs/common/.config/dotfiles/config.toml': RESTRICTED_CONFIG},
     firewalled=True,
     offline=True,
     build_image=('bash', str(DOCKER_DIR / 'build-base.sh')),
@@ -425,40 +455,16 @@ RESTRICTED = Environment(
     image='dotfiles-test-base:ubuntu-26.04',
     user='testuser',
     home='/home/testuser',
-    manifest='wsl-work-workstation',
+    machine='wsl-work-workstation',
+    profile=WORK_DESK,
+    local_overlay={'configs/common/.config/dotfiles/config.toml': RESTRICTED_CONFIG},
     firewalled=True,
     undeclared_block=True,
     converges=False,
     build_image=('bash', str(DOCKER_DIR / 'build-base.sh')),
 )
 
-SERVER = Environment(
-    name='server',
-    image='debian:12',
-    user='serveruser',
-    home='/home/serveruser',
-    manifest='linux-lxc-server',
-    # The only environment here whose manifest is not a workstation, and the only
-    # one on apt at `system_packages: core`. Every cargo and github_release entry
-    # the profile names has to resolve there, and nothing else in this matrix asks
-    # that question — archlinux is pacman, and the other three run the wsl-work
-    # manifest.
-    #
-    # debian:12 rather than ubuntu, because the machine this stands in for is an
-    # LXC container cloned from a Debian 12 template.
-    # curl and git because `install.sh` requires them by name and debian:12 ships
-    # neither — measured 2026-08-16, where the base image carries `tar` alone out
-    # of curl, wget, git, sudo, unzip and xz. The archlinux prepare gets away with
-    # `sudo git` because that base image already has the rest, which is what made
-    # this the environment that says what a bootstrap actually needs.
-    prepare=(
-        'apt-get update && apt-get install -y --no-install-recommends sudo git curl ca-certificates',
-        'useradd -m -s /bin/bash serveruser',
-        "printf '%s\\n' 'serveruser ALL=(ALL) NOPASSWD: ALL' >> /etc/sudoers",
-    ),
-)
-
-ENVIRONMENTS = (ARCHLINUX, WSL, OFFLINE, RESTRICTED, SERVER)
+ENVIRONMENTS = (ARCHLINUX, WSL, OFFLINE, RESTRICTED)
 
 
 @dataclass(frozen=True, slots=True)
@@ -700,8 +706,8 @@ def install_command(environment: Environment, through: str = '') -> str:
     offline = environment.offline_flag
     ceiling = f' --through {through}' if through else ''
     return (
-        f'cd {home}/dotfiles && {{ ./install.sh --machine {environment.manifest}{offline} '
-        f'&& dotfiles apply --machine {environment.manifest}{offline}{ceiling}; }} 2>&1 '
+        f'cd {home}/dotfiles && {{ ./install.sh{offline} '
+        f'&& dotfiles apply{offline}{ceiling}; }} 2>&1 '
         f'| tee {home}/{INSTALL_LOG}; echo ${{PIPESTATUS[0]}} > {home}/{INSTALL_STATUS}; '
         f'cp {LATEST_RECORD} {home}/{INSTALL_RECORD} 2>/dev/null || true'
     )
@@ -929,7 +935,37 @@ def copy_repo(machine: Machine) -> None:
         user='root',
         check=True,
     )
-    machine.exec(f'cd {home}/dotfiles && git init -q', check=True)
+    machine.exec(
+        f'cd {home}/dotfiles && git init -q && git add -A && '
+        "git -c user.name=e2e -c user.email=e2e@example.invalid commit -qm 'the checkout under test'",
+        check=True,
+    )
+
+
+def profile_document(environment: Environment) -> dict[str, Any]:
+    """The whole profile this environment's box applies."""
+    return {'schema_version': profiles.SCHEMA_VERSION, 'machine': environment.machine, **environment.profile}
+
+
+def declare_box(machine: Machine) -> None:
+    """Write the box's profile and its local overlay, which is what a box is before it applies."""
+    environment = machine.environment
+    files = {'.config/dotfiles/profile.yml': yaml.safe_dump(profile_document(environment), sort_keys=False)}
+    files |= {f'{LOCAL_OVERLAY.removeprefix("~/")}/{path}': text for path, text in environment.local_overlay.items()}
+    for relative, text in files.items():
+        target = f'{environment.home}/{relative}'
+        machine.exec(f'mkdir -p "$(dirname {shlex.quote(target)})" && printf %s {shlex.quote(text)} > {shlex.quote(target)}', check=True)
+
+
+def planned_machine(environment: Environment) -> machines.Machine:
+    """The box's profile resolved here against the checkout, its local overlay left out.
+
+    A local overlay carries config alone, so it moves no item of the plan and no
+    deployed path: base holds a file at each path it replaces.
+    """
+    declared = {key: value for key, value in profile_document(environment).items() if key != 'overlays'}
+    loaded = profiles.from_mapping(declared, f'the {environment.name} environment')
+    return machines.load(loaded, UNDER_TEST, source=Path(f'{environment.machine}.yml'), home=Path(environment.home))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -966,7 +1002,7 @@ bases, prune the superseded ones, and explain why a rebuild happened.
 
 @dataclass(frozen=True)
 class Declared:
-    """One item, and which environment's manifest asked for it.
+    """One item, and which environment's profile asked for it.
 
     The environment travels with the item because `container` is parametrized by
     the fixture's own `params` and pytest refuses to parametrize it twice — so the
@@ -980,7 +1016,7 @@ class Declared:
 
 
 def declared_items(environment: Environment) -> tuple[DesiredItem, ...]:
-    """Every item this environment's manifest resolves to, in address order.
+    """Every item this environment's profile resolves to, in address order.
 
     The resolver's answer rather than a reading of `packages.yml`, for the same
     reason `base_plan` takes it: a tool added or removed changes what is verified
@@ -990,7 +1026,7 @@ def declared_items(environment: Environment) -> tuple[DesiredItem, ...]:
 
     Sorted so the parameter ids a run prints are stable between collections.
     """
-    plan = resolve.resolve(catalog.load(), machines.load(environment.manifest))
+    plan = resolve.resolve(catalog.load(), planned_machine(environment))
     return tuple(sorted(plan.items, key=lambda item: item.address))
 
 
@@ -1175,19 +1211,23 @@ def probed(machine: Machine, items: Sequence[DesiredItem]) -> Sweep:
 
 
 def declared_links(environment: Environment) -> tuple[Path, ...]:
-    """Every path the symlink manager says this machine should have, sorted.
+    """Every path a generation written for this box would link, sorted.
 
-    `resources.symlinks.declared` is a walk of the repo and reads no `$HOME`, so
-    the host can answer for the container: same checkout, and the targets are
-    built under the container's home rather than this one's.
+    `generations.stack` is a walk of the trees and reads no `$HOME`, so the host can
+    answer for the container: same checkout, and the targets are built under the
+    container's home rather than this one's.
 
-    Derived rather than listed, which is the whole difference from the script this
-    replaces — that one named `zshrc`, `tmux.conf`, `gitconfig` and `init.lua`,
-    four of the several hundred, chosen once and never revisited.
+    Derived rather than listed, so every deployed path is checked rather than a
+    handful chosen once and never revisited.
     """
-    machine = machines.load(environment.manifest)
-    session = Session(machine_name=environment.manifest, repo=UNDER_TEST, home=Path(environment.home))
-    return tuple(sorted(link.target for link in symlinks.declared(session, machine.coordinates)))
+    home = Path(environment.home)
+    with tempfile.TemporaryDirectory(prefix='dotfiles-e2e-profile-') as scratch:
+        declared = {key: value for key, value in profile_document(environment).items() if key != 'overlays'}
+        written = Path(scratch) / 'profile.yml'
+        written.write_text(yaml.safe_dump(declared, sort_keys=False))
+        session = Session(profile_path=written, repo=UNDER_TEST, home=home)
+        deployed = generations.stack(symlinks.box(session)).deployed
+    return tuple(home / target for target in deployed)
 
 
 def deployed_script(targets: Sequence[Path]) -> str:
@@ -1284,7 +1324,7 @@ def base_plan(environment: Environment) -> tuple[str, ...]:
     it at or below `BASE_STAGE`.
     """
     ceiling = engine.stage_named(BASE_STAGE)
-    plan = resolve.resolve(catalog.load(), machines.load(environment.manifest))
+    plan = resolve.resolve(catalog.load(), planned_machine(environment))
     return tuple(sorted(item.address for item in plan.items if item.stage <= ceiling))
 
 
@@ -1361,7 +1401,7 @@ def record_base(tag: str, environment: Environment, built: dt.datetime) -> None:
     entries = ledger()
     entries[tag] = {
         'source_image': environment.image,
-        'manifest': environment.manifest,
+        'machine': environment.machine,
         'through': BASE_STAGE,
         'built': built.isoformat(),
         'items': list(base_plan(environment)),
@@ -1423,9 +1463,8 @@ def build_base(environment: Environment, now: dt.datetime | None = None) -> str:
         for command in environment.prepare:
             machine.exec(command, user='root', check=True)
         copy_repo(machine)
+        declare_box(machine)
         plant_python_shadow(machine)
-        if environment.env_file:
-            machine.exec(f'printf %s {shlex.quote(environment.env_file)} > {environment.home}/.env', check=True)
         machine.exec(install_command(environment, through=BASE_STAGE))
 
         # The recorded status, never the shell's. `install_command` pipes through

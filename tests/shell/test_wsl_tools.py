@@ -28,7 +28,7 @@ from shells import SHELL_DIR
 from shells import Shell
 from shells import shell_out
 
-TOOL = str(REPO / 'apps' / 'host' / 'wsl' / 'wsl-tools')
+TOOL = str(REPO / 'apps' / 'virtualization' / 'wsl' / 'wsl-tools')
 
 BASE_PATH = r'C:\Users\me\AppData\Local\wsl\{7f3a}'
 DEVICE_PREFIX = '\\\\?\\'
@@ -137,9 +137,9 @@ def test_utf16_reply_reaches_bash_as_a_plain_string(windows: Windows) -> None:
 
 
 def test_the_windows_helpers_are_self_contained(windows: Windows) -> None:
-    """They were briefly a library under `shell/host/wsl`, which every
-    interactive shell sources — so `clean` and `report` would have landed in
-    the shell's namespace and been parsed at every prompt."""
+    """A library under `shell/virtualization/wsl` is sourced by every interactive
+    shell, which would land `clean` and `report` in the shell's namespace and
+    parse them at every prompt."""
     result = run(TOOL, 'declare -F windows_can_elevate >/dev/null && echo found', windows)
     assert result.stdout.strip() == 'found'
 

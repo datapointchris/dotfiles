@@ -173,14 +173,14 @@ install touches outside `/usr/local`.
 
 The container environments are one pytest rig with the environments as
 parameters: `tests/e2e/harness.py` holds the definitions, each pointed at the
-matching machine manifest. `eza -1 tests/install/e2e/` is what a container cannot
+profile it writes for that environment. `eza -1 tests/install/e2e/` is what a container cannot
 be — a real macOS account, or the current machine.
 
 ## What the container rig must not do
 
 **The probes are derived from the plan and only the blocklist is declared.** The
 offline and restricted environments resolve `wsl-work-workstation` through
-`network.derive`, so a tool added to that manifest is rehearsed without anyone
+`network.derive`, so a tool added to that profile is rehearsed without anyone
 regenerating a fixture. `BLOCKED_HOSTS` in `tests/e2e/harness.py` names what the
 rehearsed firewall takes down, which is why `github.com` stays *reachable*:
 blackholing it takes every clone-based installer with it, and the three asset CDNs

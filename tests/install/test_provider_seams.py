@@ -327,7 +327,7 @@ def test_a_group_is_installed_one_at_a_time_in_the_order_it_arrived(unprivileged
     provider = Recording(name='stub', resource='packages', stage=Stage.SYSTEM)
     changes = [wanted(planned(name)) for name in ('ripgrep', 'fd', 'bat')]
 
-    outcomes = provider.install_all(Session(machine_name='box'), changes, unprivileged)
+    outcomes = provider.install_all(Session(), changes, unprivileged)
 
     assert provider.seen == ['ripgrep', 'fd', 'bat']
     assert [outcome.change for outcome in outcomes] == changes
@@ -349,7 +349,7 @@ def test_an_item_nothing_declares_any_more_is_refused_without_reaching_the_provi
         wanted(planned('bat')),
     ]
 
-    outcomes = provider.install_all(Session(machine_name='box'), changes, unprivileged)
+    outcomes = provider.install_all(Session(), changes, unprivileged)
 
     assert provider.seen == ['ripgrep', 'bat']
     assert [outcome.status for outcome in outcomes] == [OutcomeStatus.DONE, OutcomeStatus.REFUSED, OutcomeStatus.DONE]
@@ -364,7 +364,7 @@ def test_a_provider_that_plans_items_and_cannot_repair_them_raises(unprivileged:
     change = wanted(planned('ripgrep', provider='described'))
 
     with pytest.raises(NotImplementedError):
-        registry.install_one(described, Session(machine_name='box'), change, unprivileged)
+        registry.install_one(described, Session(), change, unprivileged)
 
 
 def test_a_group_the_registry_cannot_route_is_answered_per_change(unprivileged: Privilege) -> None:
@@ -377,7 +377,7 @@ def test_a_group_the_registry_cannot_route_is_answered_per_change(unprivileged: 
         wanted(planned('ripgrep', provider='no-such-provider')),
     ]
 
-    outcomes = registry.install_all(Session(machine_name='box'), changes, unprivileged)
+    outcomes = registry.install_all(Session(), changes, unprivileged)
 
     assert [outcome.status for outcome in outcomes] == [OutcomeStatus.REFUSED, OutcomeStatus.REFUSED]
     assert [outcome.change for outcome in outcomes] == changes
@@ -386,7 +386,7 @@ def test_a_group_the_registry_cannot_route_is_answered_per_change(unprivileged: 
 def test_an_empty_group_asks_no_provider_anything(unprivileged: Privilege) -> None:
     """`changes[0]` is read to name the provider, so an empty group is one index
     away from ending the walk with an IndexError."""
-    assert registry.install_all(Session(machine_name='box'), [], unprivileged) == []
+    assert registry.install_all(Session(), [], unprivileged) == []
 
 
 # ─────────────────────────────────────────────────────────────────────────────

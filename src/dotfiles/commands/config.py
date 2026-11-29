@@ -1,6 +1,6 @@
 """This tool's own config file, as this machine currently answers it.
 
-The counterpart to `machines requirements`, which reads the *declaration*: this
+The counterpart to `profile requirements`, which reads the *declaration*: this
 reads the *resolution*. A register entry can be answered at three rungs and the
 value alone does not say which one won, so a machine pointed at a stale registry
 by an export somebody made in October behaves perfectly and reports nothing. A
@@ -18,6 +18,7 @@ import typer
 
 from dotfiles import machine as machines
 from dotfiles import paths
+from dotfiles import profile as profiles
 from dotfiles import remote as transport
 from dotfiles import routing
 from dotfiles import session
@@ -25,6 +26,7 @@ from dotfiles import settings
 from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.providers import schedule
+from dotfiles.refusal import Refusal
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -73,7 +75,7 @@ def show(as_json: bool = typer.Option(False, '--json', help='Emit machine-readab
     described = settings.describe(config, Path.home() / '.env')
     machine, unread = this_machine()
     decided = schedule.answer(machine, config)
-    copy = routing.trust_copy(paths.REPO_ROOT, machine.coordinates.network_trust) if machine else None
+    copy = routing.stacked_copy(paths.REPO_ROOT, machine.overlays, machine.coordinates) if machine else None
     routes = routing.read(offline=False, declared_at=copy)
 
     if as_json:
@@ -104,7 +106,7 @@ def show(as_json: bool = typer.Option(False, '--json', help='Emit machine-readab
                     **{name: bool(remote.remote and getattr(remote.remote, name)) for name in transport.FLAGS},
                 },
                 'network': {'blocked': sorted(routes.blocked), 'source': routes.source, 'dropped': list(routes.dropped)},
-                'schedule': {'enabled': decided.wanted, 'setting': decided.setting, 'source': decided.where, 'manifest_problem': unread},
+                'schedule': {'enabled': decided.wanted, 'setting': decided.setting, 'source': decided.where, 'profile_problem': unread},
             }
         )
         return
@@ -147,24 +149,22 @@ def show(as_json: bool = typer.Option(False, '--json', help='Emit machine-readab
     console.print(f'  {"SCHEDULE":<{width}}  {"a check every " + schedule.cadence() if decided.wanted else "no periodic check"}')
     console.print(f'  {"":<{width}}  {decided.because()}')
     if unread:
-        console.print(f'  {"":<{width}}  [yellow]the manifest could not be read[/] — {unread}')
+        console.print(f'  {"":<{width}}  [yellow]the profile could not be read[/] — {unread}')
 
 
 def this_machine() -> tuple[machines.Machine | None, str]:
-    """The manifest this machine resolves to, or None and the reason it would not load.
+    """The declaration this box's profile resolves to, or None and the reason it would not load.
 
-    `session.resolve_machine` names the machine, as it does for every other verb.
-    `NoMachine` is caught, so `show` still prints the config's answer where nothing
-    names a machine. A manifest that will not load returns its error, which `show`
-    prints as `manifest_problem` rather than reading the manifest as silent.
+    A box with no profile returns no reason, so `show` still prints the config's
+    answer where nothing says what the box is. A profile that will not load
+    returns its error, which `show` prints as `profile_problem` rather than
+    reading the profile as silent.
     """
-    try:
-        name = session.resolve_machine()
-    except session.NoMachine:
+    if not profiles.default_path().is_file():
         return None, ''
     try:
-        return machines.load(name), ''
-    except machines.MachineError as failure:
+        return session.Session.resolve().machine, ''
+    except Refusal as failure:
         return None, str(failure)
 
 

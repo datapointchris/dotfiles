@@ -1,6 +1,6 @@
 """Two resources that measure a person's access and repair none of it.
 
-`auth` asks whether the tools a manifest names under `auth:` can show a
+`auth` asks whether the tools a profile names under `logged_in_clis:` can show a
 credential. `credentials` asks whether the git credential helpers this machine
 resolved to will start. Both are read-only by construction — every finding is
 `Repair.BY_HAND`, and neither noun has an `apply` verb at all — so the pair is
@@ -58,8 +58,9 @@ failure this resource was built for reproduces on Linux with no WSL involved.
 
 
 def declares(sandbox: Sandbox, *tools: str) -> None:
-    """A manifest whose `auth:` roster is these tools and which declares nothing else."""
-    sandbox.declare(manifest={'machine': sandbox.machine, 'platform': 'linux', 'auth': list(tools)})
+    """A profile whose `logged_in_clis:` roster is these tools and which declares nothing else."""
+    logins = {'logged_in_clis': list(tools)} if tools else {}
+    sandbox.declare(profile={'machine': sandbox.machine, 'platform': 'linux', **logins})
 
 
 def git_config(sandbox: Sandbox) -> Path:
@@ -322,16 +323,16 @@ def test_a_check_of_the_whole_machine_is_where_the_same_tool_becomes_an_issue(
 def test_a_name_no_probe_implements_is_the_declarations_problem_and_not_auths(
     sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation]
 ) -> None:
-    """`auth check` is quiet about it and `machines check` names it.
+    """`auth check` is quiet about it and `profile check` names it.
 
     Both are right. The tool was never asked about, so `auth` has no evidence to
-    report; the manifest names something nothing implements, which is a fault in
+    report; the profile names something nothing implements, which is a fault in
     the declaration and is where a typo actually gets caught.
     """
     a_tool_no_probe_implements(sandbox, monkeypatch)
 
     assert cli('auth', 'check').exit_code == ExitCode.CONVERGED
-    assert cli('machines', 'check').exit_code == ExitCode.ISSUE
+    assert cli('profile', 'check').exit_code == ExitCode.ISSUE
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -358,7 +359,7 @@ def test_auth_show_lists_the_roster_that_check_reports_one_row_of(sandbox: Sandb
     }
 
 
-def test_auth_show_keeps_the_roster_in_the_order_the_manifest_wrote_it(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+def test_auth_show_keeps_the_roster_in_the_order_the_profile_wrote_it(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """Declaration order, not sorted, so the rows read as the `auth:` list with the
     logged-out ones lifted out of it."""
     for tool in ('nomad', 'life', 'meso'):
@@ -419,7 +420,7 @@ def a_helper_that_is_not_on_path(sandbox: Sandbox, monkeypatch: pytest.MonkeyPat
 
 
 def a_helper_whose_path_is_gone(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:
-    configure(sandbox, '[credential "https://employer.example.com"]', '\thelper = /mnt/c/gone/git-credential-manager.exe')
+    configure(sandbox, '[credential "https://work.example.com"]', '\thelper = /mnt/c/gone/git-credential-manager.exe')
 
 
 def a_helper_the_kernel_refuses(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -546,7 +547,7 @@ def test_a_scoped_helper_keeps_the_url_it_is_keyed_on(
 
     (row,) = cli('credentials', 'show', '--json').document
 
-    assert row['scope'] == 'https://employer.example.com'
+    assert row['scope'] == 'https://work.example.com'
 
 
 def test_the_empty_reset_helper_is_not_reported_as_a_broken_one(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
@@ -778,43 +779,30 @@ def test_each_helper_reports_its_own_probe_answer(sandbox: Sandbox, cli: Callabl
 
 @pytest.mark.parametrize('noun', ['auth', 'credentials'])
 @pytest.mark.parametrize('verb', ['plan', 'check', 'show'])
-def test_the_machine_option_is_honored_where_the_name_resolves(
+def test_the_profile_option_is_honored_where_the_file_exists(
     sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation], noun: str, verb: str
 ) -> None:
-    """Six leaves, one option, and the sandbox machine named explicitly.
-
-    `$MACHINE` already resolves the same box, so this proves the option is wired
-    rather than that the answer is right — which is what makes the row below a
-    finding about the *unresolvable* name and not about the flag.
-    """
+    """Six leaves, one option, and the sandbox's profile named explicitly."""
     a_tool_with_a_credential(sandbox, monkeypatch)
 
-    assert cli(noun, verb, '--machine', sandbox.machine).exit_code == ExitCode.CONVERGED
+    assert cli(noun, verb, '--profile', str(sandbox.profile_path)).exit_code == ExitCode.CONVERGED
 
 
 @pytest.mark.parametrize('noun', ['auth', 'credentials'])
 @pytest.mark.parametrize('verb', ['plan', 'check', 'show'])
-def test_a_machine_name_nothing_declares_should_be_diagnosed_rather_than_raised(
-    cli: Callable[..., Invocation], noun: str, verb: str
+def test_a_profile_that_is_not_there_is_diagnosed_rather_than_raised(
+    sandbox: Sandbox, cli: Callable[..., Invocation], noun: str, verb: str
 ) -> None:
-    """The caller gets exit 2, and the name on stderr.
+    """The caller gets exit 2, and the path on stderr.
 
-    Exit 1 is the specific harm. It means `DRIFT`, and `check` cannot drift — its
-    range is 0 and 3 — so a scheduled caller branching on the status reads a
-    mistyped `--machine` as a machine that has work pending. A traceback on the
-    console rather than stderr's diagnostic channel also says nothing about which
-    name was wrong.
-
-    Exit 2 rather than 3, because
-    `manifest_path` already settles this for the `machines` noun and `machines
-    show <typo>` exits 2. The reasoning is one shared claim across this file,
-    `test_symlinks.py` and `test_composite.py`; it is written out in the latter's
-    `test_a_read_verb_reports_a_machine_with_no_manifest_rather_than_crashing`.
+    Exit 1 means `DRIFT`, and `check` cannot drift — its range is 0 and 3 — so a
+    scheduled caller branching on the status would read a mistyped `--profile` as
+    a machine that has work pending.
     """
-    ran = cli(noun, verb, '--machine', 'no-such-machine', catch_exceptions=True)
+    ran = cli(noun, verb, '--profile', str(sandbox.root / 'no-such-profile.yml'), catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.USAGE
-    assert 'no-such-machine' in ran.stderr
+    assert 'no-such-profile.yml' in ran.stderr
 
 
 @pytest.mark.parametrize('noun', ['auth', 'credentials'])

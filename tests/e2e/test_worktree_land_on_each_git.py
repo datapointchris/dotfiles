@@ -25,7 +25,6 @@ import shutil
 
 import pytest
 from harness import ARCHLINUX
-from harness import SERVER
 from harness import UNDER_TEST
 from harness import WSL
 from harness import Machine
@@ -33,7 +32,7 @@ from harness import docker
 
 pytestmark = pytest.mark.docker
 
-ON_THEIR_OWN_GIT = (ARCHLINUX.name, WSL.name, SERVER.name)
+ON_THEIR_OWN_GIT = (ARCHLINUX.name, WSL.name)
 SUITE = 'tests/apps/test_worktree_land.py'
 SCRATCH = 'worktree-land-run'
 

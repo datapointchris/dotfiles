@@ -30,8 +30,6 @@ General technical notes that name nothing in this repo live on the hub at
 - [uv tool install Ignores the Lock](uv-tool-install-ignores-the-lock.md) — a git tool exits 3 on
   every clean run as installed while its CI passes, because the install resolved dependencies
   newer than its `uv.lock`
-- [Minimal Manifest for Servers](minimal-manifest-for-servers.md) — a headless LXC box pointed at
-  the only available manifest installs docker, ffmpeg and every desktop package
 - [Undeclared Transitive Dependency](undeclared-transitive-dependency.md) — `ModuleNotFoundError:
   No module named 'click'` from the installed tool, after ruff, mypy, pytest and four CI jobs
   passed and the change merged

@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from resolved_profiles import desk
 
 from dotfiles import catalog
 from dotfiles import coordinates
@@ -287,7 +288,7 @@ class TestUvToolRepair:
         change = Change('packages', planned.stage, planned.address, verdict, repair=Repair.AUTOMATIC, desired=planned)
         found = registry.named(provider)
         assert found is not None
-        outcome = found.install(Session(machine_name='box'), change, planned, Privilege(offer=False))
+        outcome = found.install(Session(), change, planned, Privilege(offer=False))
 
         assert outcome.status is OutcomeStatus.DONE
         # A git tool clones its tag to read the lock before uv installs it.
@@ -334,7 +335,7 @@ class TestTheVersionFloorABundleHasToClear:
 
     def floor(self, *, reinstall: bool, observed: str) -> str:
         change, _ = self.change('cargo', 'fd-find', self.FD, observed, Verdict.STALE)
-        return registry.version_floor(Session(machine_name='box', reinstall=reinstall), change)
+        return registry.version_floor(Session(reinstall=reinstall), change)
 
     def test_a_stale_row_floors_the_bundle_at_the_version_currency_measured(self) -> None:
         assert self.floor(reinstall=False, observed='10.4.2') == '10.4.2'
@@ -369,7 +370,7 @@ class TestTheVersionFloorABundleHasToClear:
         assert found is not None
         # A declared machine rather than `box`: the cargo branch resolves a target
         # from the manifest's coordinates before it reaches the provider at all.
-        found.install(Session(machine_name=next(iter(machines.names()))), change, planned, Privilege(offer=False))
+        found.install(Session(), change, planned, Privilege(offer=False))
 
         assert passed == {'floor': '10.4.2'}
 
@@ -388,7 +389,7 @@ class TestTheVersionFloorABundleHasToClear:
         change, planned = self.change('cargo', 'fd-find', self.FD, '10.4.2', Verdict.STALE)
         found = registry.named('cargo')
         assert found is not None
-        found.install(Session(machine_name=next(iter(machines.names())), reinstall=reinstall), change, planned, Privilege(offer=False))
+        found.install(Session(reinstall=reinstall), change, planned, Privilege(offer=False))
 
         assert passed == {'reinstall': reinstall}
 
@@ -517,7 +518,7 @@ def test_the_go_toolchain_is_answered_by_where_it_is_unpacked(tmp_path, monkeypa
     provider = registry.GoToolchain(
         'go-toolchain', 'toolchains', Stage.TOOLCHAIN, runtime='go', executable='go', installed_at=str(unpacked_to)
     )
-    planned = provider.plan(machines.load('archlinux-personal-workstation'), catalog.load(), ())
+    planned = provider.plan(desk('archlinux'), catalog.load(), ())
 
     assert provider.evidence(planned[0], {}).verdict is Verdict.MISSING, 'a go on PATH is not the go this repo installs'
 
@@ -554,7 +555,7 @@ def test_rust_is_answered_by_the_cargo_bin_rustup_installs_into(tmp_path, monkey
     assert provider is not None
 
     resolved = (item('cargo', 'ripgrep', catalog.CargoPackage.from_mapping({'name': 'ripgrep', 'command': 'rg'})),)
-    planned = provider.plan(machines.load('archlinux-personal-workstation'), catalog.load(), resolved)
+    planned = provider.plan(desk('archlinux'), catalog.load(), resolved)
 
     installed = tmp_path / 'home' / toolchain.CARGO_BIN
     assert planned[0].evidence_path == str(installed / 'rustc')
