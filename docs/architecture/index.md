@@ -10,6 +10,8 @@ How the dotfiles repository is organized and why.
 
 - [Management Interface](management-interface.md) — the `dotfiles` CLI and what `task` keeps
   for itself, the noun-verb grammar, and why a CLI was built after being rejected
+- [A Box's Profile](profile.md) — the one file on a box that says what it is and installs, and
+  why it names rows rather than the switches that gated them
 - [Shell Libraries](shell-libraries.md) — the libraries a script sources from `~/.local/shell/`, and
   why one of them may never touch shell options
 - [tmux Sessions](tmux-sessions.md) — a session is an initiative and a window is the unit of work;

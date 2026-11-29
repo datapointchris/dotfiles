@@ -53,6 +53,13 @@ class Host(enum.StrEnum):
     WSL = 'wsl'
 
 
+class Virtualization(enum.StrEnum):
+    """Whether the OS runs inside another, in `systemd-detect-virt`'s words: a profile's name for the `host` axis."""
+
+    NONE = 'none'
+    WSL = 'wsl'
+
+
 class NetworkTrust(enum.StrEnum):
     FLEET = 'fleet'
     NONFLEET = 'nonfleet'

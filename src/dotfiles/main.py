@@ -33,6 +33,7 @@ from dotfiles.commands import logs
 from dotfiles.commands import machines
 from dotfiles.commands import manage
 from dotfiles.commands import network
+from dotfiles.commands import profile
 from dotfiles.commands import remote
 from dotfiles.commands import report
 from dotfiles.commands import resources
@@ -92,6 +93,7 @@ app.add_typer(resources.auth_app, name='auth', rich_help_panel='Resources')
 app.add_typer(resources.credentials_app, name='credentials', rich_help_panel='Resources')
 
 app.add_typer(machines.app, name='machines', rich_help_panel='Declaration')
+app.add_typer(profile.app, name='profile', rich_help_panel='Declaration')
 app.add_typer(config.app, name='config', rich_help_panel='Declaration')
 app.add_typer(report.app, name='report', rich_help_panel='History')
 app.add_typer(logs.app, name='logs', rich_help_panel='History')

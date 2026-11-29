@@ -1,0 +1,366 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/datapointchris/dotfiles/schemas/profile.schema.json",
+  "title": "dotfiles profile",
+  "description": "One box's declaration: what it is, the overlays and tool sets that it takes, and the rows that it names beyond them. A key left out names nothing from its section. The tool sets and the overlays add their own names to the profile's.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "machine",
+    "platform"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "description": "The version of the profile format that the file is written in.",
+      "const": 1
+    },
+    "machine": {
+      "description": "The box's name, which keys its bundle requests and its run records.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "platform": {
+      "description": "Where the box sits: a platform bundle's name, or its four axes written out.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "macos",
+            "archlinux",
+            "wsl",
+            "linux"
+          ]
+        },
+        {
+          "$ref": "#/$defs/PlatformAxes"
+        }
+      ]
+    },
+    "deploy_by_copy": {
+      "description": "Deploy configs, apps and shell code as copies, for a box whose policy refuses to create a symlink.",
+      "type": "boolean"
+    },
+    "nvim_plugins": {
+      "description": "Let lazy.nvim install its plugins on Neovim's first start.",
+      "type": "boolean"
+    },
+    "overlays": {
+      "description": "Trees laid over the installer's own base, in order, each with base's layout. A later overlay's file replaces an earlier one's.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(~[/\\\\]|/|[A-Za-z]:[/\\\\])"
+      },
+      "uniqueItems": true
+    },
+    "tool_sets": {
+      "description": "Named sets of tools that several boxes share, from base's tool-set directory and each overlay's.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "system_packages": {
+      "description": "Install every system_packages row that this box's package manager carries.",
+      "type": "boolean"
+    },
+    "github_releases": {
+      "description": "The github_releases rows that this box installs, beyond those that its tool sets name.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/PinnedRow"
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "custom_installers": {
+      "description": "The custom_installers rows that this box installs, beyond those that its tool sets name.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/PinnedRow"
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "cargo_packages": {
+      "description": "The cargo_packages rows that this box installs, beyond those that its tool sets name.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/PinnedRow"
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "winget_packages": {
+      "description": "The winget_packages rows that this box installs, beyond those that its tool sets name.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/PinnedRow"
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "go_tools": {
+      "description": "The go_tools rows that this box installs, beyond those that its tool sets name.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/PinnedRow"
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "npm_globals": {
+      "description": "The npm_globals rows that this box installs, beyond those that its tool sets name.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/PinnedRow"
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "uv_tools": {
+      "description": "The uv_tools rows that this box installs, beyond those that its tool sets name.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/PinnedRow"
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "git_uv_tools": {
+      "description": "The git_uv_tools rows that this box installs, beyond those that its tool sets name.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/PinnedRow"
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "shell_plugins": {
+      "description": "Install every shell_plugins row.",
+      "type": "boolean"
+    },
+    "tmux_plugins": {
+      "description": "Install every tmux_plugins row.",
+      "type": "boolean"
+    },
+    "yazi_plugins": {
+      "description": "Install every yazi_plugins row.",
+      "type": "boolean"
+    },
+    "flatpak_apps": {
+      "description": "Install every flatpak_apps row, and the flatpak runtime they need.",
+      "type": "boolean"
+    },
+    "logged_in_clis": {
+      "description": "The CLIs whose login `dotfiles check` expects on this box.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "group_memberships": {
+      "description": "The opt-in group_memberships rows that this box takes.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "systemd_units": {
+      "description": "The opt-in systemd_units rows that this box runs.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "managed_files": {
+      "description": "The opt-in managed_files rows that this box writes.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "login_shell": {
+      "description": "The opt-in login_shell row that sets this account's shell.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "macos_defaults": {
+      "description": "The opt-in macos_defaults rows that this box writes.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "steps": {
+      "description": "The opt-in steps rows that this box runs.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "user_timers": {
+      "description": "The opt-in user_timers rows that this box runs.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "user_services": {
+      "description": "The opt-in user_services rows that this box runs.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "flags": {
+      "description": "Values for install/flags.yml's switches where this box differs from a switch's default, written to ~/.env.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    },
+    "check_schedule": {
+      "description": "Install the periodic `dotfiles check`, or remove one installed before. Left out, `[schedule] enabled` in config.toml decides.",
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "PinnedRow": {
+      "description": "A catalog row named with versions of this box's own, which replace the row's three constraints whole.",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The row's name in its section.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The one version to install.",
+          "type": "string"
+        },
+        "min_version": {
+          "description": "The lowest version that this box accepts.",
+          "type": "string"
+        },
+        "max_version": {
+          "description": "The highest version that this box accepts.",
+          "type": "string"
+        }
+      }
+    },
+    "PlatformAxes": {
+      "description": "A platform written out as its four axes, for a box that no bundle names.",
+      "type": "object",
+      "required": [
+        "package_manager",
+        "os_family",
+        "display_stack",
+        "virtualization"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "package_manager": {
+          "description": "The package manager that installs this box's system packages.",
+          "type": "string",
+          "enum": [
+            "apt",
+            "pacman",
+            "brew",
+            "winget"
+          ]
+        },
+        "os_family": {
+          "description": "The kernel family, which picks the binary that each release download fetches.",
+          "type": "string",
+          "enum": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        "display_stack": {
+          "description": "The graphical session that the box runs, or none for a terminal-only box.",
+          "type": "string",
+          "enum": [
+            "aqua",
+            "wayland",
+            "none"
+          ]
+        },
+        "virtualization": {
+          "description": "Whether the OS runs inside another: none on bare hardware, or wsl inside Windows.",
+          "type": "string",
+          "enum": [
+            "none",
+            "wsl"
+          ]
+        }
+      }
+    }
+  }
+}

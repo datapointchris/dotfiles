@@ -124,6 +124,7 @@ nav:
   - Architecture:
       - architecture/index.md
       - Management Interface: architecture/management-interface.md
+      - A Box's Profile: architecture/profile.md
       - Shell Libraries: architecture/shell-libraries.md
       - tmux Sessions: architecture/tmux-sessions.md
       - Package Management: architecture/package-management.md
