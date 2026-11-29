@@ -49,11 +49,11 @@ REPO = Path(__file__).resolve().parent.parent
 
 # The suite reads the checkout it lives in, whatever the shell says.
 #
-# `paths.REPO_ROOT` lets `$DOTFILES_DIR` win unconditionally, which is right for
-# the CLI: `.zshenv` pins it to ~/dotfiles so a shell standing in a worktree
-# cannot deploy that worktree's config over the machine's. It is wrong here — a
-# run inside a worktree would exercise the worktree's code against ~/dotfiles's
-# packages.yml, manifests and configs, green against a declaration the branch
+# `paths.REPO_ROOT` lets `$DOTFILES_DIR` win wherever it names a directory, which
+# is right for the CLI: `.zshenv` pins it to ~/dotfiles so a shell standing in a
+# worktree cannot deploy that worktree's config over the machine's. It is wrong
+# here — a run inside a worktree would exercise the worktree's code against
+# ~/dotfiles's packages.yml and configs, green against a declaration the branch
 # never touched. Proven the day the worktree workflow landed: the step-B branch
 # adds `reports_version` to packages.yml and a run from its worktree could not
 # see it.

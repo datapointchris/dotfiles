@@ -882,12 +882,14 @@ def run_engine_built_from_base(session: Session, *, offline: bool) -> None:
     """Reinstall the engine and run again from it, where the engine is not a build of the base this apply deploys.
 
     Offline, the newest staged bundle that carries an engine is the base: its base
-    replaces `paths.installed_base()` and its wheel the engine. Online,
-    the base is the checkout. An editable engine carries no commit and is the base
-    already, so it is left alone, and so is the run an earlier relaunch started.
+    replaces `paths.installed_base()` and its wheel the engine. An editable engine
+    is replaced too, because the clone it runs from is no longer the base. Online,
+    the base is the checkout. An editable engine there carries no commit and is the
+    base already, so it is left alone, and so is the run an earlier relaunch started.
     """
-    if installed_engine.relaunched() or not (engine := installed_engine.commit()):
+    if installed_engine.relaunched():
         return
+    engine = installed_engine.commit()
     if offline and (carried := bundled_engine(session)) is not None:
         wheel, base, built_from = carried
         if built_from == engine and session.repo == paths.installed_base():
@@ -897,15 +899,16 @@ def run_engine_built_from_base(session: Session, *, offline: bool) -> None:
             raise installed_engine.EngineError(
                 f'uv would not install the engine from {wheel.name}', advice='the installed base is left as it was'
             )
-        installed_engine.adopt_base(base)
-        installed_engine.relaunch(built_from)
+        installed_engine.relaunch(built_from, installed_engine.adopt_base(base))
+    if not engine:
+        return
     built_from = installed_engine.base_commit(session.repo)
     if not built_from or built_from == engine:
         return
     hint(f'the engine was built from {engine[:12]} and the base is {built_from[:12]}, so reinstalling the engine')
     if not installed_engine.install_from(session.repo):
         raise installed_engine.EngineError(f'uv would not reinstall the engine from {paths.under_home(session.repo)}')
-    installed_engine.relaunch(built_from)
+    installed_engine.relaunch(built_from, session.repo)
 
 
 def bundled_engine(session: Session) -> tuple[Path, Path, str] | None:

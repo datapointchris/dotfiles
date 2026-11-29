@@ -26,8 +26,9 @@ def xdg_home(variable: str, fallback: str) -> Path:
 def repo_root() -> Path:
     """The checkout this package belongs to.
 
-    `DOTFILES_DIR` wins unconditionally, including over an incomplete synthetic
-    tree a test points it at.
+    `DOTFILES_DIR` wins wherever it names a directory, including an incomplete
+    synthetic tree a test points it at. One naming no directory is a shell's
+    export outliving the clone it named, so it is passed over.
 
     **Otherwise walk up, then check the marker.** An editable install finds its
     checkout that way. A tool install puts this file under `site-packages`, where
@@ -38,8 +39,9 @@ def repo_root() -> Path:
     takes its bundles keeps its base under the data directory, and a desk keeps
     its clone at `~/dotfiles`.
     """
-    if declared := os.environ.get('DOTFILES_DIR'):
-        return Path(declared).resolve()
+    declared = os.environ.get('DOTFILES_DIR')
+    if declared and Path(declared).expanduser().is_dir():
+        return Path(declared).expanduser().resolve()
 
     walked = Path(__file__).resolve().parents[2]
     if looks_like_repo(walked):

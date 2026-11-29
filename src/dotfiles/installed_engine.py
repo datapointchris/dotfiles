@@ -192,15 +192,19 @@ def adopt_base(bundled: Path) -> Path:
     return target
 
 
-def relaunch(built_from: str) -> None:
-    """Run this command again from the engine just installed, marked so that run does not relaunch."""
+def relaunch(built_from: str, base: Path) -> None:
+    """Run this command again from the engine just installed, marked so that run does not relaunch.
+
+    `DOTFILES_DIR` names the base that engine was built from. A shell started
+    before the switch still exports the clone, and the new run would deploy it.
+    """
     entry_point = shutil.which('dotfiles')
     if entry_point is None:
         raise EngineError('the engine was reinstalled, and no dotfiles is on PATH to run again', advice='check `uv tool dir --bin`')
     sys.stdout.flush()
     sys.stderr.flush()
     try:
-        os.execve(entry_point, [entry_point, *sys.argv[1:]], {**os.environ, RELAUNCHED: built_from})
+        os.execve(entry_point, [entry_point, *sys.argv[1:]], {**os.environ, RELAUNCHED: built_from, 'DOTFILES_DIR': str(base)})
     except OSError as unstarted:
         raise EngineError(
             f'the engine was reinstalled, and {entry_point} would not start: {unstarted}', advice='run the command again'
