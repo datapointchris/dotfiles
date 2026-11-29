@@ -1,14 +1,14 @@
 """Build an offline installation bundle for dotfiles.
 
 Downloads every GitHub release binary, cargo binary, Go binary and install
-script a manifest asks for, verifies each against the checksum its release
+script a profile asks for, verifies each against the checksum its release
 published, and writes them into one tarball for a machine that cannot reach the
 network.
 
 Reached only through `dotfiles bundle create`, which calls `build` directly.
 
 Output:
-    dotfiles-offline-v{YYYYMMDDTHHMMSSZ}-{manifest}-{os}-{arch}.tar.gz
+    dotfiles-offline-v{YYYYMMDDTHHMMSSZ}-{machine}-{os}-{arch}.tar.gz
 
 Streams: everything a person reads goes to stderr, and stdout carries the
 tarball path under --print-path and nothing else, so the build can be piped
@@ -184,11 +184,11 @@ class BundleError(Refusal):
     """A failure that should end the build with a message rather than a traceback."""
 
 
-def bundle_name(manifest: str, os_name: str, arch: str, when: dt.datetime, *, sparse: bool = False) -> str:
+def bundle_name(machine: str, os_name: str, arch: str, when: dt.datetime, *, sparse: bool = False) -> str:
     """Stamped to the second in UTC, so a name orders and dates itself.
 
     Three things read this stamp and a day is too coarse for all of them. Two
-    builds of one manifest in a day collide outright. `offline_bundle.newest`
+    builds for one machine in a day collide outright. `offline_bundle.newest`
     ranks archives by sorting their names, and a tie there is decided by whatever
     order the filesystem listed them. And `bundle download` reports how long ago a
     bundle was built, which is the question a person asks first — "today" is not
@@ -198,7 +198,7 @@ def bundle_name(manifest: str, os_name: str, arch: str, when: dt.datetime, *, sp
     would interleave them wrongly for half the year.
     """
     stamped = when.astimezone(dt.UTC).strftime('%Y%m%dT%H%M%SZ')
-    return f'dotfiles-offline-v{stamped}-{manifest}-{os_name}-{arch}{"-sparse" if sparse else ""}'
+    return f'dotfiles-offline-v{stamped}-{machine}-{os_name}-{arch}{"-sparse" if sparse else ""}'
 
 
 @dataclass(frozen=True)
@@ -745,7 +745,7 @@ class Bundle:
         says what it is: planned against a report, and it left nothing out.
 
         `built_for` is which *box* the premise came from, where `machine` is the
-        manifest. Two machines share one manifest, so the manifest cannot say
+        profile's name. Two boxes can share one profile, so the profile cannot say
         whether a sparse bundle's omissions are true of the box unpacking it — and
         the builder never knows which box it is building for. Recorded here so the
         target, which does know, can refuse it.
@@ -1005,7 +1005,7 @@ def add_winget_binaries(bundle: Bundle, cache: DownloadCache, items: tuple[Desir
 
     The category whose machine cannot use its declared installer at all. Everywhere
     else the bundle is an alternative to a slow or unreachable source; here the
-    restricted network blocks the Store outright, so a Windows manifest that declares
+    restricted network blocks the Store outright, so a Windows profile that declares
     only `winget_packages` has exactly one install route and this is the other end
     of it. That is what the `repo` and `asset` columns are declared for.
 
@@ -1265,9 +1265,9 @@ WHEEL_PLATFORMS = {
 """The `(prefix, suffix)` a wheel's platform tag has to carry, per target.
 
 Total over `OSFamily` x `Arch` rather than over the families that existed when it
-was written. `wheel_matches` subscripts it directly, so a coordinate a manifest
+was written. `wheel_matches` subscripts it directly, so a coordinate a profile
 can legally declare and this cannot answer is a bare `KeyError` from the middle of
-a download loop — which is what a Windows manifest got, on the first wheel PyPI
+a download loop — which is what a Windows profile got, on the first wheel PyPI
 serves for any platform. A bundle for that machine could not be built at all,
 which is a strange way for a table to report a missing row.
 """
@@ -1569,10 +1569,10 @@ def build(
     # while `dotfiles apply` on the target goes looking for another — and it is
     # what makes a coordinate the profile declares (`requires_virtualization`) narrow
     # the bundle, which a filter over entry names cannot see.
-    manifest_name = profile.machine
+    machine_name = profile.machine
     try:
         base_only = dc.replace(profile, overlays=())
-        machine = machines.load(base_only, paths.REPO_ROOT, source=Path(f'{manifest_name}.yml'), home=Path.home())
+        machine = machines.load(base_only, paths.REPO_ROOT, source=Path(f'{machine_name}.yml'), home=Path.home())
         plan = resolve.resolve(catalog.load(), machine)
     except (catalog.CatalogError, machines.MachineError, profiles.ProfileError) as refused:
         raise BundleError(str(refused)) from refused
@@ -1582,19 +1582,19 @@ def build(
 
     os_name = str(machine.coordinates.os_family)
     reported = read_status(against) if against else None
-    if reported is not None and reported.get('machine') != manifest_name:
+    if reported is not None and reported.get('machine') != machine_name:
         raise BundleError(
-            f'{against} reports {reported.get("machine")!r} and this builds for {manifest_name!r}\n'
+            f'{against} reports {reported.get("machine")!r} and this builds for {machine_name!r}\n'
             'a sparse bundle diffs one machine against its own report, never against another one'
         )
 
     left_out = left_out_of(plan, entries)
 
     built_at = when or dt.datetime.now(dt.UTC)
-    name = bundle_name(manifest_name, os_name, arch, built_at, sparse=reported is not None or bool(entries))
+    name = bundle_name(machine_name, os_name, arch, built_at, sparse=reported is not None or bool(entries))
     log.info(f'Creating offline bundle: {name}')
     log.info(f'Target platform: {os_name}/{arch}')
-    log.info(f'Profile: {manifest_name}')
+    log.info(f'Profile: {machine_name}')
     if entries:
         log.info(f'Scoped to {", ".join(sorted(entries))}, leaving out {len(left_out)} other entry(s)')
     if request:
@@ -1609,7 +1609,7 @@ def build(
     tarball_path = paths.archive_dir() / f'{name}.tar.gz'
 
     with tempfile.TemporaryDirectory() as workspace:
-        bundle = Bundle(Path(workspace) / ARCHIVE_MEMBER, os_name, arch, manifest_name, built_at)
+        bundle = Bundle(Path(workspace) / ARCHIVE_MEMBER, os_name, arch, machine_name, built_at)
         if reported is not None and against is not None:
             bundle.built_for = publishing.published_by(reported, against.name)
             bundle.plan_against(against, reported)
