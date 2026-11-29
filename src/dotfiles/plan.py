@@ -120,7 +120,7 @@ class Stage(enum.IntEnum):
     decided by whichever was measured first.
 
     After AUTH because it is the narrower question. `auth` asks whether the tools
-    a manifest declares can log in; this asks whether the helpers a git config
+    a profile declares can log in; this asks whether the helpers a git config
     resolved to will start, which is a smaller set that nothing declares.
     """
 

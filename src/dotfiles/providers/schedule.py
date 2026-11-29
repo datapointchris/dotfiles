@@ -10,7 +10,7 @@ unit and a LaunchDaemon: the check reads `$HOME`, `~/.env` and the user's
 release cache, so running it as root would measure a machine nobody uses. It also
 means nothing here escalates.
 
-**Off unless a machine declares it on**, in its manifest's `check_schedule` or
+**Off unless a machine declares it on**, in its profile's `check_schedule` or
 its deployed config's `schedule.enabled`. `answer` reads both, and nothing else
 decides who runs one. A timer is periodic by construction, so what it
 sends becomes a beacon: this one runs `check --refresh`, which is a call per
@@ -47,8 +47,8 @@ TABLE = 'schedule'
 """The config table saying whether this machine wants a periodic check."""
 
 
-MANIFEST_KEY = 'check_schedule'
-"""The manifest key that answers for one machine ahead of its trust domain's config."""
+PROFILE_KEY = 'check_schedule'
+"""The profile key that answers for one machine ahead of its deployed config."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -67,9 +67,9 @@ class Answer:
 def answer(machine: Machine | None, config: settings.Config | None = None) -> Answer:
     """Whether to install the timer at all, declared rather than inferred.
 
-    **The manifest first, then the config, then off.** `[schedule] enabled` is the
-    trust domain's answer, and both deployed configs state it. A manifest's
-    `check_schedule` answers for one machine inside that domain. It exists for a
+    **The profile first, then the config, then off.** `[schedule] enabled` is the
+    deployed config's answer, which base and an overlay can each state. A profile's
+    `check_schedule` answers for one machine ahead of it. It exists for a
     box whose check runs under another scheduler, with credentials this repo's
     timer never sees. `None` is a caller with no machine, and the config alone
     decides.
@@ -87,7 +87,7 @@ def answer(machine: Machine | None, config: settings.Config | None = None) -> An
     itself, so the answer on any box is a line someone can find.
     """
     if machine is not None and machine.check_schedule is not None:
-        return Answer(machine.check_schedule, MANIFEST_KEY, paths.under_home(machine.source))
+        return Answer(machine.check_schedule, PROFILE_KEY, paths.under_home(machine.source))
     found = config if config is not None else settings.read_config()
     table = found.values.get(TABLE)
     if isinstance(table, dict) and 'enabled' in table:

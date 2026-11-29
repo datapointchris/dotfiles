@@ -192,9 +192,9 @@ def listed(path: Path) -> dict[str, object]:
     out of a listing over a truncated file, which is the answer least useful to
     whoever is looking for the run that went wrong.
 
-    **`machine` is the manifest and `host` is the box, and a consumer folding this
-    stream needs the second one.** Two machines legitimately share one manifest —
-    both declare `macos-personal-workstation` — so a count grouped on `machine`
+    **`machine` is the profile's `machine:` and `host` is the box, and a consumer
+    folding this stream needs the second one.** Two boxes legitimately share one
+    `machine:` — both declare `macos-personal-workstation` — so a count grouped on `machine`
     reports one box where two wrote runs, and either one's history stands in for
     the other's. A reader of a directory holding more than one box's files selects
     by the key that made the writes unique: the filenames were keyed on the host precisely so
@@ -203,7 +203,7 @@ def listed(path: Path) -> dict[str, object]:
 
     `RunRecord.box` rather than `RunRecord.host`, because a record written before
     schema 3 carries no host at all and a bare field would pool the whole of that
-    history into one nameless bucket. The manifest is the fallback there and not
+    history into one nameless bucket. The machine name is the fallback there and not
     an equivalent — it answers correctly for the boxes that do not share one.
     """
     empty: dict[str, object] = {UNCONVERGED_KIND: [], ATTENTION_KIND: []}
@@ -794,7 +794,7 @@ def never_converged(records: list[runs.RunRecord]) -> list[Unconverged]:
     applies = [record for record in records if record.verb == 'apply']
     by_machine: defaultdict[str, list[runs.RunRecord]] = defaultdict(list)
     for record in applies:
-        # By box, not by manifest. Keyed on the manifest, the applies of two
+        # By box, not by machine name. Keyed on that name, the applies of two
         # boxes sharing one interleaved into a single history, so either of them
         # leaving an item alone ended the other's streak and a real fault on one
         # read as settled.

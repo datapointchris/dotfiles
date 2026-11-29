@@ -484,7 +484,7 @@ lookup for the refresh command ran while composing a diagnosis, so a store added
 one and not the other raised `KeyError` in the middle of explaining a failure.
 
 Probed for existence rather than selected from the package-manager coordinate: a
-container and a WSL distribution can disagree with the coordinate their manifest
+container and a WSL distribution can disagree with the coordinate their profile
 declares, and the directory being there is the fact that matters. Ordered
 most-specific first, and dicts keep insertion order.
 

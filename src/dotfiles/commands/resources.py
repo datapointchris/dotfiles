@@ -1007,7 +1007,7 @@ def env_plan(
     'check',
     epilog=(
         'Examples:\n\n'
-        'dotfiles env check — flags in ~/.env that differ from the manifest\n\n'
+        'dotfiles env check — flags in ~/.env that differ from the profile\n\n'
         'dotfiles env check --json — the same, for a script'
     ),
 )
@@ -1021,12 +1021,12 @@ def env_check(
 
 @env_app.command(
     'apply',
-    epilog='Examples:\n\ndotfiles env apply — rewrite ~/.env after a manifest or flag changed',
+    epilog='Examples:\n\ndotfiles env apply — rewrite ~/.env after the profile or a flag changed',
 )
 def env_apply(
     profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
 ) -> None:
-    """Write ~/.env from the manifest, preserving hand-edited overrides."""
+    """Write ~/.env from the profile, preserving hand-edited overrides."""
     verbosity(verbose, quiet)
     apply_resource('env', profile, False, None, as_json=as_json)
 

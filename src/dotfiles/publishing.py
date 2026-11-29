@@ -87,19 +87,19 @@ leak that a denylist silently permits.
 PROTOCOL_KEYS = ('machine', 'written_by')
 """Fields the exchange itself is built on, excluded from the byte scan.
 
-`machine` is the manifest name, and `remote.statuses_for` builds the shelf
+`machine` is the profile's `machine:`, and `remote.statuses_for` builds the shelf
 directory out of it — so a scan that read it as a leak would refuse every
-document ever composed. It is a filename in this repo rather than a fact about
-the box: two boxes share one, and the hostname that *would* identify a machine is
-deliberately not what goes here.
+document ever composed. It names a kind of box rather than the box: two boxes can
+share one, and the hostname that *would* identify a machine is deliberately not
+what goes here.
 
-Measured 2026-08-15: on a box named `archlinux` running the
-`archlinux-personal-workstation` manifest, the hostname is a substring of the
-shelf key, and the gate refused its own protocol.
+On a box named `archlinux` whose profile names `archlinux-personal-workstation`,
+the hostname is a substring of the shelf key, and the gate refused its own
+protocol.
 
-`written_by` is `discriminator` above, which is what tells two boxes sharing a
-manifest apart and is *already* the trust decision this module cares about: a
-`FLEET` box publishes its hostname because the hostname is not a secret there,
+`written_by` is `discriminator` below, which is what tells two boxes sharing a
+`machine:` apart and is *already* the privacy decision this module cares about:
+a box whose config sets `[publishing] hostname = "named"` publishes its hostname,
 and anything else publishes a blake2b digest that identifies nothing. Excluding
 it here is not a hole in the boundary — it is the same boundary, decided once
 where the coordinate is known rather than twice.
@@ -116,8 +116,8 @@ SUFFIX = '.json'
 WRITTEN_BY = 'written_by'
 """Which box composed a document, where the composer knew.
 
-Keyed separately from `machine`, which is the manifest and is the field two boxes
-sharing one write identically. A consumer that has to tell one from the other —
+Keyed separately from `machine`, which two boxes sharing a profile's `machine:`
+write identically. A consumer that has to tell one from the other —
 the sparse bundle builder is the only one — reads this, and `published_by` is how.
 
 Absent rather than empty where nothing supplied it. `check --json` and `plan

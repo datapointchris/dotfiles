@@ -65,7 +65,7 @@ CATEGORIES = ('binary', 'extra', 'go-binary', 'cargo', 'script', 'winget')
 Here rather than in any one provider because a tool is a `binary` on one machine
 and a `cargo` on another, and both readers of this format ask the same question
 of it. `winget` earns its place from `create_bundle.add_winget_binaries`, one of
-the four writers of `current` — omitted, a sparse bundle for a Windows manifest
+the four writers of `current` — omitted, a sparse bundle for a Windows box
 records `winget/rg` and every lookup searches past it.
 """
 
@@ -145,7 +145,7 @@ class Description:
     built_for: str = ''
     """Which box's status the omissions were measured against, where one was.
 
-    `machine` is the manifest and two boxes share one, so it cannot answer whether
+    `machine` is a profile's `machine:`, which two boxes can share, so it cannot answer whether
     a sparse bundle's omissions are true here. This can, and the target is the only
     end that knows its own answer — `offline_bundle.stage` is where the comparison
     happens. Empty on a full bundle and on one built before this field existed,
