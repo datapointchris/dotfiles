@@ -505,6 +505,7 @@ def answer(where: transport.Remote, machine: str, request_id: str) -> bool:
     stdlib_logging.root.addHandler(tail)
     record = runs.start(identity, {'request': request_id})
     watch = runs.Stopwatch()
+    acknowledged = False
     try:
         request = request_from(read_object(where, directory, f'{request_id}{REQUEST_SUFFIX}'))
         if request.id != request_id:
@@ -518,6 +519,7 @@ def answer(where: transport.Remote, machine: str, request_id: str) -> bool:
         record.flags.update({'status': request.status, 'entries': list(request.entries), 'arch': request.arch})
         acknowledgement = Acknowledgement(request.id, now(), paths.machine_id(), os.getpid())
         put(where, directory, f'{request.id}{BUILDING_SUFFIX}', dc.asdict(acknowledgement))
+        acknowledged = True
         log.info(f'acknowledged request {request.id} for {machine}, asked for {", ".join(request.entries) or "every bundled entry"}')
         log.info(
             f'the request was made at dotfiles commit {request.dotfiles_commit or "(unknown)"}, '
@@ -555,7 +557,8 @@ def answer(where: transport.Remote, machine: str, request_id: str) -> bool:
         failure = Failure(request_id, now(), paths.machine_id(), str(failed), tuple(tail.lines))
         try:
             put(where, directory, f'{request_id}{FAILED_SUFFIX}', failure.as_dict())
-            transport.remove(where, f'{directory}/{request_id}{BUILDING_SUFFIX}')
+            if acknowledged:
+                transport.remove(where, f'{directory}/{request_id}{BUILDING_SUFFIX}')
         except transport.RemoteError as unwritten:
             log.error(f'the failure could not be left on the remote either: {unwritten}')
             return False
