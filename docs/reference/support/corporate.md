@@ -112,12 +112,15 @@ installs from the network, as it would anywhere. A release tool's assets are
 blocked, but its version check goes to `api.github.com`. So it is measured against
 the newest release while its bytes come from the bundle.
 
-That makes the whole box one command, after the checkout is current:
+That makes the whole box one command:
 
 ```bash
-dotfiles update
 dotfiles apply
 ```
+
+The box holds no clone once it has switched to its bundle, so no `dotfiles update` runs first. Online,
+the apply keeps the box's engine and base. Only `dotfiles apply --offline` moves them to the newest
+staged bundle's, as the install section above shows.
 
 apt is asked what is behind, plugin checkouts are pulled, and TPM and lazy sync
 over git. rustup, Go and node install from their own hosts, and uv comes from the
