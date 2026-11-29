@@ -3,24 +3,23 @@
 Only what is specific to this repo. Universal conduct is `~/.claude/CLAUDE.md`; how the fleet builds
 things is `fleet standards search`.
 
-## The checked-out branch is deployed machine state
+## The checked-out branch is what the next apply deploys
 
-`configs/`, `shell/` and `apps/` are symlinked live into `$HOME`, and the `dotfiles` CLI is installed
-**editable** against `src/`. Switching branches changes both the config this machine runs and the
-tool that deploys it, and nothing announces it.
+`~` links through a generation, a snapshot of `configs/`, `shell/` and `apps/` from base and each
+overlay. Every apply takes one. The `dotfiles` CLI is a uv tool that `dotfiles update` builds from
+the checkout's commit, never an editable install. So switching branches changes nothing at once.
+Whatever is checked out reaches the machine on the next apply, update or scheduled run. Nothing
+announces it.
 
 - **`~/dotfiles` itself stays on `main`.** Every change, a small fix included, is made in a worktree
-  rather than a checkout here. `worktree land` catches `main` up afterwards, which here is a
-  redeploy.
-- **A catch-up that changes `pyproject.toml` or `uv.lock` needs `cd ~/dotfiles && uv run dotfiles
-  update`.** The editable install reads the new `src/` at once but not a new dependency, so every
-  command fails on the import, `dotfiles update` included. `uv run` starts it from the project
-  venv, which has the dependency, and the update rebuilds the tool with the lock's pins.
+  rather than a checkout here. `worktree land` catches `main` up afterwards. Then
+  `cd ~/dotfiles && dotfiles update` rebuilds the engine. `dotfiles --version` prints the commit
+  that built it.
 - **`EnterWorktree(path=…)` refuses when the session's directory is outside this repo.** From `~/dev`,
   drive the worktree by absolute path instead.
 - **Run `dotfiles` from `~/dotfiles`, never from inside a worktree** — `cd ~/dotfiles &&` is the
-  prefix. A shell without the exported `DOTFILES_DIR` resolves the repo root by walking up from the
-  CWD and deploys the worktree's config over the machine's.
+  prefix. In a shell without `DOTFILES_DIR` exported, `uv run dotfiles` inside a worktree finds the
+  worktree as its root. An apply from there deploys the worktree's config over the machine's.
 - **To run the branch's logic against the real machine**: `DOTFILES_DIR=/home/chris/dotfiles uv run
   --quiet dotfiles <cmd>` from inside the worktree.
 - **A `uv run` in a worktree leaves a `.venv` there**, which the packages resource reports as

@@ -27,9 +27,11 @@ Selective update did not exist anywhere in the repository.
 The constraint that kept the tool in bash is real and unchanged: a
 separately-distributed binary could never work on its own, because the CLI's job
 is invoking things that exist only inside the cloned repo.
-`uv tool install --editable` satisfies that constraint. The installed tool *is*
-the checkout, so there is no distribution channel to buy and nothing to keep in
-sync.
+Building the tool from the checkout satisfies that constraint. `dotfiles update`
+builds it as a uv tool from the checkout's commit, held to `uv.lock`. The tool
+then reads the checkout's trees from where they stand, so there is no
+distribution channel to buy. On a box that takes bundles, the bundle carries the
+same build as a wheel, beside its base.
 
 ## `check` answers a different question from `plan`
 
@@ -80,9 +82,9 @@ exists to be told.
 
 `update` means here what it means for every other tool in the fleet: update this
 tool. It pulls `--ff-only` and repairs the two things a pull can invalidate, and
-`src/dotfiles/commands/manage.py` holds that sequence. An editable install goes
-stale only on a changed `pyproject.toml` or `uv.lock`, because uv points at the
-working tree, so code changes *are* the new code and never need a rebuild.
+`src/dotfiles/commands/manage.py` holds that sequence. The pull changes no code
+that the tool runs. So `update` rebuilds the engine from the pulled commit. The
+tool then never runs one commit's code over another commit's trees.
 
 **Repairs start from the last commit `update` repaired, not from its own pull.**
 Commits reach the checkout before `update` runs by three routes: a commit made in
@@ -101,8 +103,8 @@ contradiction, so the pull runs `--quiet` and `update` reports the outcome itsel
 
 **`pyselfupdate` is deliberately not used, and its refusal is correct rather than
 a gap.** It declines to reinstall over a `directory`/`path`/`editable`
-requirement, which is the right answer. This repo publishes no releases, its
-source of truth is the working tree, and installing a release over it would
+requirement, which is the right answer. This repo publishes no releases. Its
+source of truth is the checkout's commit. Installing a release over that would
 destroy the thing being updated. File nothing to add releases here on the
 strength of it.
 

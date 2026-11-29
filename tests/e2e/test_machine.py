@@ -43,8 +43,8 @@ def test_the_bootstrap_put_uv_on_the_machine(machine: Machine) -> None:
 
 
 def test_the_cli_is_installed_and_runs(machine: Machine) -> None:
-    """`uv tool install --editable` and then the console script, which is the
-    handover the whole bootstrap exists to reach."""
+    """`uv tool install` from a stamped export of HEAD, held to the lock, then the
+    console script. The whole bootstrap exists to reach that handover."""
     assert machine.succeeds('command -v dotfiles')
     assert machine.read('dotfiles --version').startswith('dotfiles ')
 
