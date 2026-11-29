@@ -504,7 +504,7 @@ def upload(
     ),
 )
 def download(
-    machine: str = typer.Option(None, '--machine', help="Whose shelf to read, by its manifest's name (default: this machine's)"),
+    machine: str = typer.Option(None, '--machine', help="Whose shelf to read, by its profile's machine name (default: this machine's)"),
     limit: int = LimitOption,
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,

@@ -2,7 +2,7 @@
 
 It exists for a box behind a firewall that cannot reach GitHub. The bundle
 is built where the network is, for a machine that is not the one building it,
-which is why neither `--machine` nor `--arch` has a default.
+which is why neither `--profile` nor `--arch` has a default.
 
 One group, for every machine. A Windows box is addressed by its own manifest and
 built for like any other target, so its executables are a category inside the

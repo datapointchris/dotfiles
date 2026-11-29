@@ -389,7 +389,9 @@ def gonosumdb(declaration: catalog.Catalog) -> str:
 
     The proxy is deliberately left alone. GOPRIVATE would bypass that too, and it
     does not need bypassing — `GOPROXY` ends in `,direct`, so resolution already
-    falls through to git, which authenticates through `gh auth git-credential`.
+    falls through to git, which authenticates through `gh auth git-credential`
+    where the fleet overlay's `overlay.gitconfig` sets it, or through
+    `GITHUB_TOKEN` in an install.
     """
     owners = sorted({row.owner for row in declaration.section('go_tools') if row.requires_github_auth and row.owner})
     return ','.join(f'github.com/{owner}/*' for owner in owners)

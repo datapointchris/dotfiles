@@ -135,7 +135,7 @@ writes one and `schemas/profile.schema.json` is its contract. Nothing is detecte
 cannot tell a managed network from a personal one. A profile names a `platform:` bundle or writes
 the four axes out, and both select the same directories. Never enumerate the coordinate directories
 in prose — `eza -1 -D configs apps shell` lists the ones that exist. A session refuses while
-`MACHINE` is still set, and prints the step that ends it. Why trust and capacity are no longer
+`MACHINE` is still set, and prints the step that ends it. Why trust and capacity are not
 axes: `docs/architecture/index.md`.
 
 **An overlay is another tree of `configs/`, `apps/`, `shell/` and `install/` rows, stacked over

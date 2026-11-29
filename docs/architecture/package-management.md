@@ -54,9 +54,8 @@ multimedia or compiled dependencies behind it. Read the roster with
 #### A profile takes every system package or none
 
 A profile's `system_packages: true` installs every `system_packages` row that the
-box's package manager carries, and a profile without it installs none. The
-`core` tier that once let a server take a smaller set left with the servers,
-because every box that still applies this repo is a desk.
+box's package manager carries, and a profile without it installs none. No
+smaller tier exists, because every box that applies this repo is a desk.
 
 ## Shell plugin load order lives in `.zshrc`, not in the manifest
 
@@ -204,7 +203,7 @@ catalog are neither PEP 440 nor consistent semver, so an expression parser over
 them would need a second comparator. Three keys map one-to-one onto three
 resolver behaviors over the one comparator in `versions.py`.
 
-A machine manifest overrides one entry's constraints by listing it as a mapping,
+A profile overrides one entry's constraints by listing it as a mapping,
 `- {name: lazygit, max_version: "0.63.0"}`, under the same rules. Why that replaces
 the row's constraints rather than merging with them is `Subscription.constraints`
 in `src/dotfiles/machine.py`.

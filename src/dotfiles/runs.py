@@ -238,9 +238,9 @@ class Identity:
         ISO 8601 because a colon is legal in a POSIX filename and a nuisance in
         every shell that later has to name one.
 
-        The host rather than the manifest, because `runs/` is shared by the whole
-        fleet and the filename is the only thing `list_runs` reads: keyed on the
-        manifest, the records of two boxes sharing one were a single
+        The host rather than the profile's machine, because `runs/` is shared by
+        the whole fleet and the filename is the only thing `list_runs` reads. Keyed
+        on the machine name, the records of two boxes sharing one would be a single
         indistinguishable stream, and neither `--machine` nor the per-machine
         streak count could separate them.
         """

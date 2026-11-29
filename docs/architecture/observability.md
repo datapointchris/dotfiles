@@ -26,10 +26,10 @@ files — a run id embeds it (`20260823T224350Z-archlinux-apply.json`) and
 
 Every one of the three says the box inside as well, under `host`. The name is what
 keeps two writes apart and the field is what a reader matches on, and two boxes
-legitimately share a manifest — so a document naming only that has nothing to fold
-the fleet's files by. `machine` is the manifest in all three, which is why the box
+legitimately share a machine name — so a document naming only that has nothing to fold
+the fleet's files by. `machine` is the profile's machine name in all three, which is why the box
 needed a second word rather than the same one: one Mac's stream grouped under the
-box and its record under the manifest is one box in two rows of any fold across
+box and its record under the machine name is one box in two rows of any fold across
 the directory. `status.state`, `runs.Identity` and `logging.bind_run` each argue
 their own end.
 

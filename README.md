@@ -10,13 +10,14 @@ Shared zsh/tmux/neovim configs, automated theme switching, and a discovery syste
 
 ## Quick Start
 
-Clone, bootstrap the CLI with a machine manifest, then converge the machine:
+Clone, bootstrap the CLI, write the box's profile, then converge the machine:
 
 ```bash
 git clone https://github.com/datapointchris/dotfiles.git ~/dotfiles
 cd ~/dotfiles
-bash install.sh --machine archlinux-personal-workstation
-dotfiles apply --machine archlinux-personal-workstation
+bash install.sh
+dotfiles profile init --machine my-desk --platform archlinux
+dotfiles apply
 ```
 
 `install.sh` only puts uv and the `dotfiles` CLI on the box and prints those two
@@ -50,7 +51,7 @@ The core rule: a deployed path lives in exactly one directory. `declared()` in `
 
 This setup follows some opinionated principles that make maintenance easier:
 
-**Nothing Is Detected**: a manifest declares where a machine sits on each of the six axes in `src/dotfiles/coordinates.py`, and `dotfiles symlinks apply` deploys only the directories those coordinates select. A shell reads the answer from what is deployed, so no coordinate is written to `~/.env`. OS detection was the earlier design and it could not answer the questions that actually decide a config — whether a box is on a trusted network, or whether it is meant to be a workstation or a server.
+**Nothing Is Detected**: a box's `~/.config/dotfiles/profile.yml` says where it sits on the axes in `src/dotfiles/coordinates.py`, and `dotfiles symlinks apply` deploys only the directories those coordinates select. A shell reads the answer from what is deployed, so no coordinate is written to `~/.env`. OS detection was the earlier design and it could not answer the questions that actually decide a config — whether a box is on a trusted network, or whether it is meant to be a workstation or a server.
 
 **Fail Fast in the Provider, Keep Going in the Engine**: a provider returns a result rather than raising, so one blocked download costs that row and nothing else. `src/dotfiles/engine.py` turns a provider that does raise into a refusal and finishes the plan. You get the full error context for what broke AND a working system with just a few missing pieces.
 

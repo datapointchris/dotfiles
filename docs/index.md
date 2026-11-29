@@ -20,8 +20,9 @@ coordinate beside them.
 ```bash
 git clone https://github.com/datapointchris/dotfiles.git ~/dotfiles
 cd ~/dotfiles
-bash install.sh --machine <manifest>
-dotfiles apply --machine <manifest>
+bash install.sh
+dotfiles profile init --machine <this box's name> --platform <its platform bundle>
+dotfiles apply
 ```
 
 `install.sh` is a bootstrap and nothing more: it puts uv and the `dotfiles` CLI

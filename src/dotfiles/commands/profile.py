@@ -252,7 +252,7 @@ def render_requirements(machine: machines.Machine) -> None:
         for entry in values:
             console.print(f'{EVIDENCE_INDENT}{entry.name:<{width}}  {entry.description}', markup=False, highlight=False)
             # A rebuild that sets the value and never puts the file there has a
-            # machine that answers and cannot work, which is what the check now
+            # machine that answers and cannot work, which is what `dotfiles check`
             # reports and what this listing owes a person doing it by hand.
             if entry.file_must_exist:
                 console.print(f'{EVIDENCE_INDENT}{"":<{width}}  the file it names has to be there too', markup=False, highlight=False)
@@ -423,7 +423,7 @@ def init_profile(
     so a manifest from any commit converts.
 
     `--local-overlay-from` reads the commit through the dotfiles clone. It writes
-    the box's own dotfiles `config.toml`, `[remote]` table included, and the
+    the box's own dotfiles `config.toml`, its remote table included, and the
     required files base does not declare, then names that overlay last.
     """
     named_overlays = tuple(overlays or ())

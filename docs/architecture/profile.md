@@ -1,8 +1,8 @@
 # A Box's Profile
 
 A profile is one file, `~/.config/dotfiles/profile.yml`, that says what a box is and
-what it installs. It carries what a box once declared in a manifest, plus `overlays`, the trees laid
-over this repo's own. `src/dotfiles/profile.py` reads and writes it, and
+what it installs. It carries the box's name, its four axes, its tool sets and its own tools, plus
+`overlays`, the trees laid over this repo's own. `src/dotfiles/profile.py` reads and writes it, and
 `dotfiles profile init` and `dotfiles profile show` are its verbs.
 
 ## The profile lives on the box, so no box's declaration is public

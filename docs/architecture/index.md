@@ -65,11 +65,11 @@ virtualization. Detection is what the declaration replaced, after a guessed
 platform put the wrong shell tree on a wsl box for a whole install — the
 docstring in `src/dotfiles/machine.py` carries that account.
 
-Network trust and capacity were axes once, and both left. Each was an intention
-rather than a fact about the box, and each did several jobs that had nothing to
-do with where a file deploys. Trust picked a status filename's discriminator,
-the remote a box reached, the Go modules exempt from the checksum database, and
-the git identity. Each job now reads its own answer:
+Neither network trust nor capacity is an axis. Each is an intention rather than
+a fact about the box, and each did jobs that have nothing to do with where a
+file deploys. Trust picked a status filename's discriminator, the remote a box
+reached, the Go modules exempt from the checksum database, and the git identity.
+Each of those jobs reads its own answer:
 
 | Job | Read from |
 | --- | --- |
@@ -78,9 +78,9 @@ the git identity. Each job now reads its own answer:
 | `GONOSUMDB` | the `go_tools` rows marked `requires_github_auth` |
 | The git identity | `local.gitconfig`, which every box writes itself |
 
-What trust selected among files moved into an overlay, which is
-the next section. Capacity selected the servers' smaller package set, and the
-servers no longer apply this repo.
+What trust selected among files lives in an overlay, which is the next section.
+Every box that applies this repo is a workstation, so no smaller package set
+exists.
 
 No coordinate reaches `~/.env` at all. `coordinate_exports` in
 `src/dotfiles/envfile.py` returns nothing, and its docstring holds why, along
@@ -116,14 +116,14 @@ boolean. A non-empty `go_tools:` triggers the Go runtime, and `uv_tools:` or
 
 `dotfiles profile show` prints what this box's profile resolves to, and
 `--profile <file>` resolves any other. `profile init --from-manifest` converts
-a manifest from an older commit, which is how each box moved off `MACHINE`.
+a manifest from any commit.
 
 ## A profile names its tool sets, and every tool is declared in one file
 
 A tool several machines share is declared once, in a tool set, so adding a
 machine means naming its tool sets rather than copying a list. The pattern is
 Puppet's roles and profiles. The profile is the role. It holds what only that
-machine is, and `MACHINE_ONLY` in `src/dotfiles/machine.py` lists those keys. A
+machine is, and `MACHINE_ONLY` in `src/dotfiles/profile.py` lists those keys. A
 tool set declaring one of them is refused. Everything else lives in
 `install/tool-sets/`, or in an overlay's own `install/tool-sets/`, and a profile
 names the sets it takes. A tool set may name others under `tool_sets:`, so a
@@ -276,9 +276,10 @@ Two rules hold that scheme together. Git enforces neither, so
 the pair, and its docstring carries why a broken one is invisible on the machine
 it breaks.
 
-The `gh` credential helper is common rather than a variant, which is what
-collapsed three near-identical files into one. It was per-platform only because
-it named an absolute path — `/usr/bin/gh` on Linux, `/usr/local/bin/gh` on an
+The `gh` credential helper lives in the fleet overlay's `overlay.gitconfig`,
+because only a box that takes the fleet's tool sets logs `gh` in. It is one file
+rather than a variant per platform. It was per-platform only because it named an
+absolute path — `/usr/bin/gh` on Linux, `/usr/local/bin/gh` on an
 Intel Mac, and `/opt/homebrew/bin/gh` on an Apple Silicon one, a distinction no
 platform string draws. `gh` unqualified resolves everywhere git runs here.
 

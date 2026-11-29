@@ -59,12 +59,11 @@ How a run renders on screen is `src/dotfiles/output.py`, which argues its own
 choices. None of that reaches `--json`, which a caller parses instead of the
 screen; [Observability](observability.md) has its shape.
 
-## The bootstrap prints two commands and runs neither
+## The bootstrap prints the commands that converge the box and runs none of them
 
-`./install.sh --machine NAME` gets a bare machine as far as this CLI, and then
-prints the `plan` and `apply` that converge it. It validates the manifest name
-itself — the only check in the system that does — because the CLI that would
-answer the question does not exist yet.
+`./install.sh` gets a bare machine as far as this CLI, and then prints the
+`plan` and `apply` that converge it. A box with no profile yet gets the `profile
+init` line first, because nothing converges without the profile.
 
 Printing rather than running is deliberate. Ending in `exec dotfiles apply` meant
 a bare `./install.sh` on a WSL box whose `~/.env` already named it went straight
@@ -115,10 +114,9 @@ is free at a prompt and correct offline, which is why it dates itself.
 
 ## The machine environment (`~/.env`)
 
-`~/.env` is the first thing `.zshrc` sources, and where every command not given
-`--machine` learns which machine it is on. It answers which machine this is
-(`MACHINE`) and which features it wants running (the flags from
-`install/flags.yml`), and it carries secrets that must never be checked in.
+`~/.env` is the first thing `.zshrc` sources. It answers which features this
+machine wants running (the flags from `install/flags.yml`), and it carries
+secrets that must never be checked in.
 `dotfiles env` maintains it at the first stage of every apply, and
 `src/dotfiles/envfile.py` holds the OVERRIDES split that makes regenerating a
 file full of API tokens safe.
@@ -320,7 +318,7 @@ can never reach.
 **A machine that will never hold an atuin account does not declare one.** `auth:`
 is the roster of logins a machine has to be able to make, so a permanent no
 belongs there rather than in a row explaining itself on every run. The nonfleet
-box is that machine: its copy of the config is the `trust/nonfleet` one, sync is off
+box is that machine: its `auth:` roster leaves atuin out, and sync is off
 because a git-only node behind a corporate firewall is the wrong place to send
 shell history from.
 

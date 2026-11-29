@@ -16,9 +16,9 @@ holds, which is why the capture step comes first.
 2. Wipe and reinstall the OS.
 3. Install `git` with the system package manager — the one bootstrap dependency.
 4. Clone this repo over HTTPS. No SSH key exists yet on a fresh machine.
-5. Restore the captured state.
-6. `./install.sh --machine NAME`, which installs the CLI and stops.
-7. `dotfiles apply --machine NAME`, which is the install proper.
+5. Restore the captured state, `~/.config/dotfiles/profile.yml` and any local overlay included.
+6. `./install.sh`, which installs the CLI and stops.
+7. `dotfiles apply`, which is the install proper.
 8. Verify, then do the manual steps.
 
 ## Capture what no git repo holds
@@ -51,17 +51,16 @@ through a networked tool.
 
 ## Restore before the install, not after
 
-The `env` resource regenerates `~/.env` from the manifest at `Stage.ENVIRONMENT`,
+The `env` resource regenerates `~/.env` from the profile at `Stage.ENVIRONMENT`,
 the first stage of the walk, preserving everything below the `# OVERRIDES` marker.
-Restore first and the managed half is rebuilt against the current manifest while
+Restore first and the managed half is rebuilt against the restored profile while
 the hand-edits and secrets survive intact.
 
-Restore afterwards and you reinstate the *old* machine's generated half — a stale
-`MACHINE` and stale flags — by which point every stage has already run on
-defaults. `src/dotfiles/resources/env.py` records why it is first: everything
-below it reads the file, and `MACHINE` is what selects the manifest, so a run
-that starts from the wrong one resolves the wrong machine entirely and ignores
-every flag override for its whole length.
+Restore afterwards and you reinstate the *old* machine's generated half, stale
+flags included, by which point every stage has already run on defaults. With no
+profile restored, the CLI refuses to run at all, because the profile is what
+says what the box is. `src/dotfiles/resources/env.py` records why the env stage
+is first: everything below it reads the file.
 
 ## macOS
 
@@ -98,9 +97,9 @@ Where a remote is configured, `dotfiles bundle download` fetches it onto the new
 filesystem in one command and there is nothing to carry at all.
 
 ```bash
-./install.sh --machine wsl-work-workstation --offline
-dotfiles plan  --machine wsl-work-workstation --offline
-dotfiles apply --machine wsl-work-workstation --offline
+./install.sh --offline
+dotfiles plan --offline
+dotfiles apply --offline
 ```
 
 The bootstrap needs `--offline`, because uv and the wheels come from the bundle,
@@ -122,7 +121,7 @@ next `apply`, which stages the newest archive in the download cache,
 stage` unpacks without installing, for looking at a bundle before it lands.
 
 This box replicates nothing between machines. Every directory the fleet shares
-that way is absent here. A tool depending on one is either off the manifest or
+that way is absent here. A tool depending on one is either off the profile or
 configured differently, which is a property of the machine rather than something
 the install detects.
 
