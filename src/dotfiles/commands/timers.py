@@ -15,6 +15,7 @@ from dotfiles import timer_reports
 from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.output import err_console
+from dotfiles.session import Session
 from dotfiles.vocabulary import ExitCode
 
 app = typer.Typer(
@@ -35,7 +36,9 @@ RowsJsonOption = typer.Option(False, '--json', help='Print each row and its last
 
 
 def declared() -> dict[str, catalog.UserTimer]:
-    return {entry.name: entry for entry in catalog.load().section('user_timers') if isinstance(entry, catalog.UserTimer)}
+    """Base's rows and each overlay's that the profile names, as `apply` installed them."""
+    rows = Session.resolve().catalog.section('user_timers')
+    return {entry.name: entry for entry in rows if isinstance(entry, catalog.UserTimer)}
 
 
 def named(name: str) -> catalog.UserTimer:

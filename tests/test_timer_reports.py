@@ -3,12 +3,13 @@
 import json
 import stat
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from dotfiles import catalog
+from dotfiles import profile as profiles
 from dotfiles import timer_reports
 from dotfiles.main import app
 from dotfiles.providers import periodic_job
@@ -62,10 +63,23 @@ def test_a_box_with_no_agent_hears_of_a_failing_run_from_check(installed_probe: 
     assert 'failed: probe exited 1' in failing.detail
 
 
-def test_list_and_show_read_each_row_beside_its_newest_recorded_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    probe, idle = timer('false'), catalog.UserTimer(name='idle', argv=('true',), every='1d', at='07:00')
-    monkeypatch.setattr(catalog, 'load', lambda: SimpleNamespace(section=lambda _: (probe, idle)))
-    monkeypatch.setattr(timer_reports, 'REPORTS_DIR', tmp_path)
+def test_an_overlay_s_rows_list_and_show_beside_each_newest_recorded_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rows come from an overlay the profile names, as a unit's `timers run` reads them."""
+    probe = timer('false')
+    overlay = tmp_path / 'overlay'
+    (overlay / 'install').mkdir(parents=True)
+    (overlay / 'install' / 'system.yml').write_text(
+        yaml.safe_dump(
+            {
+                'user_timers': [
+                    {'name': 'probe', 'description': 'Fails', 'argv': ['false'], 'every': '1h'},
+                    {'name': 'idle', 'description': 'Passes', 'argv': ['true'], 'every': '1d', 'at': '07:00'},
+                ]
+            }
+        )
+    )
+    profiles.default_path().write_text(f'schema_version: 1\nmachine: box\nplatform: linux\noverlays: [{overlay}]\n')
+    monkeypatch.setattr(timer_reports, 'REPORTS_DIR', tmp_path / 'reports')
     timer_reports.record(timer_reports.run(probe))
     newest = timer_reports.record(timer_reports.run(probe)).read_text().splitlines()[-1]
 
@@ -73,7 +87,8 @@ def test_list_and_show_read_each_row_beside_its_newest_recorded_run(tmp_path: Pa
     listed = CliRunner().invoke(app, ['timers', 'list', '--json'], catch_exceptions=False)
 
     assert json.loads(shown.stdout) == {'name': 'probe', 'argv': ['false'], 'every': '1h', 'at': '', 'latest': json.loads(newest)}
-    assert [(row['name'], row['at'], row['latest'] and row['latest']['outcome']) for row in json.loads(listed.stdout)] == [
+    overlay_rows = [row for row in json.loads(listed.stdout) if row['name'] in {'idle', 'probe'}]
+    assert [(row['name'], row['at'], row['latest'] and row['latest']['outcome']) for row in overlay_rows] == [
         ('idle', '07:00', None),
         ('probe', '', 'fail'),
     ]
