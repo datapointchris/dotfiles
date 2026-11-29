@@ -75,7 +75,7 @@ def show(as_json: bool = typer.Option(False, '--json', help='Emit machine-readab
     described = settings.describe(config, Path.home() / '.env')
     machine, unread = this_machine()
     decided = schedule.answer(machine, config)
-    copy = routing.stacked_copy(paths.REPO_ROOT, machine.overlays) if machine else None
+    copy = routing.stacked_copy(paths.REPO_ROOT, machine.overlays, machine.coordinates) if machine else None
     routes = routing.read(offline=False, declared_at=copy)
 
     if as_json:

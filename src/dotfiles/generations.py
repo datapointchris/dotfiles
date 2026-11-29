@@ -31,6 +31,7 @@ from dotfiles.effects import link_through_rename
 from dotfiles.effects import run
 from dotfiles.effects import write_through_rename
 from dotfiles.profile import Profile
+from dotfiles.profile import overlay_path
 from dotfiles.refusal import Refusal
 from dotfiles.symlinks import core
 from dotfiles.symlinks import template
@@ -263,10 +264,6 @@ class Stack:
 
     def overlay(self, name: str) -> Overlay:
         return next(overlay for overlay in self.overlays if overlay.name == name)
-
-
-def overlay_path(given: str, home: Path) -> Path:
-    return home / given[2:] if given.startswith(('~/', '~\\')) else Path(given)
 
 
 def overlays(box: Box) -> tuple[Overlay, ...]:

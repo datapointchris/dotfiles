@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import dataclasses as dc
 import enum
+import typing
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
@@ -115,8 +116,15 @@ names the rows instead, under `OPT_IN_SECTIONS`."""
 OPT_IN_SECTIONS = tuple(catalog.SYSTEM_SECTIONS)
 """The `system.yml` sections whose `opt_in: true` rows a profile or tool set names under the section's key."""
 
-LISTED_KEYS = (*(key for key, spelling in SUBSCRIPTIONS.items() if spelling is Spelling.NAMES), 'logged_in_clis', *OPT_IN_SECTIONS)
-"""Keys whose value is a list of names, which composition joins across files."""
+COMPOSED_APART = ('overlays', 'tool_sets')
+"""The list-typed profile keys that composition walks or stacks, rather than joins."""
+
+LISTED_KEYS = tuple(
+    name
+    for name, hint in typing.get_type_hints(profiles.Profile).items()
+    if typing.get_origin(hint) is tuple and name not in COMPOSED_APART
+)
+"""Keys whose value is a list of names, which composition joins across files: every tuple-typed `Profile` field but `COMPOSED_APART`."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -395,7 +403,7 @@ class Machine:
 
 def overlay_paths(declared: profiles.Profile, home: Path) -> tuple[Path, ...]:
     """Each overlay the profile names, as a path on this box."""
-    return tuple(home / given[2:] if given.startswith(('~/', '~\\')) else Path(given) for given in declared.overlays)
+    return tuple(profiles.overlay_path(given, home) for given in declared.overlays)
 
 
 def tool_set_directories(base: Path, overlays: Sequence[Path]) -> tuple[Path, ...]:
@@ -559,7 +567,11 @@ def load(declared: profiles.Profile, base: Path, *, source: Path, home: Path, fl
     profiles, so the files are parsed once rather than once per profile.
     """
     overlays = overlay_paths(declared, home)
-    issues: list[DeclarationIssue] = []
+    issues: list[DeclarationIssue] = [
+        DeclarationIssue(declared.machine, f'the profile names the overlay {given}, which holds nothing; clone or restore it there')
+        for given, path in zip(declared.overlays, overlays, strict=True)
+        if not path.is_dir()
+    ]
     available = tool_set_files(base, overlays, issues)
     if flag_data is None:
         flag_data = flags_declared(base, overlays)

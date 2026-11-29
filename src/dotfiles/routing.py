@@ -28,8 +28,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from dotfiles import coordinates as axes
 from dotfiles import paths
 from dotfiles import settings
+from dotfiles.symlinks import core
 
 TABLE = 'network'
 KEY = 'blocked'
@@ -223,11 +225,15 @@ def listed_in(path: Path) -> list[object] | None:
 DEPLOYED_CONFIG = Path('configs') / 'common' / '.config' / 'dotfiles' / 'config.toml'
 
 
-def stacked_copy(base: Path, overlays: Sequence[Path]) -> Path:
-    """The `config.toml` that an apply deploys: the highest overlay's copy, else base's."""
+DEPLOYED_TARGET = Path('.config') / 'dotfiles' / 'config.toml'
+
+
+def stacked_copy(base: Path, overlays: Sequence[Path], coordinates: axes.Coordinates) -> Path:
+    """The `config.toml` that an apply deploys: the highest tree's copy for these coordinates, chosen as `generations.stack` chooses."""
     for tree in reversed((base, *overlays)):
-        if (candidate := tree / DEPLOYED_CONFIG).is_file():
-            return candidate
+        for placement in core.placements(tree, coordinates, Path(), ()):
+            if placement.target == DEPLOYED_TARGET:
+                return placement.source
     return base / DEPLOYED_CONFIG
 
 

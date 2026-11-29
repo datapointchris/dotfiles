@@ -475,6 +475,11 @@ def load(path: Path | None = None) -> Profile:
     return from_mapping(data, shown)
 
 
+def overlay_path(given: str, home: Path) -> Path:
+    """One overlay the profile names, as a path on this box: `~/` and `~\\` mean `home`."""
+    return home / given[2:] if given.startswith(('~/', '~\\')) else Path(given)
+
+
 MACHINE_ONLY = frozenset(
     {'schema_version', 'machine', 'platform', 'overlays', 'deploy_by_copy', 'system_packages', 'flatpak_apps', 'check_schedule'}
 )

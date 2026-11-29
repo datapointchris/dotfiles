@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 
 class MachineRetired(Refusal):
-    """`MACHINE` is still set, in the environment or `~/.env`, where a profile now says what the box is.
+    """`MACHINE` is still set, in the environment or `~/.env`, while a profile is what says what the box is.
 
     Refused rather than ignored, per `configuration.md` § "A retired environment
     variable that picked a target is refused while it is still set": a box still
@@ -326,7 +326,7 @@ class Session:
         From this machine's deployed config, or the copy its symlink stage deploys
         where the first apply has not deployed one yet.
         """
-        return routing.read(offline=self.offline, declared_at=routing.stacked_copy(self.repo, self.overlays))
+        return routing.read(offline=self.offline, declared_at=routing.stacked_copy(self.repo, self.overlays, self.machine.coordinates))
 
     @functools.cached_property
     def preconditions(self) -> planning.Preconditions:
