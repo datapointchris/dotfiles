@@ -181,7 +181,7 @@ def unlink(session: Session) -> bool:
     """
     home = session.home.resolve()
     err_console.print('[bold blue]Removing what this repo deployed[/]')
-    triples = list(symlinks.sources(session.repo, session.machine.coordinates, home))
+    triples = list(core.sources(session.repo, session.machine.coordinates, home))
     for source, _, origin in reversed(triples):
         if source.is_dir():
             core.remove_symlinks(source, origin, target_dir=home)

@@ -5,11 +5,19 @@ import enum
 import fnmatch
 import os
 import tomllib
+from collections.abc import Callable
+from collections.abc import Collection
+from collections.abc import Iterable
+from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
+from dotfiles import coordinates as axes
 from dotfiles import paths
+from dotfiles import refusal
 from dotfiles.output import err_console
+from dotfiles.symlinks import template
+from dotfiles.vocabulary import ExitCode
 
 
 class Ownership(enum.StrEnum):
@@ -361,6 +369,120 @@ def console_script_names(pyproject: Path | None = None) -> set[str]:
     if not declaration.exists():
         return set()
     return set(tomllib.loads(declaration.read_text()).get('project', {}).get('scripts', {}))
+
+
+# ─── Where each tree's files land ─────────────────────────────────────────────
+
+TREES: tuple[tuple[str, tuple[str, ...], bool], ...] = (
+    ('configs', (), False),
+    ('shell', ('.local', 'shell'), True),
+    ('apps', ('.local', 'bin'), False),
+)
+"""The three deployed trees: name, destination below `$HOME`, and whether a
+coordinate directory keeps its `<axis>/<value>` path at the destination.
+
+`shell/` nests and the other two flatten. A config has to land where the program
+reading it looks, so `configs/display/wayland/.config/hypr/` deploys to
+`~/.config/hypr/`; nothing but `.zshrc` reads `~/.local/shell`, so keeping the
+axis in the path there costs nothing and makes a sourced file say which
+coordinate asked for it.
+"""
+
+APPS_TREE = 'apps'
+"""The one tree a `[project.scripts]` name can take a path from.
+
+A console script is installed into `~/.local/bin`, which is where this tree
+deploys and nowhere else does. So the reservation is scoped to links headed
+there: a `configs/` file named `dotfiles` lands in `$HOME` and a `shell/` one in
+`~/.local/shell`, and neither is competing with the declaration for anything.
+"""
+
+
+def sources(repo: Path, coordinates: axes.Coordinates, home: Path) -> Iterator[tuple[Path, Path, str]]:
+    """The declared (source tree, destination, origin) triples, in deployment order.
+
+    `common` first, then one directory per coordinate axis. Every coordinate
+    directory is optional and most are absent: an axis earns one only when
+    something actually differs along it, and implying a directory per axis value
+    is the explosion this design exists to avoid.
+
+    One walk for three trees that mean different things by it, which is why
+    nothing here is called a layer or a variant. `nested` is the difference:
+    `shell/` keeps the coordinate in its deployed path and every directory it has
+    is sourced together, so those are layers. `configs/` and `apps/` flatten, so
+    one file arrives at the destination and the others are variants of it that
+    this machine did not select.
+    """
+    for tree, below, nested in TREES:
+        destination = home.joinpath(*below)
+        yield repo / tree / 'common', destination, f'{tree}/common'
+        for directory in coordinates.directories:
+            yield repo / tree / directory, destination / directory if nested else destination, f'{tree}/{directory}'
+
+
+def files_in(source_dir: Path) -> list[Path]:
+    if not source_dir.exists():
+        return []
+    return [item for item in sorted(source_dir.rglob('*')) if item.is_file() or item.is_symlink()]
+
+
+class Placement(NamedTuple):
+    """One file in a tree, where it lands, which source directory selected it, and that directory."""
+
+    source: Path
+    target: Path
+    origin: str
+    root: Path
+
+
+def placements(
+    repo: Path,
+    coordinates: axes.Coordinates,
+    home: Path,
+    reserved: Collection[str],
+    files: Callable[[Path], Iterable[Path]] = files_in,
+) -> Iterator[Placement]:
+    """Where each file that `files` names under each source directory lands below `home`.
+
+    It leaves out an excluded name, and an apps file whose name a console script in `reserved` holds.
+    """
+    claimable = home.joinpath(*next(below for tree, below, _ in TREES if tree == APPS_TREE))
+    for source_dir, destination, origin in sources(repo, coordinates, home):
+        for item in files(source_dir):
+            relative = item.relative_to(source_dir)
+            if should_exclude(relative):
+                continue
+            lands = template.deployed_as(relative)
+            if destination == claimable and lands.name in reserved:
+                continue
+            yield Placement(item, destination / lands, origin, source_dir)
+
+
+FORCE_ADVICE = 'run it without the flag: a copy overwrites whatever is at the target, so no target is ever refused for you to force'
+"""What a person who typed `--force` on a copy machine needs to hear instead."""
+
+
+class ForceUnavailable(refusal.Refusal):
+    """`--force` at a machine that deploys by copy, where the flag decides nothing.
+
+    A usage error rather than a warning, because a warning leaves the run's answer
+    unchanged and the exit code is the part a caller reads. `--force` authorizes
+    replacing a target this manager did not create, and `link_ownership`
+    answers `FOREIGN` for every regular file a copy machine has — so the refusal
+    the flag exists to answer is one that is never raised there. Accepted, it
+    exits 0 having deployed exactly what a bare apply deploys, and nothing at the
+    terminal separates that from the flag having worked.
+
+    Unlike the other unreachable-on-copy behavior, this one has a person behind
+    it. Foreign-target advice going unprinted costs nobody anything; a flag typed on
+    purpose and silently discarded is a question that was asked and not answered.
+
+    `USAGE` for the reason `reconcile.Unreachable` is: retyping is what fixes it.
+    Refusing costs the machine nothing, because the composite `dotfiles apply`
+    carries no `--force` — converging this machine never comes through this door.
+    """
+
+    code = ExitCode.USAGE
 
 
 def link_ownership(target_path: Path, *roots: Path) -> Ownership:

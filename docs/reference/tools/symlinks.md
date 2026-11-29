@@ -9,7 +9,7 @@ lists the verbs, and `dotfiles machines show` prints the point a machine sits at
 `configs/` mirrors into `$HOME` directly. `apps/` lands in `~/.local/bin/`.
 `shell/` lands in `~/.local/shell/` — shell *code*, functions and aliases,
 rather than config, which is why it does not sit under `~/.config`. `TREES` in
-`src/dotfiles/resources/symlinks.py` is the declaration, and its docstring says
+`src/dotfiles/symlinks/core.py` is the declaration, and its docstring says
 why two of them flatten and one keeps its axis path.
 
 An app whose job is to change the calling shell cannot live in `apps/` at all.

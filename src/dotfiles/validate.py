@@ -43,7 +43,6 @@ from dotfiles import routing
 from dotfiles.providers import custom
 from dotfiles.providers import releases
 from dotfiles.resources import auth
-from dotfiles.resources import symlinks
 from dotfiles.symlinks import core
 from dotfiles.symlinks import template
 
@@ -297,7 +296,7 @@ COMMON_GITCONFIG = 'configs/common/.config/git/common.gitconfig'
 GIT_INCLUDE_PREFIX = 'path = ~/.config/git/'
 
 
-FLATTENING_TREES = tuple(name for name, _destination, nested in symlinks.TREES if not nested)
+FLATTENING_TREES = tuple(name for name, _destination, nested in core.TREES if not nested)
 """The trees where a coordinate directory drops its `<axis>/<value>` at the
 destination, so two of them can land on one path.
 
@@ -396,7 +395,7 @@ def templates(root: Path, manifests: dict[str, machines.Machine]) -> list[Findin
     malformed: set[Path] = set()
     for name, machine in sorted(manifests.items()):
         required = {entry.name for entry in machine.required_values}
-        for source_dir, _, origin in symlinks.sources(root, machine.coordinates, Path('/')):
+        for source_dir, _, origin in core.sources(root, machine.coordinates, Path('/')):
             if not source_dir.is_dir():
                 continue
             for item in sorted(source_dir.rglob(f'*{template.SUFFIX}')):

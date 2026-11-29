@@ -53,6 +53,7 @@ from dotfiles.resources import symlinks
 from dotfiles.results import Lens
 from dotfiles.results import ResourceResult
 from dotfiles.session import Session
+from dotfiles.symlinks import core
 from dotfiles.vocabulary import ExitCode
 from dotfiles.vocabulary import address as addressed
 
@@ -920,9 +921,9 @@ def symlinks_apply(
     if force:
         session = Session.resolve(machine)
         if session.machine.wants(symlinks.DEPLOY_BY_COPY):
-            raise symlinks.ForceUnavailable(
+            raise core.ForceUnavailable(
                 f'--force decides nothing on {session.machine_name}, which deploys by copy rather than by symlink',
-                advice=symlinks.FORCE_ADVICE,
+                advice=core.FORCE_ADVICE,
             )
     apply_resource('symlinks', machine, False, None, force=force, as_json=as_json)
 

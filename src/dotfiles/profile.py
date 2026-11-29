@@ -252,6 +252,35 @@ class Profile:
         """The profile in its schema's shape, each key at its default left out, as the file is written."""
         return plain(self)
 
+    @property
+    def coordinates(self) -> axes.Coordinates:
+        """The point that selects each tree's directories, the same for a bundle and for its four axes written out."""
+        if isinstance(self.platform, str):
+            return dc.replace(axes.PLATFORM_BUNDLES[self.platform], network_trust=PROFILE_TRUST, capacity=PROFILE_CAPACITY)
+        return written_out(self.platform)
+
+
+RETIRED_AXES = frozenset({'network_trust', 'capacity'})
+"""The coordinate axes that a profile does not carry. Every box with a profile takes `PROFILE_TRUST` and `PROFILE_CAPACITY` for them."""
+
+PROFILE_TRUST = axes.NetworkTrust.NONFLEET
+"""An overlay carries the files that a trusted network selected, so base always selects the other trust directory."""
+
+PROFILE_CAPACITY = axes.Capacity.WORKSTATION
+"""Every box with a profile is a workstation."""
+
+
+def written_out(platform: PlatformAxes) -> axes.Coordinates:
+    """The four axes as a point."""
+    return axes.Coordinates(
+        package_manager=platform.package_manager,
+        os_family=platform.os_family,
+        display_stack=platform.display_stack,
+        host=axes.HOST_OF_VIRTUALIZATION[platform.virtualization],
+        network_trust=PROFILE_TRUST,
+        capacity=PROFILE_CAPACITY,
+    )
+
 
 UNNAMED_SECTIONS = frozenset({'runtimes', 'macos_casks', 'mas_apps'})
 """Catalog sections in which a profile names no row. A runtime installs because a
@@ -422,9 +451,12 @@ def build(cls: type[Any], value: Any, where: str) -> Any:
 def from_mapping(data: Any, source: str) -> Profile:
     """A profile from parsed YAML or JSON, or a refusal naming `source` and every problem."""
     try:
-        return build(Profile, data, '')
+        read_profile: Profile = build(Profile, data, '')
     except Misread as misread:
         raise ProfileError(source, misread.problems) from None
+    if isinstance(read_profile.platform, PlatformAxes) and (impossible := axes.incoherent(written_out(read_profile.platform))):
+        raise ProfileError(source, [f'platform names axes no box can be: {problem}' for problem in impossible])
+    return read_profile
 
 
 def load(path: Path | None = None) -> Profile:

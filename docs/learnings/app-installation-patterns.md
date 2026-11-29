@@ -82,5 +82,5 @@ install a release rather than `main`.
 ## Related Files
 
 - `install/packages.yml` — where categories 1 and 4 are declared
-- `src/dotfiles/resources/symlinks.py` — symlink deployment; its `TREES` is what sends `apps/` to `~/.local/bin/`
+- `src/dotfiles/resources/symlinks.py` — symlink deployment; `TREES` in `src/dotfiles/symlinks/core.py` is what sends `apps/` to `~/.local/bin/`
 - `src/dotfiles/providers/custom.py` — personal tool installers

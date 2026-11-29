@@ -166,6 +166,12 @@ def test_the_loader_refuses_what_the_schema_refuses(document: dict[str, object])
         profile.from_mapping(document, 'a test document')
 
 
+def test_a_bundle_and_its_four_axes_written_out_select_the_same_directories() -> None:
+    bundle = profile.from_mapping({**VALID, 'platform': 'macos'}, 'a test document')
+    axes = {'package_manager': 'brew', 'os_family': 'darwin', 'display_stack': 'aqua', 'virtualization': 'none'}
+    assert bundle.coordinates == profile.from_mapping({**VALID, 'platform': axes}, 'a test document').coordinates
+
+
 def test_a_profile_round_trips_through_its_file(tmp_path: Path) -> None:
     written = profile.from_mapping(
         {

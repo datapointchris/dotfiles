@@ -12,6 +12,8 @@ How the dotfiles repository is organized and why.
   for itself, the noun-verb grammar, and why a CLI was built after being rejected
 - [A Box's Profile](profile.md) — the one file on a box that says what it is and installs, and
   why it names rows rather than the switches that gated them
+- [Generations](generations.md) — each apply's whole snapshot of base and the overlays, the one
+  rename that makes it current, and why the lock covers only the verbs that write one
 - [Shell Libraries](shell-libraries.md) — the libraries a script sources from `~/.local/shell/`, and
   why one of them may never touch shell options
 - [tmux Sessions](tmux-sessions.md) — a session is an initiative and a window is the unit of work;

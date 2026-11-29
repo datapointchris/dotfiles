@@ -75,7 +75,7 @@ Two call sites stay outside, each needing what `effects.run` does not give:
 | Pattern | Declared in | Installer |
 | --- | --- | --- |
 | Go app | `packages.yml` `go_tools` | `providers/gotool.py` → `~/go/bin/` |
-| Script app | `apps/common/` or `apps/<axis>/<value>/` | symlinked flat to `~/.local/bin/` by `TREES` in `resources/symlinks.py` |
+| Script app | `apps/common/` or `apps/<axis>/<value>/` | symlinked flat to `~/.local/bin/` by `TREES` in `symlinks/core.py` |
 | Personal CLI (theme, font) | a function in `providers/custom.py` | clone to `~/.local/share/<tool>/`, symlink the bin |
 | Python tool on a package index | `packages.yml` `uv_tools`, with `index:` naming a `uv_indexes` key, **and** one profile or manifest | `providers/uvtool.py` |
 | Python tool from a private git repo | `packages.yml` `git_uv_tools` **and** one profile or manifest | `providers/uvtool.py` |

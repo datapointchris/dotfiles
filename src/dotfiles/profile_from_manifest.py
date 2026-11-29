@@ -21,6 +21,9 @@ from collections.abc import Sequence
 from typing import Any
 
 from dotfiles import profile
+from dotfiles.coordinates import PLATFORM_BUNDLES
+from dotfiles.coordinates import VIRTUALIZATION_OF_HOST
+from dotfiles.coordinates import NetworkTrust
 
 SWITCHED_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
     'primary_workstation': {'user_timers': ('exemplar-pull', 'indy-index', 'worker-health')},
@@ -62,14 +65,6 @@ KEPT_KEYS = frozenset(
     }
 )
 """Manifest keys that a profile carries under the same name and the same value."""
-
-VIRTUALIZATION_OF_HOST = {'native': 'none', 'wsl': 'wsl'}
-
-RETIRED_AXES = frozenset({'network_trust', 'capacity'})
-"""Every box with a profile is a workstation, and an overlay carries what trust selected."""
-
-FLEET_TRUSTED_BUNDLES = frozenset({'macos', 'archlinux', 'linux'})
-"""The platform bundles that set `network_trust: fleet`."""
 
 TOP_LEVEL_KEY = re.compile(r'^([A-Za-z_][A-Za-z0-9_-]*)\s*:')
 
@@ -140,7 +135,8 @@ def trusted_by_fleet(manifest: Mapping[str, Any]) -> bool:
     if isinstance(coordinates, Mapping):
         return coordinates.get('network_trust') == 'fleet'
     platform = manifest.get('platform')
-    return isinstance(platform, str) and platform in FLEET_TRUSTED_BUNDLES
+    bundle = PLATFORM_BUNDLES.get(platform) if isinstance(platform, str) else None
+    return bundle is not None and bundle.network_trust is NetworkTrust.FLEET
 
 
 def profile_key_of(key: str, value: Any) -> str:
@@ -184,10 +180,10 @@ def platform_axes(coordinates: Any) -> Any:
         return coordinates
     axes: dict[str, Any] = {}
     for axis, value in coordinates.items():
-        if axis in RETIRED_AXES:
+        if axis in profile.RETIRED_AXES:
             continue
         if axis == 'host':
-            axes['virtualization'] = VIRTUALIZATION_OF_HOST.get(value, value)
+            axes['virtualization'] = str(VIRTUALIZATION_OF_HOST.get(value, value))
         else:
             axes[axis] = value
     return axes

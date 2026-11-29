@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import zipfile
 from collections.abc import Callable
@@ -658,7 +659,32 @@ def make_executable(path: Path) -> None:
     path.chmod(path.stat().st_mode | 0o111)
 
 
-NEW_SUFFIX = '.dotfiles-new'
+def write_through_rename(path: Path, write: Callable[[Path], object]) -> None:
+    """Replace `path` whole with what `write` puts in a file beside it, so a reader sees the old file or the new one.
+
+    The staged file takes a unique name in `path`'s own directory, so two writers never share it.
+    It is synced before the rename and removed if anything fails.
+    """
+    handle, staged = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.')
+    os.close(handle)
+    try:
+        write(Path(staged))
+        with open(staged, 'rb+') as written:
+            os.fsync(written.fileno())
+        os.replace(staged, path)
+    except BaseException:
+        Path(staged).unlink(missing_ok=True)
+        raise
+
+
+def link_through_rename(path: Path, points_to: Path | str) -> None:
+    """Replace `path` with a symlink to `points_to` in one rename, staged in a uniquely named directory beside it."""
+    holder = Path(tempfile.mkdtemp(dir=path.parent, prefix=f'.{path.name}.'))
+    try:
+        (holder / path.name).symlink_to(points_to)
+        os.replace(holder / path.name, path)
+    finally:
+        shutil.rmtree(holder, ignore_errors=True)
 
 
 def install(source: Path, target: Path, *, executable: bool = True) -> bool:
@@ -687,9 +713,8 @@ def install(source: Path, target: Path, *, executable: bool = True) -> bool:
     """
     began = time.perf_counter()
     target.parent.mkdir(parents=True, exist_ok=True)
-    beside = target.with_name(f'.{target.name}{NEW_SUFFIX}')
-    ok = True
-    try:
+
+    def staged_copy(beside: Path) -> None:
         shutil.copy2(source, beside)
         # A binary earns the bit; a systemd unit is read rather than run, so the
         # mode would only mislead whoever next lists the directory.
@@ -697,9 +722,11 @@ def install(source: Path, target: Path, *, executable: bool = True) -> bool:
             beside.chmod(beside.stat().st_mode | 0o111)
         else:
             beside.chmod(beside.stat().st_mode & ~0o111)
-        os.replace(beside, target)
+
+    ok = True
+    try:
+        write_through_rename(target, staged_copy)
     except OSError:
         ok = False
-        beside.unlink(missing_ok=True)
     log.debug('installed', source=str(source), target=str(target), ok=ok, seconds=round(time.perf_counter() - began, 3))
     return ok
