@@ -27,7 +27,7 @@ holds, which is why the capture step comes first.
 covers the verbs and `safekeep tags list` says what a given tag would bring back.
 
 Getting the capture *set* right is the hard part, because what dies in a wipe is
-unobvious. `dotfiles machines requirements` answers the half the repo can prove —
+unobvious. `dotfiles profile requirements` answers the half the repo can prove —
 every value and file a machine needs that `apply` will never write — and
 `--safekeep` emits those files as `[[back_up_paths]]` blocks to paste straight
 into the config, each tagged `dotfiles`.

@@ -236,7 +236,7 @@ on the strength of the mechanism test alone.
 
 `required:` and `required_files:` in `install/flags.yml` are the whole set of
 things a machine needs that no apply can produce, and
-`dotfiles machines requirements` is the listing. Each entry names its own
+`dotfiles profile requirements` is the listing. Each entry names its own
 `restore:`, because where a file comes back from is a property of the file. A
 credential comes from Vaultwarden rather than from a backup of the machine that
 lost it.

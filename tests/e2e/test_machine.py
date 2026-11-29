@@ -52,7 +52,7 @@ def test_the_cli_is_installed_and_runs(machine: Machine) -> None:
 def test_the_cli_runs_from_outside_the_repo(machine: Machine) -> None:
     """An installed tool, not a script found relative to the checkout — which is
     the difference between this and the bash CLI it replaced."""
-    assert machine.read('cd / && dotfiles machines list') != ''
+    assert machine.read('cd / && dotfiles profile show') != ''
 
 
 def test_the_interpreter_the_installers_get_can_import_the_package(machine: Machine) -> None:

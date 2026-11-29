@@ -708,7 +708,7 @@ class TestBundledCorpus:
     def test_every_section_declaring_a_checksum_refuses_a_word_outside_the_vocabulary(self):
         """The `problems` override is three verbatim copies of one line, one per
         class, and nothing asserted any of them existed — deleting one left both
-        `dotfiles machines check` and the whole suite green.
+        `dotfiles tool-sets check` and the whole suite green.
 
         Driven off `dc.fields`, so a fourth section carrying the field is covered
         without this being widened."""
