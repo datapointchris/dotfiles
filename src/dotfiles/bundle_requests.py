@@ -303,7 +303,7 @@ def requested_and_staged(profile: Path | None, entries: tuple[str, ...]) -> Path
         requested_at=now(),
         dotfiles_commit=dotfiles_commit(),
         entries=entries,
-        profile=session.profile.as_dict(),
+        profile=dc.replace(session.profile, overlays=()).as_dict(),
     )
     directory = transport.requests_for(where, named)
     already_listed = set(offline_bundle.on_remote(where, named))
