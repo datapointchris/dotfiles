@@ -92,14 +92,16 @@ def refuse_retired_machine(profile_path: Path, repo: Path, home: Path | None = N
     With a profile already written, the shell still exports the old value from
     `~/.env`, and rewriting the profile there would be wrong.
     """
-    named = os.environ.get('MACHINE') or declared_machine(home)
+    exported = declared_machine(home)
+    named = os.environ.get('MACHINE') or exported
     if not named:
         return
     where = 'the environment' if os.environ.get('MACHINE') else '~/.env'
+    end_it = _how_to_end_machine(exported)
     if profile_path.is_file():
         raise MachineRetired(
             f'MACHINE={named} is set in {where}, and {paths.under_home(profile_path)} now says what this box is',
-            advice="unset MACHINE, and delete its export line from ~/.env: perl -i -ne 'print unless /^export MACHINE=/' ~/.env",
+            advice=end_it,
             step=RetirementStep.REMOVE_THE_EXPORT,
         )
     commit = last_manifests_commit(repo)
@@ -108,11 +110,20 @@ def refuse_retired_machine(profile_path: Path, repo: Path, home: Path | None = N
         f'MACHINE={named} is set in {where}, and dotfiles reads what this box is from {paths.under_home(profile_path)}, which is absent',
         advice=(
             f'write the profile from the manifest MACHINE names: git -C {shown} show {commit}:install/manifests/{named}.yml '
-            f'| dotfiles profile init --from-manifest - --local-overlay-from {commit}. '
-            "Then unset MACHINE, and delete its export line from ~/.env: perl -i -ne 'print unless /^export MACHINE=/' ~/.env"
+            f'| dotfiles profile init --from-manifest - --local-overlay-from {commit}. Then {end_it}'
         ),
         step=RetirementStep.WRITE_THE_PROFILE,
     )
+
+
+def _how_to_end_machine(exported: str) -> str:
+    """The step that stops `MACHINE` reaching later runs, from where this box still holds it."""
+    if exported:
+        return "unset MACHINE, and delete its export line from ~/.env: perl -i -ne 'print unless /^export MACHINE=/' ~/.env"
+    step = 'unset MACHINE. ~/.env no longer exports it, so a process started before that edit passed it to this shell'
+    if os.environ.get('TMUX'):
+        step += '. Stop new tmux panes inheriting it: tmux set-environment -g -u MACHINE'
+    return step
 
 
 def machine_or_this_machine(named: str | None = None) -> str:

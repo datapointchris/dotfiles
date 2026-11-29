@@ -134,3 +134,22 @@ def test_a_machine_still_named_in_the_env_file_is_refused_with_the_step_that_end
     with pytest.raises(MachineRetired) as refused:
         refuse_retired_machine(profiles.default_path(), tmp_path)
     assert refused.value.step == step
+
+
+def test_a_machine_inherited_after_the_env_file_dropped_it_names_tmux_rather_than_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tmux server started while `~/.env` still exported `MACHINE` hands it to every new pane."""
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
+    monkeypatch.setenv('MACHINE', 'old-box')
+    monkeypatch.setenv('TMUX', '/tmp/tmux-1000/default,1,0')
+    (tmp_path / '.env').write_text('export OTHER=1\n')
+    profiles.default_path().parent.mkdir(parents=True)
+    profiles.default_path().write_text('schema_version: 1\nmachine: old-box\nplatform: linux\n')
+
+    with pytest.raises(MachineRetired) as refused:
+        refuse_retired_machine(profiles.default_path(), tmp_path)
+
+    assert 'tmux set-environment -g -u MACHINE' in refused.value.advice
+    assert 'perl' not in refused.value.advice
