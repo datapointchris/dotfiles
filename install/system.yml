@@ -49,6 +49,16 @@ systemd_units:
     display_stack: wayland
     enabled: false
 
+  # NetworkManager owns every link on this desk. The Arch installer left networkd
+  # enabled beside it, running a second DHCP client on wlan0 and holding boot two
+  # minutes for an Ethernet port with no cable. The disable carries its sockets
+  # and wait-online through the unit's Also= line, and stops nothing, so networkd
+  # leaves at the next boot. `display_stack: wayland` selects archlinux.
+  - name: systemd-networkd.service
+    description: NetworkManager owns every link, so networkd runs no second DHCP client
+    display_stack: wayland
+    enabled: false
+
   # pacman keeps every package version it ever downloaded, and pacman-contrib
   # ships this timer disabled. It runs `paccache -r` weekly, which keeps the
   # three newest versions of each package: enough history to downgrade.
