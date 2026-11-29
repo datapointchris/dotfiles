@@ -13,8 +13,13 @@ tree never holds the stamp, so an editable install of it reports no commit, and
 an apply leaves that engine alone. A build from the export also carries exactly
 the commit it names, never an edit nobody committed.
 
+The stamp, rather than `direct_url.json`'s `vcs_info`, answers for both installs.
+A bundle's wheel installs with `archive_info` and no commit, so `vcs_info` would
+answer only on a desk. `dotfiles --version` prints the stamp's first eight
+characters after the version.
+
 A desk's base is its clone. A box that takes its bundles keeps the base at
-`installed_base()`, copied out of the bundle that carried the engine beside it.
+`paths.installed_base()`, copied out of the bundle that carried the engine beside it.
 """
 
 from __future__ import annotations
@@ -87,10 +92,6 @@ def base_commit(base: Path) -> str:
         return stamp.read_text(encoding='utf-8').strip()
     found = checkout.git(base, 'rev-parse', 'HEAD')
     return found.stdout.strip() if found.returncode == 0 else ''
-
-
-def installed_base() -> Path:
-    return paths.xdg_home('XDG_DATA_HOME', '.local/share') / 'dotfiles' / 'base'
 
 
 @contextlib.contextmanager
@@ -169,15 +170,24 @@ def install_wheel(wheel: Path, wheels: Path, base: Path) -> bool:
 
 
 def adopt_base(bundled: Path) -> Path:
-    """Put a bundle's base at `installed_base()`, staged beside it and renamed into place once whole."""
-    target = installed_base()
+    """Put a bundle's base at `paths.installed_base()`, staged beside it and renamed into place once whole."""
+    target = paths.installed_base()
     target.parent.mkdir(parents=True, exist_ok=True)
     staged = Path(tempfile.mkdtemp(prefix='.base-', dir=target.parent))
-    shutil.copytree(bundled, staged, dirs_exist_ok=True, symlinks=True)
     retired = target.with_name(f'.base-retired-{os.getpid()}')
-    if target.exists():
-        target.rename(retired)
-    staged.rename(target)
+    try:
+        shutil.copytree(bundled, staged, dirs_exist_ok=True, symlinks=True)
+        if target.exists():
+            target.rename(retired)
+        try:
+            staged.rename(target)
+        except OSError:
+            if retired.exists():
+                retired.rename(target)
+            raise
+    except OSError as unplaced:
+        shutil.rmtree(staged, ignore_errors=True)
+        raise EngineError(f"the bundle's base could not be put at {paths.under_home(target)}: {unplaced}") from unplaced
     shutil.rmtree(retired, ignore_errors=True)
     return target
 
@@ -189,7 +199,12 @@ def relaunch(built_from: str) -> None:
         raise EngineError('the engine was reinstalled, and no dotfiles is on PATH to run again', advice='check `uv tool dir --bin`')
     sys.stdout.flush()
     sys.stderr.flush()
-    os.execve(entry_point, [entry_point, *sys.argv[1:]], {**os.environ, RELAUNCHED: built_from})
+    try:
+        os.execve(entry_point, [entry_point, *sys.argv[1:]], {**os.environ, RELAUNCHED: built_from})
+    except OSError as unstarted:
+        raise EngineError(
+            f'the engine was reinstalled, and {entry_point} would not start: {unstarted}', advice='run the command again'
+        ) from unstarted
 
 
 def relaunched() -> bool:

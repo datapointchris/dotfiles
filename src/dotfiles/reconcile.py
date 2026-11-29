@@ -671,11 +671,11 @@ def stage_bundle(machine: str, box: str, *, offline: bool = False, required: boo
     measured, so an empty stack is a note rather than a warning.
 
     **Both identities are passed in, never resolved from the ambient environment.**
-    `machine` is the manifest and `box` is the discriminator telling two machines
-    sharing one apart. `offline_bundle.target()` answers `$MACHINE`, so an ambient
-    resolve under `apply --machine X --offline` measures a correct bundle against
-    the wrong name and refuses it — and `--machine` is typed explicitly during a
-    rebuild, which is exactly when this path runs.
+    `machine` is the profile's machine and `box` is the discriminator telling two
+    boxes sharing one apart. A resolve from the ambient profile under `apply
+    --profile <file> --offline` measures a correct bundle against the wrong name
+    and refuses it. A rebuild types `--profile` explicitly, which is exactly when
+    this path runs.
 
     **The newest archive is staged whether or not something is staged already.** A
     bundle is downloaded precisely because the staged one is out of date, so the
@@ -751,7 +751,7 @@ def stage_bundle(machine: str, box: str, *, offline: bool = False, required: boo
         return output.report(
             NoBundle(
                 f'a staged bundle was built for {", ".join(foreign)} and this machine is {machine}',
-                advice=f'remove it from {paths.staging_dir()}, or apply with --machine',
+                advice=f'remove it from {paths.staging_dir()}, or apply with --profile naming the machine it was built for',
             )
         )
     return None
@@ -882,7 +882,7 @@ def run_engine_built_from_base(session: Session, *, offline: bool) -> None:
     """Reinstall the engine and run again from it, where the engine is not a build of the base this apply deploys.
 
     Offline, the newest staged bundle that carries an engine is the base: its base
-    replaces `installed_engine.installed_base()` and its wheel the engine. Online,
+    replaces `paths.installed_base()` and its wheel the engine. Online,
     the base is the checkout. An editable engine carries no commit and is the base
     already, so it is left alone, and so is the run an earlier relaunch started.
     """
@@ -890,12 +890,14 @@ def run_engine_built_from_base(session: Session, *, offline: bool) -> None:
         return
     if offline and (carried := bundled_engine(session)) is not None:
         wheel, base, built_from = carried
-        if built_from == engine and session.repo == installed_engine.installed_base():
+        if built_from == engine and session.repo == paths.installed_base():
             return
         hint(f'the staged bundle carries the engine and base at {built_from[:12]}, so installing them')
-        adopted = installed_engine.adopt_base(base)
-        if not installed_engine.install_wheel(wheel, wheel.parent.parent / 'wheels', adopted):
-            raise installed_engine.EngineError(f'uv would not install the engine from {wheel.name}')
+        if not installed_engine.install_wheel(wheel, wheel.parent.parent / 'wheels', base):
+            raise installed_engine.EngineError(
+                f'uv would not install the engine from {wheel.name}', advice='the installed base is left as it was'
+            )
+        installed_engine.adopt_base(base)
         installed_engine.relaunch(built_from)
     built_from = installed_engine.base_commit(session.repo)
     if not built_from or built_from == engine:
@@ -1062,7 +1064,7 @@ def retire_clone(session: Session, clone: Path | None = None) -> None:
     line names where.
     """
     clone = clone or Path.home() / 'dotfiles'
-    if session.repo != installed_engine.installed_base() or not paths.looks_like_repo(clone):
+    if session.repo != paths.installed_base() or not paths.looks_like_repo(clone):
         return
     if not session.remove_clone:
         if not questions.asking(None):

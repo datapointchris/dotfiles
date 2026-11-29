@@ -23,6 +23,7 @@ from dotfiles import banner
 from dotfiles import bundle_requests
 from dotfiles import commands
 from dotfiles import engine
+from dotfiles import installed_engine
 from dotfiles import logging
 from dotfiles import reconcile
 from dotfiles import runs
@@ -112,7 +113,8 @@ def version(value: bool) -> None:
     # Read here rather than at module scope: the package resolves it through
     # importlib.metadata, which every other invocation would pay for and none of
     # them needs.
-    print(f'dotfiles {dotfiles.__version__}')
+    built_from = installed_engine.commit()
+    print(f'dotfiles {dotfiles.__version__}' + (f' @ {built_from[:8]}' if built_from else ''))
     raise typer.Exit(ExitCode.CONVERGED)
 
 

@@ -44,8 +44,13 @@ def repo_root() -> Path:
     walked = Path(__file__).resolve().parents[2]
     if looks_like_repo(walked):
         return walked
-    bundled = xdg_home('XDG_DATA_HOME', '.local/share') / 'dotfiles' / 'base'
+    bundled = installed_base()
     return bundled if looks_like_repo(bundled) else (Path.home() / 'dotfiles').resolve()
+
+
+def installed_base() -> Path:
+    """Where a box that takes its bundles keeps the base that the bundle carried."""
+    return xdg_home('XDG_DATA_HOME', '.local/share') / 'dotfiles' / 'base'
 
 
 def under_home(path: Path, home: Path | None = None) -> str:

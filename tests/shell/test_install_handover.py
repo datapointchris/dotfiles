@@ -27,6 +27,9 @@ import pytest
 from shells import REPO
 
 from dotfiles import coordinates
+from dotfiles import installed_engine
+from dotfiles import paths
+from dotfiles import profile as profiles
 from dotfiles import uv_lock
 from dotfiles.create_bundle import ARCHIVE_MEMBER
 from dotfiles.providers import toolchain
@@ -403,3 +406,17 @@ def test_a_truncated_archive_leaves_the_copy_already_staged_under_that_name(tmp_
     # is what travels, where the script's checks exit 1 through `die`.
     assert ran.returncode != 0
     assert (staging / name / 'manifest.txt').read_text() == 'binary|fd|10.2.0|fd\n'
+
+
+def test_the_bootstrap_spells_each_name_it_repeats_as_its_python_owner_does(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """install.sh runs before the package exists, so it repeats these names, and each repeat is pinned to its owner."""
+    data, config = tmp_path.resolve() / 'data', tmp_path.resolve() / 'config'
+    monkeypatch.setenv('XDG_DATA_HOME', str(data))
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(config))
+    text = BOOTSTRAP.read_text()
+
+    assert f'${{XDG_DATA_HOME:-$HOME/.local/share}}/{paths.installed_base().relative_to(data).as_posix()}' in text
+    assert f'${{XDG_CONFIG_HOME:-$HOME/.config}}/{profiles.default_path().relative_to(config).as_posix()}' in text
+    assert f'"$BUNDLE"/{installed_engine.ENGINE_DIR}/dotfiles-*.whl' in text
+    assert f'"$BUNDLE/{installed_engine.BASE_DIR}"' in text
+    assert f'src/dotfiles/{installed_engine.STAMP}' in text

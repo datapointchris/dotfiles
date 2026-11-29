@@ -324,18 +324,19 @@ for held in constraints overrides; do
 done
 
 # A tool install rather than an editable one, so a commit reaching the checkout
-# changes nothing until an apply rebuilds the engine from it. The engine names
-# its commit through src/dotfiles/built_from.txt, written for the build and
-# removed after it, because uv_build has no dynamic version.
+# changes nothing until an apply rebuilds the engine from it. The build reads an
+# export of HEAD with src/dotfiles/built_from.txt written into it, as
+# `installed_engine.stamped_copy` builds, because uv_build has no dynamic
+# version. So the checkout never holds the stamp, and an edit nobody committed
+# never reaches the engine.
 if [ -n "$WHEEL" ]; then
   uv tool install "$@" --force "$WHEEL"
 else
   require git
-  STAMP="$DOTFILES_DIR/src/dotfiles/built_from.txt"
-  git -C "$DOTFILES_DIR" rev-parse HEAD >"$STAMP"
-  trap 'rm -rf "$LOCKED" "$STAMP"' EXIT
-  uv tool install "$@" --force "$DOTFILES_DIR"
-  rm -f "$STAMP"
+  mkdir "$LOCKED/base"
+  git -C "$DOTFILES_DIR" archive --format=tar HEAD | tar -x -C "$LOCKED/base"
+  git -C "$DOTFILES_DIR" rev-parse HEAD >"$LOCKED/base/src/dotfiles/built_from.txt"
+  uv tool install "$@" --force "$LOCKED/base"
 fi
 
 # uv reports success having written the entry point somewhere this shell cannot
