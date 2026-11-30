@@ -101,6 +101,14 @@ without being handed the catalog.
 UV_INDEXES = 'uv_indexes'
 """The `packages.yml` key mapping an index name to its URL. A declaration beside the sections, not one of them."""
 
+RETIRED = 'retired'
+"""The `packages.yml` key listing copies that no entry installs any more, which `apply` removes from every box.
+
+A replacement's `supersedes` row removes the copy it takes over from. A tool
+retired with nothing in its place has no entry to carry that row, so the row
+stands here alone, in the same `<installer>:<name>` spelling.
+"""
+
 CONSTRAINTS = ('version', 'min_version', 'max_version')
 
 CHECKSUM_REQUIRED = 'required'
@@ -193,6 +201,15 @@ which is what a row is matched against. An AUR build is pacman's to remove.
 binary of that name in the directory the installer writes to, which is
 `superseded.PLACED`. `go:actionlint` is `~/go/bin/actionlint`. A `uv:` row names
 a tool by its package, as uv's receipt does, whatever executables it installs.
+"""
+
+
+RETIRABLE_INSTALLERS = ('go', 'release', 'uv')
+"""The installers a `retired` row names: those whose copy is found by its name alone.
+
+`go:` and `release:` name a file in `superseded.PLACED`, and `uv:` names a tool
+by its receipt. A copy under any other installer is found as a second copy on
+PATH beside the entry replacing it, and a retired row has no such entry.
 """
 
 
@@ -1380,11 +1397,12 @@ SYSTEM_SECTIONS: dict[str, type[Entry]] = {cls.section: cls for cls in SYSTEM_SE
 
 ALL_SECTIONS: dict[str, type[Entry]] = {**SECTIONS, **SYSTEM_SECTIONS}
 
-BARE_SECTIONS = frozenset({'macos_taps', UV_INDEXES})
+BARE_SECTIONS = frozenset({'macos_taps', UV_INDEXES, RETIRED})
 """Sections holding bare strings, so there is no row to carry a field or a
-constraint. `macos_taps` is a list of tap names, and `uv_indexes` maps an index
-name to its URL, which `uv_indexes()` checks. A dataclass for either would
-validate nothing more."""
+constraint. `macos_taps` is a list of tap names, `uv_indexes` maps an index
+name to its URL, which `uv_indexes()` checks, and `retired` lists
+installer-prefixed names, which `retired_rows()` checks. A dataclass for any of
+them would validate nothing more."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -1400,6 +1418,8 @@ class Catalog:
     uv_indexes: Mapping[str, str]
     source: Path
     system_source: Path
+    retired: tuple[str, ...] = ()
+    """The `retired` rows, each `<installer>:<name>`, whose copy `apply` removes wherever one is found."""
 
     def section(self, name: str) -> tuple[Entry, ...]:
         return self.entries[name]
@@ -1506,6 +1526,8 @@ def load(path: Path | None = None, *, system: Path | None = None, overlays: Sequ
     issues.extend(unresolved)
     entries[NpmGlobal.section], unlocked = with_lockfile_dirs(entries[NpmGlobal.section], source.parent)
     issues.extend(unlocked)
+    retired, retired_issues = retired_rows(declared[source].get(RETIRED), entries)
+    issues.extend(retired_issues)
 
     for file, raw in declared.items():
         is_system = file == system_source or file in overlay_systems
@@ -1523,6 +1545,7 @@ def load(path: Path | None = None, *, system: Path | None = None, overlays: Sequ
         uv_indexes=indexes,
         source=source,
         system_source=system_source,
+        retired=retired,
     )
 
 
@@ -1555,6 +1578,48 @@ def with_index_urls(rows: tuple[Entry, ...], indexes: Mapping[str, str]) -> tupl
                 row = dc.replace(row, index_url=indexes[row.index])
         resolved.append(row)
     return tuple(resolved), issues
+
+
+def retired_rows(declared: Any, entries: Mapping[str, tuple[Entry, ...]]) -> tuple[tuple[str, ...], list[DeclarationIssue]]:
+    """The `retired` rows, plus everything wrong with them.
+
+    A row that an entry also installs is refused, because `apply` would install
+    the copy and remove it again on every run.
+    """
+    if declared is None:
+        return (), []
+    if not isinstance(declared, list):
+        return (), [DeclarationIssue(RETIRED, f'is a {type(declared).__name__} where a list of installer-prefixed names is expected')]
+    rows: list[str] = []
+    issues: list[DeclarationIssue] = []
+    for row in declared:
+        if not isinstance(row, str):
+            issues.append(DeclarationIssue(RETIRED, f'{row!r} is a {type(row).__name__}, not an installer-prefixed name'))
+            continue
+        installer, name = superseded_row(row)
+        if installer not in RETIRABLE_INSTALLERS or not name:
+            known = ', '.join(f'{prefix}:<name>' for prefix in RETIRABLE_INSTALLERS)
+            issues.append(DeclarationIssue(RETIRED, f'{row} names no installer whose copy a retired row finds. Known: {known}'))
+            continue
+        if row in rows:
+            issues.append(DeclarationIssue(RETIRED, f'{row} is listed more than once'))
+            continue
+        issues.extend(
+            DeclarationIssue(
+                RETIRED, f'{row} is also installed by {entry.section} {entry.name}, so apply would install it and then remove it'
+            )
+            for entry in entries_installing(installer, name, entries)
+        )
+        rows.append(row)
+    return tuple(rows), issues
+
+
+def entries_installing(installer: str, name: str, entries: Mapping[str, tuple[Entry, ...]]) -> list[Entry]:
+    """The entries that install the copy a retired row names: a uv tool by its package, a placed file by its executable."""
+    if installer == 'uv':
+        return [entry for cls in (UvTool, GitUvTool) for entry in entries[cls.section] if entry.name == name]
+    placers = (GoTool,) if installer == 'go' else (GithubRelease, CustomInstaller)
+    return [entry for cls in placers for entry in entries[cls.section] if entry.executable == name]
 
 
 NPM_LOCK_FILES = ('package.json', 'package-lock.json')

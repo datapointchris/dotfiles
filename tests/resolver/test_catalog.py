@@ -196,6 +196,20 @@ def test_a_uv_tool_from_an_index_naming_no_repo_is_refused(tmp_path: Path) -> No
     assert_named(issues(tmp_path, declared), 'installs from the own index and names no repo')
 
 
+@pytest.mark.parametrize(
+    ('row', 'refusal'),
+    [
+        ('uv:frob', 'uv:frob is also installed by git_uv_tools frob'),
+        ('cargo:abtop', 'cargo:abtop names no installer whose copy a retired row finds'),
+    ],
+    ids=['an-entry-installs-it', 'found-only-beside-a-replacement'],
+)
+def test_a_retired_row_apply_could_not_settle_is_refused(tmp_path: Path, row: str, refusal: str) -> None:
+    """An entry still installing the copy would have apply install and remove it on every run."""
+    declared = {'git_uv_tools': [{'name': 'frob', 'repo': 'https://github.com/owner/frob.git'}], 'retired': [row]}
+    assert_named(issues(tmp_path, declared), refusal)
+
+
 def test_a_system_package_naming_no_manager_is_refused(tmp_path: Path) -> None:
     found = issues(tmp_path, {'system_packages': [{'name': 'git'}]})
     assert_named(found, 'names no package under any of apt, pacman, brew, aur')

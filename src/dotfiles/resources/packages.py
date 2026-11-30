@@ -134,6 +134,9 @@ class Observed:
     folded: one is keyed by address and the other has no address to be keyed by.
     """
 
+    retired: tuple[diagnose.Removal, ...] = ()
+    """The removal for each `retired` row in `packages.yml` whose copy is still on this machine."""
+
     latest: dict[str, releases.Cached] = dc.field(default_factory=dict)
     """Cache key → the newest upstream release, for entries still inside the TTL."""
 
@@ -269,6 +272,7 @@ class PackagesResource:
             # The whole declaration, because a `--source` run's plan holds one section's rows.
             undeclared=undeclared_own_tools(session, session.plan),
             undeclared_uv=undeclared_own_uv_tools(session, session.plan),
+            retired=retired_copies(session),
             latest=latest,
             consulted_network=consulted,
             from_bundle=from_bundle,
@@ -365,6 +369,7 @@ class PackagesResource:
                     advice=f"undeclared: this machine's profiles do not take it -> uv tool uninstall {tool}",
                 )
             )
+        changes.extend(retired_change(removal, observed) for removal in observed.retired)
         return tuple(changes)
 
     def perform(self, session: Session, change: Change, privilege: Escalates) -> Outcome:
@@ -447,6 +452,40 @@ def placed_change(item: DesiredItem, removal: diagnose.Removal, observed: Observ
     )
 
 
+def retired_copies(session: Session) -> tuple[diagnose.Removal, ...]:
+    """The removal for each `retired` row whose copy is still here.
+
+    A whole-machine run only, as `undeclared_own_tools` is: `--entry` narrows the
+    run to the entries it names, and a retired row is none of them.
+    """
+    if session.entries:
+        return ()
+    return tuple(
+        removal
+        for installer, name in map(catalog.superseded_row, session.catalog.retired)
+        if (removal := superseded.under_former_name(installer, name))
+    )
+
+
+def named_by_retired(session: Session, installer: str) -> set[str]:
+    """The names listed in `retired` under one installer."""
+    return {name for prefix, name in map(catalog.superseded_row, session.catalog.retired) if prefix == installer}
+
+
+def retired_change(removal: diagnose.Removal, observed: Observed) -> Change:
+    """One row for a retired copy still on the machine, which `apply` removes."""
+    return Change(
+        NAME,
+        Stage.TOOLS,
+        removal.package,
+        Verdict.UNDECLARED,
+        repair=Repair.AUTOMATIC,
+        detail=f'found: {paths.under_home(Path(removal.path), observed.home)}, which packages.yml retires',
+        advice=f'retired -> apply runs {superseded.command_line(removal)}',
+        removes=removal,
+    )
+
+
 def undeclared_own_tools(session: Session, plan: Plan) -> dict[str, str]:
     """Go binaries built from an owner this machine declares tools from, and does
     not declare.
@@ -473,14 +512,16 @@ def undeclared_own_tools(session: Session, plan: Plan) -> dict[str, str]:
     and `~/go/bin` holds the only copy of each. `--owner` narrows to one
     owner's whole set, which still answers.
 
-    A `go:` row explains the binary it names, because `placed_beside` reports that binary as a removal.
+    A `go:` row explains the binary it names, because `placed_beside` or `retired_copies` reports that binary as a removal.
     """
     if session.entries:
         return {}
     owners = {owner for item in plan.items if item.entry and (owner := item.entry.owner)}
     if not owners:
         return {}
-    declared = {item.executable for item in plan.items if item.executable} | named_by_supersedes(plan, 'go')
+    declared = (
+        {item.executable for item in plan.items if item.executable} | named_by_supersedes(plan, 'go') | named_by_retired(session, 'go')
+    )
     return {
         binary: module
         for binary, module in gotool.installed_modules(session.home / 'go' / 'bin').items()
@@ -491,13 +532,13 @@ def undeclared_own_tools(session: Session, plan: Plan) -> dict[str, str]:
 def undeclared_own_uv_tools(session: Session, plan: Plan) -> dict[str, str]:
     """uv tools this plan does not take, whose receipt names an index or GitHub owner the plan installs from.
 
-    A `uv:` row takes the tool it names, because `placed_beside` reports that tool as a removal.
+    A `uv:` row takes the tool it names, because `placed_beside` or `retired_copies` reports that tool as a removal.
     """
     if session.entries:
         return {}
     indexes = {item.entry.index_url for item in plan.items if isinstance(item.entry, catalog.UvTool) and item.entry.index_url}
     owners = {owner for item in plan.items if item.entry and (owner := item.entry.owner)}
-    declared = {item.name for item in plan.items} | named_by_supersedes(plan, 'uv')
+    declared = {item.name for item in plan.items} | named_by_supersedes(plan, 'uv') | named_by_retired(session, 'uv')
     found = {}
     for directory in sorted(paths.uv_tool_dir().glob('*/')):
         source = ev.uv_tool_source(directory.name)

@@ -78,6 +78,17 @@ links and the ones this repo deploys. A `uv:` row names a tool by its package,
 and its receipt lists the scripts `uv tool uninstall` deletes, whatever their
 names.
 
+When a tool retires with nothing in its place, no entry is left to carry its
+`supersedes` row. Deleting its entry alone leaves the copy on every box, because
+nothing uninstalls a uv tool or a file that no entry declares. So its row goes
+in the top-level `retired` list of `packages.yml`, in the same spelling. Every
+box's next `apply` then removes the copy through the same removal. `check`
+reports a retired copy still present as drift that `apply` repairs. The list
+takes `go:`, `release:` and `uv:` rows only, because those are the copies found
+by name. Every other installer's copy is found beside the entry that replaces
+it, and a retired row has none. `load` refuses a row that an entry also
+installs, because `apply` would install it and remove it again on every run.
+
 ## Verification defends the transfer, not the publisher
 
 Every download is checked against the SHA-256 the release published, before

@@ -21,6 +21,7 @@ import dataclasses as dc
 import datetime as dt
 import os
 import shlex
+import shutil
 from pathlib import Path
 
 import pytest
@@ -1730,6 +1731,39 @@ def test_a_uv_row_names_a_tool_by_its_receipt_and_spares_the_entrys_executable(
     removal = superseded.under_former_name('uv', 'oldfrob', keep='frob')
 
     assert (superseded.argv(removal) if removal else None) == command
+
+
+def test_apply_removes_a_retired_uv_tool_and_leaves_a_declared_one(
+    tmp_path: Path, fake_bin: Path, uv_tools: Path, monkeypatch: pytest.MonkeyPatch, unprivileged: Privilege
+) -> None:
+    """With nothing in its place, no entry carries a `supersedes` row, so the `retired` row is the removal."""
+    bin_dir = providers.bin_dir()
+    for tool in ('kept', 'gone'):
+        (uv_tools / tool).mkdir()
+        (uv_tools / tool / 'uv-receipt.toml').write_text(
+            f'[tool]\nrequirements = [{{ name = "{tool}" }}]\n'
+            f'entrypoints = [{{ name = "{tool}", install-path = "{bin_dir / tool}", from = "{tool}" }}]\n'
+        )
+        executable(bin_dir, tool)
+    ran: list[list[str]] = []
+
+    def uninstall(removal: superseded.Removal, _: Privilege) -> providers.Result:
+        ran.append(superseded.argv(removal))
+        shutil.rmtree(uv_tools / removal.package)
+        (bin_dir / removal.package).unlink()
+        return providers.Result(True, f'uv: removed {removal.package}', kind=Kind.APPLIED)
+
+    monkeypatch.setattr(superseded, 'uninstall', uninstall)
+    declared = {'uv_tools': {'group': [{'name': 'kept'}]}, 'retired': ['uv:gone']}
+    live = session(tmp_path, declared, {'machine': 'box', 'platform': 'linux', 'uv_tools': ['kept']})
+
+    retiring = only_change(live)
+    outcome = packages.RESOURCE.perform(live, retiring, unprivileged)
+
+    assert (retiring.item, retiring.repair, outcome.status) == ('gone', Repair.AUTOMATIC, OutcomeStatus.DONE)
+    assert ran == [['uv', 'tool', 'uninstall', 'gone']]
+    assert [path.name for path in sorted(bin_dir.iterdir())] == ['kept']
+    assert changes(live) == ()
 
 
 def test_a_removal_whose_copy_the_reinstall_already_took_is_done(fake_bin: Path, tmp_path: Path, unprivileged: Privilege) -> None:

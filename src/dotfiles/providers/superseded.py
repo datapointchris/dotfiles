@@ -1,9 +1,10 @@
-"""Removing a copy that a declared entry's `supersedes` names.
+"""Removing a copy that a declared entry's `supersedes` names, or that `packages.yml`'s `retired` list names.
 
 The removal this repo performs on a plain `apply`. The declared copy is already
 installed, and the row naming the other one is the decision to replace it, so
-nothing is left for a run to judge. Every other second copy on PATH is reported
-and left alone.
+nothing is left for a run to judge. A `retired` row is the decision to remove a
+copy with nothing in its place. Every other second copy on PATH is reported and
+left alone.
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ def placed(installer: str, binary: str) -> Removal | None:
     return Removal(installer, f'rm {paths.under_home(path, Path.home())}', binary, path=str(path))
 
 
-def under_former_name(installer: str, name: str, keep: str) -> Removal | None:
+def under_former_name(installer: str, name: str, keep: str = '') -> Removal | None:
     """The copy a row names, where one is here and removing it leaves `keep`, the entry's own executable.
 
     A `go:` or `release:` row names a file, so a row naming `keep` names the file
@@ -58,7 +59,7 @@ def under_former_name(installer: str, name: str, keep: str) -> Removal | None:
     receipt does, and uv's uninstall deletes every executable that receipt lists.
     So a receipt listing `keep` names nothing either. Asking the receipt also
     leaves alone any other program of the same name, such as one a system package
-    installs.
+    installs. A `retired` row has no entry, so it keeps nothing.
     """
     if installer in PLACED:
         return None if name == keep else placed(installer, name)

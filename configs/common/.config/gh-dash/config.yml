@@ -122,7 +122,6 @@ repoPaths:
     datapointchris/chatter: ~/code/chatter
     datapointchris/check-stock-price: ~/code/python-projects/check-stock-price
     datapointchris/chris-birch: ~/webapps/chris-birch
-    datapointchris/claude-code-metrics: ~/code/claude-code-metrics
     datapointchris/data-conversion: ~/code/python-projects/data-conversion
     datapointchris/datapointchris: ~/code/datapointchris
     datapointchris/dectl: ~/tools/dectl
