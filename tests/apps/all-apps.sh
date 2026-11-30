@@ -21,11 +21,12 @@ set -euo pipefail
 # THE MACHINE'S DECLARATION
 # ================================================================
 
-# MACHINE is read, never detected. A detector answered `linux` inside a container
-# modeling WSL, and then failed on a coordinate directory that machine never
-# deploys. It cannot answer the trust or capacity axes at all, because nothing on
-# a box knows them.
+# The machine is read from its profile, never detected. A detector answered
+# `linux` inside a container modeling WSL, and then failed on a coordinate
+# directory that machine never deploys. It cannot answer the trust or capacity
+# axes at all, because nothing on a box knows them.
 SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
+PROFILE="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/profile.yml"
 
 # A commit made where dotfiles was never deployed, such as a fix in a pod, has no machine to test.
 # A deployment always writes a pkg/ layer under $SHELL_DIR. A fix pod's image installs only
@@ -40,8 +41,9 @@ if [[ -f "$HOME/.env" ]]; then
   source "$HOME/.env"
 fi
 
-if [[ -z "${MACHINE:-}" ]]; then
-  echo "ERROR: ~/.env does not declare this machine. Run: dotfiles env apply"
+machine_name="$(sed -n 's/^machine:[[:space:]]*//p' "$PROFILE" 2>/dev/null || true)"
+if [[ -z "$machine_name" ]]; then
+  echo "ERROR: no profile at $PROFILE names this machine. Run: dotfiles profile init"
   exit 1
 fi
 
@@ -124,7 +126,7 @@ test_symlink() {
   fi
 }
 
-echo -e "${CYAN}Testing Dotfiles Installation - $MACHINE${NC}"
+echo -e "${CYAN}Testing Dotfiles Installation - $machine_name${NC}"
 echo "============================="
 echo -e "${YELLOW}Run this after install.sh and symlinks deployment${NC}"
 echo ""
