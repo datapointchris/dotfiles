@@ -144,6 +144,7 @@ RequestBundleOption = typer.Option(
     '--request-bundle',
     help='Ask a builder, through the remote, for the blocked items no staged bundle carries, and install them this run',
 )
+OfflineMeasureOption = resources.OfflineMeasureOption
 JsonOption = typer.Option(False, '--json', help='Emit machine-readable output on stdout')
 OwnerOption = typer.Option(None, '--owner', help='Only entries traceable to this GitHub owner')
 EntryOption = resources.EntryOption
@@ -200,7 +201,7 @@ def plan(
     profile: Path | None = ProfileOption,
     owner: str = OwnerOption,
     entry: list[str] = EntryOption,
-    offline: bool = OfflineOption,
+    offline: bool = OfflineMeasureOption,
     as_json: bool = JsonOption,
     refresh: bool | None = commands.refresh_flag(),
     verbose: int = VerboseOption,
@@ -282,7 +283,7 @@ def plan(
 def check(
     skip: list[str] = SkipOption,
     profile: Path | None = ProfileOption,
-    offline: bool = OfflineOption,
+    offline: bool = OfflineMeasureOption,
     as_json: bool = JsonOption,
     refresh: bool | None = commands.refresh_flag(),
     verbose: int = VerboseOption,

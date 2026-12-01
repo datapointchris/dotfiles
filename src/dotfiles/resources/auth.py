@@ -479,12 +479,9 @@ PROBES: dict[str, Probe] = {
     'bbkt': bbkt,
     'jira': jira,
 }
-"""Every tool a manifest may name in its `auth:` list, and the local probe for it.
+"""Every tool a profile may name in its `logged_in_clis:` list, and the local probe for it.
 
-Asserted against the manifests in both directions: `validate.declaration` reports
-a declared name with no probe, and `tests/resources/test_auth.py` reports a probe
-no manifest declares — which validate structurally cannot ask, because a synthetic
-tree can replace the manifests while the functions here are always the real ones.
+`validate.declaration` reports a name a profile declares with no probe here.
 """
 
 

@@ -299,6 +299,12 @@ OfflineOption = typer.Option(
     '--offline',
     help='Install what the config blocks from the staged bundle and contact no remote; with nothing blocked, reach no network',
 )
+OfflineMeasureOption = typer.Option(
+    False,
+    '--offline',
+    help='Measure what the config blocks against the staged bundle and contact no remote; with nothing blocked, reach no network',
+)
+"""`--offline` on a verb that reads, which stages and installs nothing. `main` shares it, so the wording is declared once."""
 OwnerOption = typer.Option(None, '--owner', help='Only entries traceable to this GitHub owner')
 EntryOption = typer.Option(
     None,
@@ -413,7 +419,7 @@ def packages_plan(
     source: str = SourceOption,
     owner: str = OwnerOption,
     package: list[str] = PackageOption,
-    offline: bool = OfflineOption,
+    offline: bool = OfflineMeasureOption,
     as_json: bool = JsonOption,
     refresh: bool | None = refresh_flag(RELEASES_AND_MANAGERS),
     verbose: int = VerboseOption,
@@ -454,7 +460,7 @@ def packages_plan(
 )
 def packages_check(
     profile: Path | None = ProfileOption,
-    offline: bool = OfflineOption,
+    offline: bool = OfflineMeasureOption,
     as_json: bool = JsonOption,
     refresh: bool | None = refresh_flag(RELEASES_AND_MANAGERS),
     verbose: int = VerboseOption,
@@ -677,7 +683,7 @@ toolchains_app = typer.Typer(
 def toolchains_plan(
     profile: Path | None = ProfileOption,
     entry: list[str] = EntryOption,
-    offline: bool = OfflineOption,
+    offline: bool = OfflineMeasureOption,
     as_json: bool = JsonOption,
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
@@ -700,7 +706,7 @@ def toolchains_plan(
 )
 def toolchains_check(
     profile: Path | None = ProfileOption,
-    offline: bool = OfflineOption,
+    offline: bool = OfflineMeasureOption,
     as_json: bool = JsonOption,
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
@@ -784,7 +790,7 @@ plugins_app = typer.Typer(
 )
 def plugins_plan(
     profile: Path | None = ProfileOption,
-    offline: bool = OfflineOption,
+    offline: bool = OfflineMeasureOption,
     as_json: bool = JsonOption,
     refresh: bool | None = refresh_flag(EACH_PLUGIN_REMOTE),
     verbose: int = VerboseOption,
@@ -811,7 +817,7 @@ def plugins_plan(
 )
 def plugins_check(
     profile: Path | None = ProfileOption,
-    offline: bool = OfflineOption,
+    offline: bool = OfflineMeasureOption,
     as_json: bool = JsonOption,
     refresh: bool | None = refresh_flag(EACH_PLUGIN_REMOTE),
     verbose: int = VerboseOption,
@@ -1065,7 +1071,7 @@ def system_plan(
     profile: Path | None = ProfileOption,
     source: str = SourceOption,
     entry: list[str] = EntryOption,
-    offline: bool = OfflineOption,
+    offline: bool = OfflineMeasureOption,
     as_json: bool = JsonOption,
     refresh: bool | None = refresh_flag(THE_MANAGERS),
     verbose: int = VerboseOption,
@@ -1105,7 +1111,7 @@ def system_plan(
 )
 def system_check(
     profile: Path | None = ProfileOption,
-    offline: bool = OfflineOption,
+    offline: bool = OfflineMeasureOption,
     as_json: bool = JsonOption,
     refresh: bool | None = refresh_flag(THE_MANAGERS),
     verbose: int = VerboseOption,
@@ -1223,7 +1229,7 @@ def identity_show(as_json: bool = JsonOption) -> None:
 
 auth_app = typer.Typer(
     no_args_is_help=True,
-    help='The tools declared under `auth:`, and whether each can log in',
+    help='The tools a profile names under `logged_in_clis:`, and whether each can log in',
     epilog=(
         'Examples:\n\n'
         'dotfiles auth check — tools that cannot show a credential\n\n'
@@ -1257,7 +1263,7 @@ def auth_plan(
 def auth_check(
     profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
 ) -> None:
-    """Report the tools declared under `auth:` that cannot show a credential.
+    """Report the tools named under `logged_in_clis:` that cannot show a credential.
 
     Check only, and deliberately: a login is interactive and personal — a browser
     flow, a password, a device code — so there is nothing in the repo for `apply`
@@ -1273,7 +1279,7 @@ def auth_check(
     epilog=('Examples:\n\ndotfiles auth show — did that login work\n\ndotfiles auth show --json — each tool and its verdict, for a script'),
 )
 def auth_show(profile: Path | None = ProfileOption, as_json: bool = JsonOption) -> None:
-    """List every tool this machine declares under `auth:` and what asking found.
+    """List every tool this profile names under `logged_in_clis:` and what asking found.
 
     The whole roster rather than the findings alone, which is what `check` prints.
     A tool that *is* logged in is the answer to "did that work" straight after
@@ -1289,7 +1295,7 @@ def auth_show(profile: Path | None = ProfileOption, as_json: bool = JsonOption) 
         emit_json({tool: {'verdict': str(credential.verdict), 'detail': credential.detail} for tool, credential in found.items()})
         return
     if not found:
-        emit_text(f'{session.machine_name} declares nothing under `auth:`')
+        emit_text(f'{session.machine_name} declares nothing under `logged_in_clis:`')
         return
     for tool, credential in found.items():
         color = CHANGE_COLORS[str(credential.verdict)]

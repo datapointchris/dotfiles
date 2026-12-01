@@ -425,7 +425,7 @@ def build(cls: type[Any], value: Any, where: str) -> Any:
     hints = typing.get_type_hints(cls, include_extras=True)
     fields = {field.name: field for field in dc.fields(cls)}
     prefix = f'{where}.' if where else ''
-    problems = [f'declares {prefix}{key}, which no reader consumes' for key in value if key not in fields]
+    problems = [f'declares {prefix}{key}, which no reader consumes. Known: {", ".join(fields)}' for key in value if key not in fields]
     built: dict[str, Any] = {}
     for name, field in fields.items():
         if name not in value:
