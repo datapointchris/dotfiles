@@ -39,6 +39,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from dotfiles import paths
 from dotfiles import vocabulary
@@ -510,17 +511,34 @@ class Unreadable(Refusal):
     """
 
 
-def read(path: Path) -> RunRecord:
+def payload(path: Path) -> dict[str, Any]:
+    """A record's JSON, parsed and not yet built into objects.
+
+    For a reader that needs one field of every record, such as `report show`
+    matching an id. Building each record's outcomes and timings is about a third
+    of a read, and the history is never pruned. A file that does not parse to an
+    object is Unreadable here, as it is from `read`.
+    """
     try:
-        payload = json.loads(path.read_text())
-        outcomes = [RunOutcome(**{**outcome, 'timing': Timing.from_record(outcome['timing'])}) for outcome in payload.pop('outcomes', [])]
-        issues = [Issue(**issue) for issue in payload.pop('issues', [])]
-        return RunRecord(**payload, outcomes=outcomes, issues=issues)
+        parsed = json.loads(path.read_text())
+    except ValueError as unparseable:
+        raise Unreadable(f'{path}: not a readable run record ({unparseable})') from unparseable
+    if not isinstance(parsed, dict):
+        raise Unreadable(f'{path}: not a readable run record (a JSON {type(parsed).__name__}, not an object)')
+    return parsed
+
+
+def read(path: Path) -> RunRecord:
+    fields = payload(path)
+    try:
+        outcomes = [RunOutcome(**{**outcome, 'timing': Timing.from_record(outcome['timing'])}) for outcome in fields.pop('outcomes', [])]
+        issues = [Issue(**issue) for issue in fields.pop('issues', [])]
+        return RunRecord(**fields, outcomes=outcomes, issues=issues)
     except (ValueError, TypeError, KeyError) as unparseable:
-        # Not `JSONDecodeError` alone. A record from a schema this build does not
-        # know reaches the constructor as a keyword it will not take, which is the
-        # same answer — this file is not a record this reader can open — arriving
-        # as a TypeError instead.
+        # JSON that parses can still fail to build. A record from a schema this
+        # build does not know reaches the constructor as a keyword it will not
+        # take, which is the same answer as a truncated file — this is not a
+        # record this reader can open — arriving as a TypeError instead.
         raise Unreadable(f'{path}: not a readable run record ({unparseable})') from unparseable
 
 

@@ -232,6 +232,15 @@ def listed(path: Path) -> dict[str, object]:
     }
 
 
+def identified(path: Path) -> str:
+    """The id a record carries, or '' for a file that will not parse, named on stderr as `readable` names it."""
+    try:
+        return str(runs.payload(path).get('id', ''))
+    except runs.Unreadable as unreadable:
+        warn(str(unreadable))
+        return ''
+
+
 def find(identifier: str | None) -> Path:
     """Resolve a run id to its record, or the newest run when none is given."""
     if identifier is None:
@@ -245,8 +254,10 @@ def find(identifier: str | None) -> Path:
         # The id every rendering leads with is the record's, and it appears nowhere
         # in the filename the stem match reads — so the one identifier a reader has
         # in front of them was the only one that did not resolve. Second, because
-        # this reads every record and the stem match reads none.
-        matches = [path for path, record in readable(runs.list_runs()) if record.id.startswith(identifier)]
+        # this reads every record and the stem match reads none. Matched on the
+        # parsed payload, because building every record's outcomes to compare one
+        # field is about a third of the cost, and only the match is rendered.
+        matches = [path for path in runs.list_runs() if identified(path).startswith(identifier)]
     if not matches:
         raise typer.BadParameter(f'no run matching {identifier!r}')
     if len(matches) > 1:
@@ -696,14 +707,18 @@ def stats(as_json: bool = JsonOption) -> None:
     which no single run can say — which is why `stats` is its own verb rather
     than a flag on `show`.
     """
-    # Folded while reading, since the history is never pruned; only applies are kept.
+    # One pass, and no record outlives it. The history is never pruned, so the
+    # durations are folded here while `never_converged` keeps what it needs of
+    # each apply, and the records themselves are dropped as they are read.
     durations: defaultdict[str, list[float]] = defaultdict(list)
-    applies: list[runs.RunRecord] = []
-    for _, record in readable(runs.list_runs()):
-        for outcome in record.outcomes:
-            durations[outcome.address].append(outcome.timing.duration_seconds)
-        if record.verb == 'apply':
-            applies.append(record)
+
+    def timed() -> Iterator[runs.RunRecord]:
+        for _, record in readable(runs.list_runs()):
+            for outcome in record.outcomes:
+                durations[outcome.address].append(outcome.timing.duration_seconds)
+            yield record
+
+    unconverged = never_converged(timed())
 
     if not durations:
         error('no runs recorded yet')
@@ -718,8 +733,6 @@ def stats(as_json: bool = JsonOption) -> None:
         }
         for address, seconds in sorted(durations.items(), key=lambda item: -sum(item[1]))
     }
-
-    unconverged = never_converged(applies)
 
     if as_json:
         emit_json({'durations': summary, 'unconverged': [dc.asdict(entry) for entry in unconverged]})
@@ -764,7 +777,7 @@ class Unconverged:
     applies: int
 
 
-def never_converged(records: list[runs.RunRecord]) -> list[Unconverged]:
+def never_converged(records: Iterable[runs.RunRecord]) -> list[Unconverged]:
     """Items an apply acts on every time, which no amount of applying settles.
 
     The failure mode this exists to name: `brew install pkg-config` succeeds,
@@ -790,27 +803,34 @@ def never_converged(records: list[runs.RunRecord]) -> list[Unconverged]:
     item fine, which reported two long-fixed faults as current: the App Store
     rename and the awscli branch both showed six-deep streaks made entirely of
     history.
+
+    Each apply is kept only as its start and the addresses it acted on, and the
+    record is dropped as it is read. `report stats` streams the whole unpruned
+    history through here, so holding the records would grow with every run ever
+    written.
     """
-    applies = [record for record in records if record.verb == 'apply']
-    by_machine: defaultdict[str, list[runs.RunRecord]] = defaultdict(list)
-    for record in applies:
+    by_machine: defaultdict[str, list[tuple[str, frozenset[str]]]] = defaultdict(list)
+    for record in records:
+        if record.verb != 'apply':
+            continue
         # By box, not by machine name. Keyed on that name, the applies of two
         # boxes sharing one interleaved into a single history, so either of them
         # leaving an item alone ended the other's streak and a real fault on one
         # read as settled.
-        by_machine[record.box].append(record)
+        #
+        # `DONE` alone, not `resources.ACTED`: `SKIPPED` means another change in
+        # the same batch had already repaired it, so nothing was written and no
+        # churn happened. Through the enum, because two modules spelling one
+        # literal drift apart with nothing failing.
+        acted = frozenset(outcome.address for outcome in record.outcomes if outcome.action == str(OutcomeStatus.DONE))
+        by_machine[record.box].append((record.started_at, acted))
 
     found: list[Unconverged] = []
     for machine, history in by_machine.items():
-        ordered = sorted(history, key=lambda record: record.started_at, reverse=True)
+        ordered = sorted(history, key=lambda applied: applied[0], reverse=True)
         streaks: dict[str, int] = {}
-        alive: set[str] | None = None
-        for record in ordered:
-            # `DONE` alone, not `resources.ACTED`: `SKIPPED` means another change in
-            # the same batch had already repaired it, so nothing was written and no
-            # churn happened. Through the enum, because two modules spelling one
-            # literal drift apart with nothing failing.
-            acted = {outcome.address for outcome in record.outcomes if outcome.action == str(OutcomeStatus.DONE)}
+        alive: frozenset[str] | None = None
+        for _, acted in ordered:
             # The newest apply seeds the set: an item it left alone converged
             # there, whatever it did before, and this names what is wrong *now*.
             alive = acted if alive is None else alive & acted
