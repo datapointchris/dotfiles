@@ -16,6 +16,7 @@ import os
 import platform
 import shutil
 import sys
+import textwrap
 from collections import Counter
 from enum import Enum
 from pathlib import Path
@@ -265,6 +266,33 @@ def truncated_description(description: str) -> str:
     terminal width that absence is true for a reason nobody chose.
     """
     return description[:DESCRIPTION_COLUMN]
+
+
+DESCRIPTION_FLOOR = 20
+"""The fewest columns a plain listing's description wraps into beside the names.
+A terminal leaving less puts each description under its name instead."""
+
+DESCRIPTION_UNDER = '  '
+"""What a description printed under its name is indented by."""
+
+
+def listed_rows(name: str, description: str, name_width: int, width: int) -> list[str]:
+    """The lines a plain listing prints for one package, on a terminal `width` columns wide.
+
+    A description left to the terminal wraps back to column 0, under the names, so
+    the list stops reading as two columns. It wraps inside its own column instead.
+    Words stay whole, because a URL or a package name broken across lines is not
+    the one declared.
+    """
+    column = name_width + 1
+
+    def wrapped(room: int) -> list[str]:
+        return textwrap.wrap(description, max(room, 1), break_long_words=False, break_on_hyphens=False)
+
+    if width - column >= DESCRIPTION_FLOOR:
+        first, *rest = wrapped(width - column) or ['']
+        return [f'{name:<{name_width}} {first}'.rstrip(), *(f'{"":<{column}}{line}' for line in rest)]
+    return [name, *(f'{DESCRIPTION_UNDER}{line}' for line in wrapped(width - len(DESCRIPTION_UNDER)))]
 
 
 def calculate_column_widths(items: list[dict[str, Any]], fields: list[str], max_widths: dict[str, int] | None = None) -> dict[str, int]:
@@ -597,8 +625,10 @@ def cmd_list(args: argparse.Namespace, data: dict[str, Any]) -> None:
             desc = truncated_description(pkg['description'])
             print(f'{pkg["name"]:<{widths["name"]}} {pkg["section"]:<{widths["section"]}} {desc:<{DESCRIPTION_COLUMN}} {tags_str}')
     else:
+        width = shutil.get_terminal_size().columns
         for pkg in results:
-            print(f'{pkg["name"]:<{widths["name"]}} {pkg["description"]}')
+            for line in listed_rows(pkg['name'], pkg['description'], widths['name'], width):
+                print(line)
 
 
 def iter_section_entries(data: dict[str, Any], section: str):

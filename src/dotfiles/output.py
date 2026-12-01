@@ -14,11 +14,13 @@ is a `--json` one.
 from __future__ import annotations
 
 import json
+import re
 from enum import StrEnum
 from itertools import chain
 from typing import TYPE_CHECKING
 from typing import Any
 
+from rich.cells import cell_len
 from rich.console import Console
 from rich.control import Control
 from rich.segment import ControlType
@@ -627,6 +629,9 @@ def render_advice(line: str, width: int = SUBJECT_COLUMN) -> None:
 DETAIL_FLOOR = 20
 """The fewest columns a detail wraps into, where a long subject leaves less."""
 
+WIDE_WORD_COLUMN = len(EVIDENCE_INDENT) + VERDICT_COLUMN + 1
+"""Where a word too wide for the detail column hangs: under the subject, still inside the row."""
+
 
 def hang(lead: Text, detail: Text) -> None:
     """Print `lead`, then `detail` wrapped to the terminal inside the column it starts in.
@@ -634,12 +639,53 @@ def hang(lead: Text, detail: Text) -> None:
     A long path left to the terminal wraps back to column 0 and lands under the
     verdict and subject columns, so a list of rows stops reading as columns. Each
     continuation is padded to where the detail began instead.
+
+    Words are kept whole. A word wider than the detail column, nearly always a
+    path, takes a line of its own at `WIDE_WORD_COLUMN`, where the terminal has
+    room for it. A path cut mid-name is a different path once copied out of the
+    terminal. Only a word too wide even there is cut.
     """
     column = lead.cell_len
     room = max(err_console.width - column, DETAIL_FLOOR)
-    for index, wrapped in enumerate(detail.wrap(err_console, room)):
-        wrapped.rstrip()
-        err_console.print(Text.assemble(lead if index == 0 else ' ' * column, wrapped), soft_wrap=True, highlight=False)
+    lines: list[tuple[int, Text]] = []
+    for piece, wide in pieces(detail, room):
+        if wide:
+            indent = min(column, WIDE_WORD_COLUMN)
+            lines.extend((indent, line) for line in piece.wrap(err_console, max(err_console.width - indent, DETAIL_FLOOR)))
+        else:
+            lines.extend((column, line) for line in piece.wrap(err_console, room))
+    beside = bool(lines) and lines[0][0] == column
+    if not beside:
+        head = lead.copy()
+        head.rstrip()
+        err_console.print(head, soft_wrap=True, highlight=False)
+    for index, (indent, line) in enumerate(lines):
+        line.rstrip()
+        err_console.print(Text.assemble(lead if beside and index == 0 else ' ' * indent, line), soft_wrap=True, highlight=False)
+
+
+def pieces(detail: Text, room: int) -> list[tuple[Text, bool]]:
+    """`detail` split around each word wider than `room`, each part marked wide or not.
+
+    The parts between wide words have whitespace trimmed from both ends, and an
+    empty one is left out, so each part starts a line of its own.
+    """
+    parts: list[tuple[Text, bool]] = []
+    start = 0
+
+    def between(end: int) -> None:
+        text = detail.plain[start:end]
+        left, right = start + len(text) - len(text.lstrip()), start + len(text.rstrip())
+        if left < right:
+            parts.append((detail[left:right], False))
+
+    for word in re.finditer(r'\S+', detail.plain):
+        if cell_len(word.group()) > room:
+            between(word.start())
+            parts.append((detail[word.start() : word.end()], True))
+            start = word.end()
+    between(len(detail.plain))
+    return parts
 
 
 def render_note(text: str) -> None:

@@ -287,7 +287,9 @@ def test_a_verbose_listing_truncates_the_description_a_plain_one_prints_whole(de
 
     assert declaration.truncated_description(LONG_DESCRIPTION) == LONG_DESCRIPTION[: declaration.DESCRIPTION_COLUMN]
     assert len(declaration.truncated_description(LONG_DESCRIPTION)) < len(LONG_DESCRIPTION), 'the fixture has to be long enough to cut'
-    assert LONG_DESCRIPTION in plain
+    # Whitespace collapsed: the plain description wraps inside its column at the
+    # terminal's width, and the assertion is about the words rather than where it breaks.
+    assert LONG_DESCRIPTION in ' '.join(plain.split())
     assert declaration.truncated_description(LONG_DESCRIPTION) in verbose
     assert {name for name in NAMES if name in verbose} == NAMES
 

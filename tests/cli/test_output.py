@@ -21,6 +21,7 @@ import json
 
 import pytest
 from rich.console import Console
+from rich.text import Text
 
 from dotfiles import declaration
 from dotfiles import logging
@@ -168,6 +169,16 @@ def test_a_backslash_in_an_observed_value_is_printed_once(capsys: pytest.Capture
     # Whitespace collapsed: the detail wraps inside its column at the terminal's
     # width, and the assertion is about the value rather than where it breaks.
     assert r"'/mnt/c/Program\ Files/Git/gcm.exe'" in ' '.join(capsys.readouterr().err.split())
+
+
+def test_a_path_wider_than_the_detail_column_is_kept_whole_as_a_part_of_its_own() -> None:
+    """A path cut mid-name is a different path once copied out of the terminal, so
+    the word that cannot fit is handed to the renderer whole rather than folded."""
+    path = '/etc/systemd/user/app-com.mitchellh.ghostty.service.d/'
+
+    parts = output.pieces(Text(f'the drop-in {path} holds no file'), room=35)
+
+    assert [(part.plain, wide) for part, wide in parts] == [('the drop-in', False), (path, True), ('holds no file', False)]
 
 
 def test_a_control_character_still_renders_escaped() -> None:
