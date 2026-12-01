@@ -54,6 +54,7 @@ uv_tools:
   - ruff
   - mypy
   - basedpyright
+  - check-jsonschema
   - codespell
   - sqlfluff
   - djlint

@@ -1689,6 +1689,9 @@ uv_tools:
     - name: basedpyright
       description: Type checker (Pyright fork with better defaults)
 
+    - name: check-jsonschema
+      description: Validate JSON and YAML files against a JSON Schema
+
   # Code Quality
   code_quality:
     - name: codespell
