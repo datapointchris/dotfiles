@@ -5,7 +5,7 @@ Only a test that executes the mutated line can kill the mutant, so that set is t
 renamed test onward.
 
 **A line no test executes is answered without running anything.** An empty context set is UNREACHED, which is strictly worse than a
-survivor and costs nothing to find: `report._send` had zero executed statements, so the whole function comes back in the time it
+survivor and costs nothing to find. A send function with zero executed statements comes back whole in the time it
 takes to read a JSON file.
 
 **Import-time lines get the file's union.** A module constant runs while pytest is collecting, so coverage files it under the empty

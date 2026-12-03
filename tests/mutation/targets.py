@@ -18,7 +18,7 @@ THRESHOLD = 0.60
 """The mutation score a default run has to clear, over logic mutants only.
 
 A floor rather than a target. It sits below what the measured targets reach, so an ordinary refactor does not fail the run, and far
-enough below that a function losing its assertions entirely — the `report._send` shape, whose whole body comes back UNREACHED —
+enough below that a function losing its assertions entirely — a function whose whole body comes back UNREACHED —
 takes the number under it. Raise it when the measured score has been comfortably above the new value for a while; never lower it to
 make a run pass.
 """

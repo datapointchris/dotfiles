@@ -7,8 +7,8 @@ integer, a string with a marker appended — runs only the tests that execute th
 line, and counts the bugs nobody noticed. A survivor is a line the suite executes
 and no test constrains.
 
-It exists because `dotfiles report upload` shipped broken while the suite held
-3468 tests at 87.77% coverage. `report._send` had zero executed statements and a
+It exists because a run-record upload command shipped broken while the suite held
+3468 tests at 87.77% coverage. Its send function had zero executed statements. A
 file named for the verb held four tests, all of them exercising one
 pure leaf helper. Coverage cannot see that, and a mutation run would have
 answered it in seconds without planting anything: with no test executing a line

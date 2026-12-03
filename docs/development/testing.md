@@ -52,10 +52,10 @@ saying the same thing once.
 
 ## Coverage says a line ran; the mutation harness says whether anything asserted on it
 
-`dotfiles report upload` shipped selecting run records by the wrong identifier
-while the suite held 3468 tests at 87.77% line coverage. `report._send` had zero
-executed statements and a file named for the verb held four tests, every one of
-them exercising a pure leaf helper. Coverage cannot report that, because a
+A run-record upload command shipped selecting records by the wrong identifier
+while the suite held 3468 tests at 87.77% line coverage. Its send function had
+zero executed statements. The verb's own test file held four tests, and every one
+of them exercised a pure leaf helper. Coverage cannot report that, because a
 module counts covered the moment it is imported.
 
 `tests/mutation/` answers the question coverage cannot. It plants one bug at a
