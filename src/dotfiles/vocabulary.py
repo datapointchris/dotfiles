@@ -40,14 +40,6 @@ Terraform-shaped trio rather than three unrelated words.
 Named apart from the rest of `CORE_VERBS` because each leaves a run record.
 """
 
-RECORDED_VERBS = (*RECONCILE_VERBS, 'build')
-"""Every verb a run record is filed under: the three that measure a machine, and
-`build`, a bundle `bundle serve` built for another machine.
-
-A filename carries one of these and nothing else does: `runs.names_a_run` is what
-decides whether a `.json` in a directory every machine writes to is a record at all.
-"""
-
 CORE_VERBS = (*RECONCILE_VERBS, 'list', 'show', 'search')
 """The vocabulary proper: what a resource does, spelled the same way everywhere."""
 

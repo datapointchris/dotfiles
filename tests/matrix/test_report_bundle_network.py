@@ -29,7 +29,6 @@ import pytest
 from dotfiles import coordinates as axes
 from dotfiles import create_bundle
 from dotfiles import network
-from dotfiles import paths
 from dotfiles import runs
 from dotfiles.commands import network as network_command
 from dotfiles.vocabulary import ExitCode
@@ -80,25 +79,15 @@ def record(
 
 
 def three_runs(sandbox: Sandbox) -> None:
-    """Two boxes, three verbs, three days. The store every filter row reads."""
-    record(sandbox, identifier='aaaaaaaaaaaa', verb='plan', host='box', when='20260101T000000Z')
-    record(sandbox, identifier='bbbbbbbbbbbb', verb='apply', host='peer', when='20260102T000000Z')
-    record(sandbox, identifier='cccccccccccc', verb='check', host='box', when='20260103T000000Z')
+    """Three verbs on three days. The store every filter row reads."""
+    record(sandbox, identifier='aaaaaaaaaaaa', verb='plan', when='20260101T000000Z')
+    record(sandbox, identifier='bbbbbbbbbbbb', verb='apply', when='20260102T000000Z')
+    record(sandbox, identifier='cccccccccccc', verb='check', when='20260103T000000Z')
 
 
 BOX_PLAN = '20260101T000000Z-box-plan'
-PEER_APPLY = '20260102T000000Z-peer-apply'
+BOX_APPLY = '20260102T000000Z-box-apply'
 BOX_CHECK = '20260103T000000Z-box-check'
-
-
-def unlink_the_latest_link(sandbox: Sandbox) -> None:
-    """Drop the pointer `runs.write` maintains, so `latest` falls back to the newest.
-
-    A real state: only the box that writes a record writes the link, so a machine
-    that has only downloaded records has records and no link.
-    """
-    link = sandbox.runs.parent / paths.LATEST_RUN.name
-    link.unlink(missing_ok=True)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -151,32 +140,8 @@ def test_an_empty_store_still_puts_a_document_on_stdout(cli: Callable[..., Invoc
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_two_boxes_sharing_a_manifest_are_two_rows_by_host(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """The listing carries the box as well as the manifest, so a consumer counting
-    machines counts boxes.
-
-    Two boxes both declare `macos-personal-workstation`, so `machine` is the
-    same string on both and a fold over it reports one machine where two wrote
-    runs. The filenames were keyed on the host to make that collision unreachable,
-    and a key that reaches only the filename is half a mechanism — the reader has
-    to have something to match on.
-    """
-    record(sandbox, identifier='aaaaaaaaaaaa', host='box', when='20260101T000000Z')
-    record(sandbox, identifier='bbbbbbbbbbbb', host='peer', when='20260102T000000Z')
-
-    ran = cli('report', 'list', '--json')
-
-    assert {row['machine'] for row in ran.document} == {sandbox.machine}
-    assert [row['host'] for row in ran.document] == ['peer', 'box']
-
-
 def test_a_record_written_before_the_host_field_is_listed_under_its_manifest(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """Pre-schema-3 records carry no host, and the manifest answers for them.
-
-    An empty string would pool every box's whole early history into one nameless
-    bucket, which is a worse answer than the manifest — that one is right for the
-    boxes that do not share it and no more wrong than it ever was for a twin pair.
-    """
+    """Pre-schema-3 records carry no host, and the manifest answers for them."""
     written = record(sandbox, identifier='aaaaaaaaaaaa', host='box', when='20260101T000000Z')
     payload = json.loads(written.read_text())
     payload['host'] = ''
@@ -190,9 +155,8 @@ def test_a_record_written_before_the_host_field_is_listed_under_its_manifest(san
 def test_a_record_that_will_not_parse_names_no_host_rather_than_guessing_one(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """The row survives and its unknown fields stay empty, `host` among them.
 
-    The filename's middle is the host from schema 3 on and the manifest before it,
-    and nothing in a file that will not open says which — so reading it back out of
-    the name would put a manifest in a column a consumer folds boxes on.
+    The filename's middle is the host from schema 3 on and the manifest before it.
+    Nothing in a file that will not open says which, so the name is not read back.
     """
     corrupt_store(sandbox)
 
@@ -210,40 +174,30 @@ def test_a_record_that_will_not_parse_names_no_host_rather_than_guessing_one(san
 @pytest.mark.parametrize(
     ('flags', 'expected'),
     [
-        ((), [BOX_CHECK, PEER_APPLY, BOX_PLAN]),
-        (('--machine', 'box'), [BOX_CHECK, BOX_PLAN]),
-        (('--machine', 'peer'), [PEER_APPLY]),
-        (('--machine', 'nosuch'), []),
-        (('--verb', 'apply'), [PEER_APPLY]),
+        ((), [BOX_CHECK, BOX_APPLY, BOX_PLAN]),
+        (('--verb', 'apply'), [BOX_APPLY]),
         (('--verb', 'plan'), [BOX_PLAN]),
         (('--verb', 'nosuch'), []),
-        (('--limit', '2'), [BOX_CHECK, PEER_APPLY]),
+        (('--limit', '2'), [BOX_CHECK, BOX_APPLY]),
         (('--limit', '1'), [BOX_CHECK]),
-        (('--limit', '9'), [BOX_CHECK, PEER_APPLY, BOX_PLAN]),
-        (('--machine', 'box', '--verb', 'plan'), [BOX_PLAN]),
-        (('--machine', 'box', '--verb', 'apply'), []),
+        (('--limit', '9'), [BOX_CHECK, BOX_APPLY, BOX_PLAN]),
+        (('--verb', 'plan', '--limit', '1'), [BOX_PLAN]),
     ],
     ids=[
         'unfiltered',
-        'machine-box',
-        'machine-peer',
-        'machine-absent',
         'verb-apply',
         'verb-plan',
         'verb-absent',
         'limit-under',
         'limit-one',
         'limit-over',
-        'machine-and-verb',
-        'machine-and-verb-disjoint',
+        'verb-then-limit',
     ],
 )
 def test_the_listing_filters_narrow_by_what_the_filename_carries(
     flags: tuple[str, ...], expected: list[str], sandbox: Sandbox, cli: Callable[..., Invocation]
 ) -> None:
-    """Newest first, and read off the names rather than the records — which is why
-    `--machine` matches the *host* a record was written on and not the manifest
-    two boxes share."""
+    """Newest first, and read off the names rather than the records."""
     three_runs(sandbox)
 
     ran = cli('report', 'list', *flags, '--json')
@@ -343,32 +297,17 @@ def test_an_install_that_left_the_item_absent_is_named_in_the_listing(sandbox: S
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_latest_follows_this_box_link_rather_than_the_newest_record(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """`runs/` can hold other boxes' records, so the newest record in it is
-    whichever machine ran most recently. The link is what makes `latest` a
-    statement about this box — asserted by writing the older record last, which is
-    what a Mac's record copied in looks like from here."""
-    record(sandbox, identifier='newerbyname1', verb='plan', when='20260202T000000Z')
-    record(sandbox, identifier='writtenlast1', verb='check', when='20260101T000000Z')
+def test_latest_skips_a_bundle_build(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+    """A build measured the box that asked for the bundle, so on a builder
+    `report latest` still answers with this box's own newest run."""
+    record(sandbox, identifier='ownrun000001', verb='check', when='20260101T000000Z')
+    record(sandbox, identifier='bundlebuild1', verb='build', when='20260202T000000Z')
 
     listed = cli('report', 'list', '--json')
     latest = cli('report', 'latest')
 
-    assert listed.document[0]['run'] == '20260202T000000Z-box-plan'
-    assert latest.stdout.startswith('writtenlast1')
-
-
-def test_latest_falls_back_to_the_newest_record_when_the_link_is_gone(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """Only the box that writes a record writes the link, so a machine that has only
-    downloaded records has records and no pointer. Answering approximately beats
-    answering nothing."""
-    record(sandbox, identifier='newerbyname1', verb='plan', when='20260202T000000Z')
-    record(sandbox, identifier='writtenlast1', verb='check', when='20260101T000000Z')
-    unlink_the_latest_link(sandbox)
-
-    ran = cli('report', 'latest')
-
-    assert ran.stdout.startswith('newerbyname1')
+    assert listed.document[0]['run'] == '20260202T000000Z-box-build'
+    assert latest.stdout.startswith('ownrun000001')
 
 
 @pytest.mark.parametrize(
@@ -500,7 +439,7 @@ def test_an_item_every_apply_acts_on_is_called_unconverged_at_three(applies: int
 
     ran = cli('report', 'stats', '--json')
 
-    expected = [{'address': 'packages:pkg-config', 'machine': 'box', 'applies': applies}] if applies >= 3 else []
+    expected = [{'address': 'packages:pkg-config', 'applies': applies}] if applies >= 3 else []
     assert ran.document['unconverged'] == expected
 
 
@@ -516,19 +455,6 @@ def test_a_streak_ends_at_the_run_that_left_the_item_alone(sandbox: Sandbox, cli
     ran = cli('report', 'stats', '--json')
 
     assert ran.document['unconverged'] == []
-
-
-def test_a_streak_is_counted_per_box_rather_than_per_manifest(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """Two boxes share a manifest. Keyed on it, either of them leaving an item
-    alone ended the other's streak and a real fault on one read as settled."""
-    for day in range(3):
-        record(sandbox, identifier=f'aaaaaaaaaa{day:02d}', host='peer', when=f'2026010{day + 1}T000000Z', done=('packages:pkg-config',))
-        record(sandbox, identifier=f'bbbbbbbbbb{day:02d}', host='box', when=f'2026010{day + 1}T000100Z', done=('symlinks',))
-
-    ran = cli('report', 'stats', '--json')
-
-    found = [(entry['address'], entry['machine']) for entry in ran.document['unconverged']]
-    assert found == [('packages:pkg-config', 'peer'), ('symlinks', 'box')]
 
 
 @pytest.mark.parametrize('verb', ['plan', 'check'], ids=['plan', 'check'])
@@ -549,12 +475,10 @@ def test_only_an_apply_can_contribute_to_a_streak(verb: str, sandbox: Sandbox, c
 
 
 def corrupt_store(sandbox: Sandbox) -> None:
-    """One readable record and one truncated one, with the link out of the way.
+    """One readable record and one truncated one, newer, so `latest` selects the truncated one.
 
     Zero bytes is what an interrupted or out-of-space `write_text` leaves, and
-    `sinks.keep` catches the OSError so the run itself reports nothing. The link is
-    removed so the corrupt record is the one `latest` selects, which is the state a
-    machine that has only downloaded records is already in.
+    `sinks.keep` catches the OSError so the run itself reports nothing.
 
     The readable record carries an outcome so that it has something to contribute
     to every verb below. Without one it contributes no duration, and `stats` then
@@ -563,7 +487,6 @@ def corrupt_store(sandbox: Sandbox) -> None:
     """
     record(sandbox, identifier='aaaaaaaaaaaa', verb='plan', when='20260101T000000Z', done=('packages:ruff',))
     (sandbox.runs / '20260103T000000Z-box-check.json').write_text('')
-    unlink_the_latest_link(sandbox)
 
 
 @pytest.mark.parametrize(
@@ -638,23 +561,6 @@ def test_the_listing_reports_the_runs_it_can_read(sandbox: Sandbox, cli: Callabl
     ran = cli('report', 'list')
 
     assert '20260101T000000Z-box-plan' in ran.stdout
-
-
-def test_the_machine_filter_ignores_a_file_it_cannot_name(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """Any `.json` in `runs/` that is not named like a run is simply not a match.
-
-    The unfiltered listing tolerates it and so does `--verb`, which uses `rsplit`
-    and cannot raise. Only `--machine` indexed into a split that may have one
-    element. A filter's job is to decide whether a row matches, and a row it cannot
-    parse does not match — raising `IndexError` out of the CLI is the one answer
-    that is neither.
-    """
-    record(sandbox, identifier='aaaaaaaaaaaa', verb='plan', when='20260101T000000Z')
-    (sandbox.runs / 'notes.json').write_text('{}')
-
-    ran = cli('report', 'list', '--machine', 'box', '--json')
-
-    assert [row['run'] for row in ran.document] == ['20260101T000000Z-box-plan']
 
 
 # ─────────────────────────────────────────────────────────────────────────────

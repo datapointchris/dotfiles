@@ -19,23 +19,15 @@ from dotfiles.resources import OutcomeStatus
 from dotfiles.resources import Verdict
 
 HOST = 'thisbox'
-"""Who the box running the suite claims to be, so `latest-<host>` is a fixed name.
-
-Answered rather than read, because `latest` narrows to the machine asking and the
-records here are written by four different ones. Left to the real hostname, the
-link these tests assert on would be named after whichever desk or runner is
-executing them.
-"""
+"""Who the box running the suite claims to be, so no desk's real hostname reaches a path here."""
 
 
 @pytest.fixture
 def runs_dir(tmp_path, monkeypatch):
     """The directory `$XDG_STATE_HOME` puts records in, so `paths` and the fixture agree.
 
-    `runs.write` takes the link's directory from the records directory and its
-    name from `paths.LATEST_RUN`, and `runs.latest()` with no argument reads
-    `paths.RUNS_DIR`. A fixture that invented a path would leave those three
-    answering about two different places.
+    `runs.latest()` with no argument reads `paths.RUNS_DIR`. A fixture that
+    invented a path would leave it answering about another place.
     """
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
     derivations.rerun(monkeypatch, hostname=HOST)
@@ -223,41 +215,13 @@ class TestListing:
         listed = runs.list_runs(runs_dir)
         assert [path.stem.split('-')[0] for path in listed] == ['20260803T000000Z', '20260802T000000Z', '20260801T000000Z']
 
-    def test_two_boxes_sharing_a_manifest_are_separate_runs(self, runs_dir):
-        """Two boxes both declare `macos-personal-workstation`. Keyed on the
-        manifest their records were one indistinguishable stream — the reason
-        "check the reports for both of them" could not be answered at all."""
-        runs.write(a_run(host='box-a'), runs_dir)
-        older = a_run(host='box-b')
-        older.started_at = '2026-08-01T00:00:00Z'
-        runs.write(older, runs_dir)
-
-        assert [runs.read(path).box for path in runs.list_runs(runs_dir, machine='box-a')] == ['box-a']
-        assert [runs.read(path).box for path in runs.list_runs(runs_dir, machine='box-b')] == ['box-b']
-        assert {runs.read(path).box for path in runs.list_runs(runs_dir)} == {'box-a', 'box-b'}
-
     def test_a_record_written_before_the_host_field_still_names_its_machine(self, runs_dir):
-        """Every reader takes `box`, not `host`: a bare `host` would pool the whole
-        pre-schema-3 history of every box into one nameless bucket."""
+        """A pre-schema-3 record carries no host, so `box` falls back to the manifest."""
         record = a_run()
         record.host = ''
         written = runs.write(record, runs_dir)
 
         assert runs.read(written).box == 'macos-personal-workstation'
-
-    def test_a_machine_whose_name_contains_hyphens_still_filters(self, runs_dir):
-        """Asserting which record comes back rather than how many. One record per
-        machine makes a count of 1 the answer for the filter and for its exact
-        inverse, so `==` could become `!=` in `list_runs` with this still green."""
-        runs.write(a_run(machine='macos-personal-workstation'), runs_dir)
-        record = a_run(machine='linux-lxc-server')
-        record.started_at = '2026-08-01T00:00:00Z'
-        runs.write(record, runs_dir)
-
-        assert [runs.read(path).box for path in runs.list_runs(runs_dir, machine='linux-lxc-server')] == ['linux-lxc-server']
-        assert [runs.read(path).box for path in runs.list_runs(runs_dir, machine='macos-personal-workstation')] == [
-            'macos-personal-workstation'
-        ]
 
     def test_filtering_by_verb(self, runs_dir):
         runs.write(a_run(verb='apply'), runs_dir)
@@ -267,114 +231,10 @@ class TestListing:
 
         assert [runs.read(path).verb for path in runs.list_runs(runs_dir, verb='check')] == ['check']
 
-    def test_latest_points_at_the_newest_record(self, runs_dir, monkeypatch):
-        """Both halves are per-machine, because `runs/` can hold a peer's records: the
-        link carries the name in it, and the lookup narrows to the machine asking."""
-        derivations.rerun(monkeypatch, hostname='macos-personal-workstation')
+    def test_latest_is_the_newest_record(self, runs_dir):
         older = a_run()
         older.started_at = '2026-08-01T00:00:00Z'
         runs.write(older, runs_dir)
         newest = runs.write(a_run(), runs_dir)
 
-        link = runs_dir.parent / 'latest-macos-personal-workstation'
-        assert link.is_symlink()
-        assert link.resolve() == newest.resolve()
-        assert runs.latest(runs_dir) == newest
-
-    def test_latest_is_this_boxs_run_and_not_the_fleets_newest(self, runs_dir, monkeypatch):
-        """The directory is shared, so the newest record in it is whichever box ran
-        most recently. Narrowing on the record's machine does not fix that either:
-        it names the manifest, and two boxes declare the same one — so the answer
-        is the per-host link, which is written here and deliberately not synced.
-        """
-        mine = a_run()
-        mine.started_at = '2026-08-01T00:00:00Z'
-        written = runs.write(mine, runs_dir)
-
-        # Another machine's record, newer, written without touching this box's link.
-        theirs = a_run(machine='macos-personal-workstation')
-        (runs_dir / f'{runs.record_filename(theirs)}.json').write_text('{}')
-
-        assert runs.latest(runs_dir) == written
-
-    def test_latest_falls_back_to_the_newest_record_when_the_link_is_absent(self, runs_dir, monkeypatch):
-        """A machine that has never run under this scheme still has records, and
-        answering nothing there is worse than answering approximately."""
-        written = runs.write(a_run(), runs_dir)
-        (runs_dir.parent / 'latest-thisbox').unlink()
-
-        assert runs.latest(runs_dir) == written
-
-    def test_the_link_is_read_from_where_it_was_written(self, runs_dir, monkeypatch):
-        """Read and write have to derive the link from the same root.
-
-        `write` took it from the records directory while `latest` took it from
-        `STATE_HOME`, which agree only because `RUNS_DIR` happens to sit directly
-        under it. Anything pointed elsewhere — every test using a tmp directory,
-        and `report latest` with it — wrote the link to one place and resolved a
-        *real* one from the other, so a rendered record came from the live machine
-        rather than the directory it was handed.
-        """
-        written = runs.write(a_run(), runs_dir)
-
-        assert runs.latest() == written, 'the default read has to find the link the write left'
-        assert runs.latest(runs_dir) == written
-
-
-class TestForeignFilesInTheRunsDirectory:
-    """What lands beside a record is not this repo's to enumerate. Every listing answers about the names this module
-    writes, not about everything that globs.
-    """
-
-    def test_a_sync_conflict_copy_is_not_a_run(self, runs_dir):
-        """The shape a losing write is set aside as when two boxes write one path,
-        which one machine's `status-<box>.json` took ten of. The device id lands
-        where the verb was, so a name that looks like a record all the way to the last token is
-        not one.
-        """
-        written = runs.write(a_run(verb='check'), runs_dir)
-        conflict = runs_dir / f'{written.stem}.sync-conflict-20260816-055721-AAAAAAA.json'
-        conflict.write_text(written.read_text())
-
-        assert runs.list_runs(runs_dir) == [written]
-        assert runs.machine_of(conflict.stem) == ''
-
-    def test_a_record_that_will_not_parse_is_still_listed(self, runs_dir):
-        """A truncated write leaves a valid name and a broken body, and `report
-        list` renders that as `unreadable` rather than omitting it. The predicate
-        answers about the name, so it must not take this one out."""
-        written = runs.write(a_run(verb='check'), runs_dir)
-        truncated = runs_dir / '20260816T133615Z-box-a-check.json'
-        truncated.write_text('{"id": "abc')
-
-        assert set(runs.list_runs(runs_dir)) == {written, truncated}
-
-    @pytest.mark.parametrize(
-        'name',
-        [
-            'notes.json',
-            '20260816T133615Z-boxa.json',
-            '20260816T133615Z-boxa-search.json',
-            'yesterday-boxa-check.json',
-            '20260816-boxa-check.json',
-        ],
-        ids=['no-structure', 'no-verb', 'not-a-recording-verb', 'no-timestamp', 'wrong-timestamp-shape'],
-    )
-    def test_a_name_this_module_never_writes_is_not_a_run(self, runs_dir, name):
-        """Both ends are load-bearing. `list_runs` sorts on the name and reads no
-        file, so a stem whose timestamp is not one orders wrongly against every
-        real record."""
-        written = runs.write(a_run(verb='check'), runs_dir)
-        (runs_dir / name).write_text('{}')
-
-        assert runs.list_runs(runs_dir) == [written]
-
-    def test_a_foreign_event_log_is_not_followed(self, runs_dir):
-        """`latest_event_log` is what a follow pane narrates. Pointed at a conflict
-        copy it would narrate a run that already finished on another box."""
-        mine = runs_dir / '20260816T133615Z-thisbox-check.jsonl'
-        mine.write_text('{}\n')
-        (runs_dir / '20260816T140000Z-thisbox-check.sync-conflict-20260816-055721-AAAAAAA.jsonl').write_text('{}\n')
-
-        assert runs.list_event_logs(runs_dir) == [mine]
-        assert runs.latest_event_log(runs_dir, machine='thisbox') == mine
+        assert runs.latest() == newest

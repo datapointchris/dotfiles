@@ -474,24 +474,12 @@ def event_log_path(identity: Identity, runs_dir: Path | None = None) -> Path:
     return (runs_dir or paths.RUNS_DIR) / f'{identity.stem}.jsonl'
 
 
-def write(record: RunRecord, runs_dir: Path | None = None, *, latest_follows: bool = True) -> Path:
-    """Write the record and point `latest` at it, unless `latest_follows` is False.
-
-    A bundle build passes False: `latest` answers how this machine last converged,
-    which a build for another machine does not measure.
-    """
+def write(record: RunRecord, runs_dir: Path | None = None) -> Path:
     directory = runs_dir or paths.RUNS_DIR
     directory.mkdir(parents=True, exist_ok=True)
 
     destination = directory / f'{record_filename(record)}.json'
     destination.write_text(json.dumps(dc.asdict(record), indent=2) + '\n')
-    if not latest_follows:
-        return destination
-
-    latest = directory.parent / paths.LATEST_RUN.name
-    if latest.is_symlink() or latest.exists():
-        latest.unlink()
-    latest.symlink_to(destination.relative_to(latest.parent))
     return destination
 
 
@@ -542,88 +530,33 @@ def read(path: Path) -> RunRecord:
         raise Unreadable(f'{path}: not a readable run record ({unparseable})') from unparseable
 
 
-def list_runs(
-    runs_dir: Path | None = None,
-    *,
-    machine: str | None = None,
-    verb: str | None = None,
-    limit: int | None = None,
-) -> list[Path]:
+def list_runs(runs_dir: Path | None = None, *, verb: str | None = None, limit: int | None = None) -> list[Path]:
     """Newest first. Filenames sort chronologically, so this reads no files.
 
-    `machine` matches whatever the stem carries, which is the host from schema 3
-    on and the manifest before it. Deliberately not reconciled by reading the
-    records: that would cost a parse of every file in the directory to
-    answer a question the filename already answers, and the old names stay
-    findable under the only identity they ever had.
+    Everything in `runs/` is this box's own: no other box writes there, and no
+    tool copies a peer's files in.
 
     `limit` bounds the answer only where one is given. `None` is unlimited and
     `0` asks for nothing, which is a distinction a falsy test cannot make — and
     the caller computing its own bound, `--limit "$(remaining)"`, is the one that
     reaches zero.
-
-    `names_a_run` runs before the sort, not only inside the `machine` filter. The
-    filter is optional and this listing is what every other reader is built on, so
-    a foreign `.json` skipped only when someone narrows is a foreign `.json` in the
-    default answer.
     """
     directory = runs_dir or paths.RUNS_DIR
     if not directory.exists():
         return []
 
-    found = sorted((path for path in directory.glob('*.json') if names_a_run(path.stem)), reverse=True)
-    if machine:
-        found = [path for path in found if machine_of(path.stem) == machine]
+    found = sorted(directory.glob('*.json'), reverse=True)
     if verb:
-        found = [path for path in found if path.stem.rsplit('-', 1)[-1] == verb]
+        found = [path for path in found if verb_of(path) == verb]
     return found if limit is None else found[:limit]
 
 
-def names_a_run(stem: str) -> bool:
-    """Whether a filename is one `Identity.stem` produced.
-
-    **A predicate over the shape this module writes, never a list of the shapes to
-    skip.** What lands beside a record is not this repo's to enumerate — a sync tool
-    sets a losing write aside whole as `<name>.sync-conflict-<date>-<device>.json`,
-    and an editor, a backup or a person can leave anything else. Each arrives as a plausible row: it globs, it
-    sorts, and `machine_of` reads a machine name out of it.
-
-    Both ends are checked because both are load-bearing. `list_runs` sorts on the
-    name alone and reads no files, so a stem whose timestamp is not one orders
-    wrongly against every real record; and the verb is what a conflict copy loses,
-    since the device id lands where `check` was.
-
-    **A record that will not parse still passes here**, and has to: a truncated
-    write leaves a valid name and a broken body, and `report list` renders it as
-    `unreadable` on purpose rather than omitting it. This answers about the name.
-    """
-    stamp, _, rest = stem.partition('-')
-    machine, _, verb = rest.rpartition('-')
-    if not machine or verb not in vocabulary.RECORDED_VERBS:
-        return False
-    try:
-        dt.datetime.strptime(stamp, '%Y%m%dT%H%M%SZ')
-    except ValueError:
-        return False
-    return True
+def verb_of(path: Path) -> str:
+    """The last word of a run's filename, which `Identity.stem` sets to the run's verb."""
+    return path.stem.rsplit('-', 1)[-1]
 
 
-def machine_of(stem: str) -> str:
-    """The machine a run filename names, or '' where the name is not a run's.
-
-    The stem is `<timestamp>-<machine>-<verb>` and a machine name carries hyphens
-    of its own, so the machine is what remains after both ends come off. A filter
-    asked about a name that is not a record answers that it does not match, which
-    is the only answer a filter has.
-    """
-    if not names_a_run(stem):
-        return ''
-    _, _, rest = stem.partition('-')
-    machine, _, _ = rest.rpartition('-')
-    return machine
-
-
-def list_event_logs(runs_dir: Path | None = None, *, machine: str | None = None, limit: int | None = None) -> list[Path]:
+def list_event_logs(runs_dir: Path | None = None, *, limit: int | None = None) -> list[Path]:
     """The debug streams, newest first, found by globbing them rather than the records.
 
     Deliberately not `list_runs` with the suffix swapped. A run opens its log at
@@ -631,52 +564,25 @@ def list_event_logs(runs_dir: Path | None = None, *, machine: str | None = None,
     `.jsonl` and no `.json` at all — and that run is the one a follower exists to
     show. Routed through the records, the live stream would be the single thing
     this could not find.
-
-    `machine` filters on the stem exactly as `list_runs` does, and every caller
-    here passes this box: `runs/` can hold a peer's logs copied in from another
-    box, and one copied mid-run is otherwise the newest log in the directory, so a
-    follow pane would switch to narrating a different computer.
     """
     directory = runs_dir or paths.RUNS_DIR
     if not directory.exists():
         return []
 
-    found = sorted((path for path in directory.glob('*.jsonl') if names_a_run(path.stem)), reverse=True)
-    if machine:
-        found = [path for path in found if machine_of(path.stem) == machine]
+    found = sorted(directory.glob('*.jsonl'), reverse=True)
     return found if limit is None else found[:limit]
 
 
-def latest_event_log(runs_dir: Path | None = None, *, machine: str | None = None) -> Path | None:
-    """The newest stream on this box, or None before anything has run.
-
-    No `latest-<host>` link to follow, unlike `latest`: that one is rewritten by
-    `write` at the *end* of a run, which is exactly too late for the reader that
-    wants the stream while it is still being written.
-    """
-    found = list_event_logs(runs_dir, machine=machine or paths.MACHINE_ID, limit=1)
+def latest_event_log(runs_dir: Path | None = None) -> Path | None:
+    """The newest stream, or None before anything has run."""
+    found = list_event_logs(runs_dir, limit=1)
     return found[0] if found else None
 
 
 def latest(runs_dir: Path | None = None) -> Path | None:
-    """The newest run on this box, followed from the link every run rewrites.
+    """The newest run that measured this box, or None before anything has run.
 
-    `runs/` can hold other machines' records, so the newest record in the directory
-    may be a peer's — `report latest` after an apply here would show a check that
-    happened on a Mac.
-
-    The link stays the answer now that the record carries a host and narrowing
-    could work: it is O(1) where narrowing is a listing plus a parse per name, and
-    only this box writes it, which is what makes it a statement about this box
-    rather than about a name this box happens to share. Everything else reads the
-    whole directory — `report list` and `report stats` see every machine it holds.
-
-    Falls back to the newest record where the link is missing: a machine that has
-    never run under this scheme still has records, and answering nothing there
-    would be worse than answering approximately.
+    A bundle build is skipped. `bundle serve` files it under `build`, and it
+    measured another box: the one that asked for the bundle.
     """
-    link = (runs_dir or paths.RUNS_DIR).parent / paths.LATEST_RUN.name
-    if link.is_symlink() and (target := link.resolve()).is_file():
-        return target
-    found = list_runs(runs_dir, limit=1)
-    return found[0] if found else None
+    return next((path for path in list_runs(runs_dir) if verb_of(path) in vocabulary.RECONCILE_VERBS), None)

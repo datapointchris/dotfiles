@@ -2,8 +2,8 @@
 
 `runs.write` takes its directory from `runs_dir or paths.RUNS_DIR`. A
 `control-flow` mutant turning that `or` into an `and` sends a test that handed it
-a `tmp_path` to the real `$XDG_STATE_HOME/dotfiles/runs`, and `runs.py:419` then
-unlinks `latest-<host>` and re-points it at what it just wrote. An agent ships
+a `tmp_path` to the real `$XDG_STATE_HOME/dotfiles/runs`, and the fixture record
+lands beside the machine's own as its newest run. An agent ships
 `runs/` off the machine, so a fixture record written that way reaches the telemetry
 store and `runs.latest()` answers with it.
 

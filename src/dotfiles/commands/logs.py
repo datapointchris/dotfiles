@@ -32,7 +32,6 @@ from typing import TextIO
 import typer
 from rich.text import Text
 
-from dotfiles import paths
 from dotfiles import runs
 from dotfiles.commands import kept
 from dotfiles.commands import limit_option
@@ -223,9 +222,7 @@ def show(
 ) -> None:
     """Print one run's debug stream.
 
-    With no argument this is the newest run on *this* machine, which is not the
-    newest file in the directory: `runs/` can hold logs copied in from another box,
-    and one copied mid-run would otherwise be the answer.
+    With no argument this is the newest run's stream.
 
     `--follow` keeps the pane live across runs. Start it once beside the terminal
     you are working in, and it moves to each new run's stream as that run opens
@@ -323,9 +320,8 @@ def newer_than(current: Path) -> Path | None:
 
     Compared by name rather than by mtime: `Identity.stem` leads with a
     basic-format UTC timestamp precisely so the directory sorts chronologically
-    as text, and an mtime comparison would instead follow whichever file was
-    written last. That is not the name order, because a copy arriving from
-    another machine is written when it arrives.
+    as text. A stream's mtime moves with every line it gains, so an mtime
+    comparison would follow whichever run wrote last rather than which one began last.
     """
     newest = runs.latest_event_log()
     return newest if newest is not None and newest.name > current.name else None
@@ -351,16 +347,15 @@ def announce(path: Path, as_json: bool) -> None:
 def list_logs(limit: int | None = RunsOption, as_json: bool = ListingJsonOption) -> None:
     """The runs on this machine that have a stream, newest first.
 
-    Only this machine's, for the reason `show` gives. The whole fleet's records
-    are `dotfiles report list`, which is a different question about a different
-    artifact.
+    The records are `dotfiles report list`, which is a different question about a
+    different artifact.
 
     **The machine is asked what it recorded, and the bound is applied to that
     answer.** `--limit 0` asks for no runs, and a listing bounded inside the same
     call answers it with the empty list a machine that has never run also gives —
     two states one emptiness test cannot separate.
     """
-    recorded = runs.list_event_logs(machine=paths.MACHINE_ID)
+    recorded = runs.list_event_logs()
     if not recorded:
         error('no runs have been recorded on this machine yet')
         raise typer.Exit(ExitCode.ISSUE)

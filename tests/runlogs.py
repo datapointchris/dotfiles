@@ -16,14 +16,10 @@ import json
 from pathlib import Path
 
 MACHINE = 'archlinux'
-OTHER = 'peer'
-NAMESAKE = f'{MACHINE}-vm'
-"""A second box whose name starts with this one's, so a selector that matched by
-prefix rather than by identity would claim its runs as well."""
 
 
-def stream(runs_dir: Path, stamp: str, *entries: dict, machine: str = MACHINE, verb: str = 'check') -> Path:
-    path = runs_dir / f'{stamp}-{machine}-{verb}.jsonl'
+def stream(runs_dir: Path, stamp: str, *entries: dict, verb: str = 'check') -> Path:
+    path = runs_dir / f'{stamp}-{MACHINE}-{verb}.jsonl'
     path.write_text(''.join(json.dumps(entry) + '\n' for entry in entries))
     return path
 

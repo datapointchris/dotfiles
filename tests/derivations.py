@@ -36,8 +36,7 @@ def rerun(monkeypatch: pytest.MonkeyPatch, *, hostname: str | None = None) -> No
     `hostname` answers `socket.gethostname` before the body runs, which is what
     `machine_id` reads. The hostname rather than `MACHINE_ID`, so the domain strip
     and the lowercase actually happen — and a name is needed at all because
-    `LATEST_RUN` and `STATUS_FILE` carry it, which makes "the newest record" in a
-    directory holding another box's files depend on which box ran last.
+    `STATUS_FILE` and every run's filename carry it.
 
     The module dict is put back before anything is patched, so `monkeypatch`
     records the original as its undo target and the reload leaves nothing behind.

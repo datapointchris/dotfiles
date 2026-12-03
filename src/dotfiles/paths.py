@@ -80,11 +80,10 @@ FLAGS_FILE = INSTALL_DIR / 'flags.yml'
 
 # State rather than cache or data: it survives runs, nobody authored it, and
 # deleting it changes what the tool can answer rather than costing a recompute. Each
-# machine keeps its own.
+# machine keeps its own, and nothing else writes into it.
 #
-# Every name carries the machine, because a directory can be copied whole onto
-# another box. Without it the second machine's "what happened last" overwrites the
-# first's.
+# Every name still carries the host. A log shipper reading the directory takes the
+# box from the name, and a file handed elsewhere still says where it came from.
 STATE_HOME = xdg_home('XDG_STATE_HOME', '.local/state') / 'dotfiles'
 RUNS_DIR = STATE_HOME / 'runs'
 
@@ -104,7 +103,6 @@ def machine_id() -> str:
 
 MACHINE_ID = machine_id()
 
-LATEST_RUN = STATE_HOME / f'latest-{MACHINE_ID}'
 STATUS_FILE = STATE_HOME / f'status-{MACHINE_ID}.json'
 REPAIRED_FILE = STATE_HOME / f'repaired-{MACHINE_ID}.json'
 

@@ -183,19 +183,10 @@ def listed(path: Path) -> dict[str, object]:
     out of a listing over a truncated file, which is the answer least useful to
     whoever is looking for the run that went wrong.
 
-    **`machine` is the profile's `machine:` and `host` is the box, and a consumer
-    folding this stream needs the second one.** Two boxes legitimately share one
-    `machine:` — both declare `macos-personal-workstation` — so a count grouped on `machine`
-    reports one box where two wrote runs, and either one's history stands in for
-    the other's. A reader of a directory holding more than one box's files selects
-    by the key that made the writes unique: the filenames were keyed on the host precisely so
-    the two could be told apart, and a discriminator that reaches only the filename
-    is half a mechanism.
-
-    `RunRecord.box` rather than `RunRecord.host`, because a record written before
-    schema 3 carries no host at all and a bare field would pool the whole of that
-    history into one nameless bucket. The machine name is the fallback there and not
-    an equivalent — it answers correctly for the boxes that do not share one.
+    `machine` is the profile's `machine:`, and `host` is the box. Two boxes can
+    declare one `machine:`, so a row handed elsewhere names its box by `host`.
+    `RunRecord.box` fills `host` for a record written before schema 3, which
+    carries no host and falls back to the machine name.
     """
     empty: dict[str, object] = {UNCONVERGED_KIND: [], ATTENTION_KIND: []}
     try:
@@ -398,17 +389,16 @@ def latest(as_json: bool = JsonOption) -> None:
     ),
 )
 def list_runs(
-    machine: str = typer.Option(None, '--machine', help='Only runs on this machine'),
     verb: str = typer.Option(None, '--verb', help='Only runs of this verb'),
     limit: int = LimitOption,
     as_json: bool = JsonOption,
 ) -> None:
     """List recorded runs, newest first."""
-    found = runs.list_runs(machine=machine, verb=verb, limit=limit)
+    found = runs.list_runs(verb=verb, limit=limit)
     if as_json:
         # Identifiers alone made this stream answer a narrower question than the
-        # table beside it: a caller asking which machine is unhealthy got filenames
-        # and had to open each record to find out, which is the fan-out the table
+        # table beside it: a caller asking which run went wrong got filenames and
+        # had to open each record to find out, which is the fan-out the table
         # stopped doing. `outcome` is the same string the table prints, so the two
         # cannot drift into disagreeing about what a run concluded.
         #
@@ -519,10 +509,9 @@ def stats(as_json: bool = JsonOption) -> None:
         console.print('[bold yellow]never converged[/]  installed again on every recent apply')
         churn = Table(box=None, pad_edge=False)
         churn.add_column('address')
-        churn.add_column('machine')
         churn.add_column('applies', justify='right')
         for entry in unconverged:
-            churn.add_row(entry.address, entry.machine, str(entry.applies))
+            churn.add_row(entry.address, str(entry.applies))
         console.print(churn)
 
 
@@ -541,7 +530,6 @@ class Unconverged:
     """One item an apply keeps acting on, and how many runs deep it goes."""
 
     address: str
-    machine: str
     applies: int
 
 
@@ -560,8 +548,8 @@ def never_converged(records: Iterable[runs.RunRecord]) -> list[Unconverged]:
     reaches here is everything that cannot be re-measured that cheaply, which is
     what three consecutive applies is the fallback for.
 
-    Counted per machine, from the newest apply backwards, stopping at the first
-    run that left the item alone. A total count would rank a tool that drifted
+    Counted from the newest apply backwards, stopping at the first run that left
+    the item alone. A total count would rank a tool that drifted
     monthly for a year above one that has not converged since Tuesday, and only
     the second is broken.
 
@@ -577,34 +565,26 @@ def never_converged(records: Iterable[runs.RunRecord]) -> list[Unconverged]:
     history through here, so holding the records would grow with every run ever
     written.
     """
-    by_machine: defaultdict[str, list[tuple[str, frozenset[str]]]] = defaultdict(list)
+    history: list[tuple[str, frozenset[str]]] = []
     for record in records:
         if record.verb != 'apply':
             continue
-        # By box, not by machine name. Keyed on that name, the applies of two
-        # boxes sharing one interleaved into a single history, so either of them
-        # leaving an item alone ended the other's streak and a real fault on one
-        # read as settled.
-        #
         # `DONE` alone, not `resources.ACTED`: `SKIPPED` means another change in
         # the same batch had already repaired it, so nothing was written and no
         # churn happened. Through the enum, because two modules spelling one
         # literal drift apart with nothing failing.
         acted = frozenset(outcome.address for outcome in record.outcomes if outcome.action == str(OutcomeStatus.DONE))
-        by_machine[record.box].append((record.started_at, acted))
+        history.append((record.started_at, acted))
 
-    found: list[Unconverged] = []
-    for machine, history in by_machine.items():
-        ordered = sorted(history, key=lambda applied: applied[0], reverse=True)
-        streaks: dict[str, int] = {}
-        alive: frozenset[str] | None = None
-        for _, acted in ordered:
-            # The newest apply seeds the set: an item it left alone converged
-            # there, whatever it did before, and this names what is wrong *now*.
-            alive = acted if alive is None else alive & acted
-            if not alive:
-                break
-            for address in alive:
-                streaks[address] = streaks.get(address, 0) + 1
-        found.extend(Unconverged(address, machine, count) for address, count in streaks.items() if count >= CHURN_THRESHOLD)
+    streaks: dict[str, int] = {}
+    alive: frozenset[str] | None = None
+    for _, acted in sorted(history, key=lambda applied: applied[0], reverse=True):
+        # The newest apply seeds the set: an item it left alone converged
+        # there, whatever it did before, and this names what is wrong *now*.
+        alive = acted if alive is None else alive & acted
+        if not alive:
+            break
+        for address in alive:
+            streaks[address] = streaks.get(address, 0) + 1
+    found = [Unconverged(address, count) for address, count in streaks.items() if count >= CHURN_THRESHOLD]
     return sorted(found, key=lambda entry: (-entry.applies, entry.address))

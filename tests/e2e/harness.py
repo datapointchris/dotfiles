@@ -645,34 +645,19 @@ def shadow_calls(machine: Machine) -> tuple[ShadowCall, ...]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-LATEST_RECORD = '${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/latest-$(echo "$HOSTNAME" | cut -d. -f1 | tr "[:upper:]" "[:lower:]")'
-"""`paths.LATEST_RUN`, spelled for a shell because it is read inside the container.
+NEWEST_RECORD = '"$(dotfiles report path 2>/dev/null)"'
+"""The newest run's record, as the engine names it, for the shell inside the container.
 
-The suffix is *derived*, never globbed. `paths.LATEST_RUN` carries a
-`-{machine_id}` suffix, and naming a path without it makes the `cp` match nothing.
-A `latest-*` glob replaced it once, and
-that is worse in a way the first fault was not. A glob is silent when it matches
-nothing and *fatal* when it matches twice: `cp a b file` fails with "target is
-not a directory", and every test taking the `machine` fixture then errors after
-a converged install.
-
-Which it does, because the base image bakes a record from the build. That build
-runs as a machine named `buildkitsandbox`, and its `latest-buildkitsandbox`
-lives in the image beside the container's own.
-
-`$HOSTNAME` cut at the first dot and lowercased is `paths.machine_id` in shell,
-which reads `socket.gethostname()`. Bash sets that variable itself, so it needs no
-binary — `hostname` is absent on the Arch image, where deriving through it
-resolved to `latest-` and matched nothing on every environment but Ubuntu.
-
-One box per container, so it resolves to exactly one path or to none at all."""
+Asked of the engine rather than derived from the hostname and the state layout,
+so the harness cannot name a different file from the one `report latest` reads.
+The install command has just run `dotfiles apply`, so the CLI is on its PATH."""
 
 INSTALL_LOG = '.dotfiles-install-log'
 INSTALL_STATUS = '.dotfiles-install-status'
 INSTALL_RECORD = '.dotfiles-install-record'
 """The run record *this* install wrote, kept beside its log and status.
 
-`dotfiles/latest` is whatever ran most recently, which stops being this install
+`report latest` is whatever ran most recently, which stops being this install
 the moment anything else applies — and something always does, because
 `test_a_second_apply_over_a_converged_machine_changes_nothing` is the next thing
 in the file. At the `existing-install` rung that made `run_record` answer with the
@@ -699,7 +684,7 @@ def install_command(environment: Environment, through: str = '') -> str:
     status the shell would otherwise report, and it always succeeds.
 
     All three artifacts are copied out, not two. The record is pinned for the same
-    reason as the log: `dotfiles/latest` moves under the next apply, and the next
+    reason as the log: `report latest` moves under the next apply, and the next
     apply is a test in the same file.
     """
     home = environment.home
@@ -709,7 +694,7 @@ def install_command(environment: Environment, through: str = '') -> str:
         f'cd {home}/dotfiles && {{ ./install.sh{offline} '
         f'&& dotfiles apply{offline}{ceiling}; }} 2>&1 '
         f'| tee {home}/{INSTALL_LOG}; echo ${{PIPESTATUS[0]}} > {home}/{INSTALL_STATUS}; '
-        f'cp {LATEST_RECORD} {home}/{INSTALL_RECORD} 2>/dev/null || true'
+        f'cp {NEWEST_RECORD} {home}/{INSTALL_RECORD} 2>/dev/null || true'
     )
 
 
@@ -734,16 +719,16 @@ def install_record_gap(machine: Machine) -> str:
 
     `install_record` collapses two unrelated failures into one `None`: an install
     that never finished, and a finished install whose record was not copied out.
-    Reporting the first for the second cost an afternoon — the `LATEST_RECORD`
-    path had moved, the `cp` matched nothing, and 249 tests blamed an install
-    that had in fact converged.
+    Reporting the first for the second cost an afternoon — the record's path had
+    moved, the `cp` matched nothing, and 249 tests blamed an install that had in
+    fact converged.
     """
     home = machine.environment.home
     if not machine.read(f'cat {home}/{INSTALL_STATUS} 2>/dev/null').strip().isdigit():
         return f'{INSTALL_STATUS} is absent or holds no number, so the install did not reach the end of the command{install_tail(machine)}'
     return (
         f'{INSTALL_STATUS} is present, so the install ran — but {INSTALL_RECORD} is empty, '
-        f'so {LATEST_RECORD} matched nothing{install_tail(machine)}'
+        f'so `dotfiles report path` named no record{install_tail(machine)}'
     )
 
 
@@ -772,7 +757,7 @@ def run_record(machine: Machine) -> dict:
     which pins an English fragment: reword it and the test fails with nothing
     wrong. Every count these assertions want is a field here.
 
-    Read from the copy the install pinned rather than from `dotfiles/latest`, so it
+    Read from the copy the install pinned rather than from `report latest`, so it
     describes the same run as `install_status` and `install_log` beside it. See
     `INSTALL_RECORD`. A container installed before that copy existed has none, and
     says so rather than answering with whatever ran last.

@@ -11,11 +11,6 @@ can advance a follower and the only place it can open the next run's file
 mid-follow. `runs.list_event_logs`, `runs.latest_event_log` and `newer_than` are
 the real ones: *which* file a follower moves to is the property under test, and a
 stub for any of them would answer it in the test's own words.
-
-A copied directory and a sync tool leave more than this box's files in `runs/`, so
-a peer's stream, a stream from a box whose name starts with this one's, and a
-conflict copy of a local run all land in the same directory. The `shared` fixture builds that directory, and every
-selector in this module is one that has to keep telling them apart.
 """
 
 from __future__ import annotations
@@ -26,8 +21,6 @@ from pathlib import Path
 
 import pytest
 from runlogs import MACHINE
-from runlogs import NAMESAKE
-from runlogs import OTHER
 from runlogs import ran
 from runlogs import stream
 from typer.testing import CliRunner
@@ -82,22 +75,10 @@ def emitted(result) -> list[dict]:
 
 
 @pytest.fixture
-def shared(runs_dir: Path) -> dict[str, Path]:
-    """A directory holding what a synced `runs/` accumulates.
-
-    The conflict copy built below is named for this machine's newest run and
-    carries that run's id, so nothing but the middle of the stem separates it
-    from the file it was copied from.
-    """
-    mine_new = stream(runs_dir, '20260815T110000Z', ran('go install', run_id='444455556666'))
-    conflict = runs_dir / f'{mine_new.stem}.sync-conflict-20260815-120000-AAAAAAA.jsonl'
-    conflict.write_text(mine_new.read_text())
+def two_runs(runs_dir: Path) -> dict[str, Path]:
     return {
         'mine_old': stream(runs_dir, '20260815T100000Z', ran('git status', run_id='111122223333')),
-        'mine_new': mine_new,
-        'peer': stream(runs_dir, '20260815T120000Z', ran('brew list', run_id='777788889999'), machine=OTHER),
-        'namesake': stream(runs_dir, '20260815T130000Z', ran('cargo build'), machine=NAMESAKE),
-        'conflict': conflict,
+        'mine_new': stream(runs_dir, '20260815T110000Z', ran('go install', run_id='444455556666')),
     }
 
 
@@ -235,24 +216,15 @@ LISTINGS: tuple[tuple[list[str], tuple[str, ...]], ...] = (
 
 
 @pytest.mark.parametrize(('extra', 'expected'), LISTINGS, ids=['every-run', 'limited', 'nothing-asked-for'])
-def test_a_listing_holds_only_the_runs_this_boxs_own_name_selects(
-    shared: dict[str, Path], extra: list[str], expected: tuple[str, ...]
-) -> None:
-    """`runs.list_event_logs(machine=paths.MACHINE_ID)` is the whole of this verb. The machine is
-    matched against the whole middle of the stem, so a peer's run, a run from a box
-    whose name merely starts with this one's, and the conflict copy of this
-    box's own newest run are each excluded for their own reason.
-
-    Newest first, and `--limit` cuts from that end — a limit applied before the
-    ordering would answer with an arbitrary two.
-    """
+def test_a_listing_is_newest_first_and_cut_from_that_end(two_runs: dict[str, Path], extra: list[str], expected: tuple[str, ...]) -> None:
+    """A limit applied before the ordering would answer with an arbitrary two."""
     result = runner.invoke(app, ['logs', 'list', '--json', *extra])
 
     assert result.exit_code == 0
-    assert [entry['stem'] for entry in json.loads(result.stdout)] == [shared[key].stem for key in expected]
+    assert [entry['stem'] for entry in json.loads(result.stdout)] == [two_runs[key].stem for key in expected]
 
 
-def test_an_empty_request_is_told_apart_from_an_empty_history(shared: dict[str, Path]) -> None:
+def test_an_empty_request_is_told_apart_from_an_empty_history(two_runs: dict[str, Path]) -> None:
     """Asking for nothing and having nothing are opposite states with one shape.
 
     `list_event_logs(limit=0)` answers `[]`, and so does a machine that has never
@@ -265,7 +237,7 @@ def test_an_empty_request_is_told_apart_from_an_empty_history(shared: dict[str, 
     """
     asked_for_nothing = runner.invoke(app, ['logs', 'list', '--json', '--limit', '0'])
     for key in ('mine_old', 'mine_new'):
-        shared[key].unlink()
+        two_runs[key].unlink()
     nothing_recorded = runner.invoke(app, ['logs', 'list', '--json', '--limit', '0'])
 
     assert asked_for_nothing.exit_code == 0
@@ -274,7 +246,7 @@ def test_an_empty_request_is_told_apart_from_an_empty_history(shared: dict[str, 
     assert nothing_recorded.stdout.strip() == ''
 
 
-def test_a_negative_limit_is_a_usage_error_rather_than_a_slice_from_the_far_end(shared: dict[str, Path]) -> None:
+def test_a_negative_limit_is_a_usage_error_rather_than_a_slice_from_the_far_end(two_runs: dict[str, Path]) -> None:
     """`-n -1` means one run to whoever typed it and means every run but the last
     to a slice. Both answers exit 0 and only one of them is what was asked for, so
     the parser refuses the value rather than the command guessing at it."""
@@ -283,12 +255,12 @@ def test_a_negative_limit_is_a_usage_error_rather_than_a_slice_from_the_far_end(
     assert result.exit_code == 2
 
 
-def test_a_listed_run_carries_what_a_reader_would_otherwise_open_the_file_for(shared: dict[str, Path]) -> None:
+def test_a_listed_run_carries_what_a_reader_would_otherwise_open_the_file_for(two_runs: dict[str, Path]) -> None:
     """The id is the identifier `report` prints and the stem is the one the
     directory shows, so a listing carrying only one of them sends the reader to
     the other tool to translate. The size is what separates a run that logged from
     a run that opened its log and died."""
-    newest = shared['mine_new']
+    newest = two_runs['mine_new']
 
     result = runner.invoke(app, ['logs', 'list', '--json'])
 
@@ -323,28 +295,22 @@ RESOLUTIONS = (
     (None, 'mine_new', 0),
     ('20260815T10', 'mine_old', 0),
     ('111122223333', 'mine_old', 0),
-    ('20260815T12', 'peer', 0),
     ('nosuchrun', '', 2),
 )
 
 
-@pytest.mark.parametrize(('identifier', 'expected', 'code'), RESOLUTIONS, ids=['newest', 'by-stem', 'by-run-id', 'a-peers-run', 'no-match'])
+@pytest.mark.parametrize(('identifier', 'expected', 'code'), RESOLUTIONS, ids=['newest', 'by-stem', 'by-run-id', 'no-match'])
 def test_the_path_verb_answers_with_one_bare_path_on_stdout(
-    shared: dict[str, Path], identifier: str | None, expected: str, code: int
+    two_runs: dict[str, Path], identifier: str | None, expected: str, code: int
 ) -> None:
     """What gets substituted into another command — `lnav "$(dotfiles logs path)"`
     — so the whole of stdout is the path and a diagnostic on it is a second
     argument to whatever ran it.
-
-    Asked for nothing, this is the newest run *this* box recorded, and never the
-    peer's newer file sitting beside it. Asked for a peer's run by name it answers
-    with that file: the default is the half that has to be local, and an
-    identifier is a reader naming what they already found.
     """
     result = runner.invoke(app, ['logs', 'path', *([] if identifier is None else [identifier])])
 
     assert result.exit_code == code
-    assert result.stdout.strip() == (str(shared[expected]) if expected else '')
+    assert result.stdout.strip() == (str(two_runs[expected]) if expected else '')
 
 
 @pytest.mark.parametrize(
@@ -352,19 +318,10 @@ def test_the_path_verb_answers_with_one_bare_path_on_stdout(
     [['logs', 'list'], ['logs', 'list', '--json'], ['logs', 'path'], ['logs', 'show']],
     ids=['list', 'list-json', 'path', 'show'],
 )
-def test_a_directory_holding_only_other_boxes_runs_is_nothing_recorded_here(
-    runs_dir: Path, shared: dict[str, Path], argv: list[str]
-) -> None:
-    """Every verb that answers about this machine answers the same way when the
-    directory is full of runs this machine did not perform — the conflict copy
-    included, which carries a local run's whole name and is still not one.
-
-    Three, not zero and not an empty listing: a caller branching on the exit code
+def test_a_box_that_has_recorded_nothing_exits_three_with_nothing_on_stdout(runs_dir: Path, argv: list[str]) -> None:
+    """Three, not zero and not an empty listing: a caller branching on the exit code
     has to be able to tell "nothing to say" from "said nothing", and stdout stays
     empty so a parser reading it gets no half-answer."""
-    for key in ('mine_old', 'mine_new'):
-        shared[key].unlink()
-
     result = runner.invoke(app, argv)
 
     assert result.exit_code == 3

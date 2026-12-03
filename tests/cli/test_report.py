@@ -43,9 +43,7 @@ BEGAN = dt.datetime(2026, 8, 10, 14, 30, 0, tzinfo=dt.UTC)
 def runs_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Shadows the one in `conftest.py`, which answers to a different box.
 
-    Defensive rather than load-bearing: `write` and `latest` both take the link's
-    name from `paths.LATEST_RUN`, so they agree whatever the host is and no
-    assertion below reads the value. It is answered so the filenames a failure
+    No assertion below reads the host. It is answered so the filenames a failure
     prints are the same on every desk as the `machine` the records carry.
     """
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
@@ -197,19 +195,6 @@ def test_a_short_streak_is_not_yet_a_fault(runs_dir: Path) -> None:
         runs.write(churn_record(MACHINE, f'2026-08-{day}T00:00:00Z', 'zk'), runs_dir)
 
     assert not report.never_converged([runs.read(path) for path in runs.list_runs(runs_dir)])
-
-
-def test_streaks_are_counted_per_machine(runs_dir: Path) -> None:
-    """One box churning is not evidence about another, and this directory can hold
-    both — an unsplit count would blame every machine for one."""
-    for day in ('01', '02', '03'):
-        runs.write(churn_record(MACHINE, f'2026-08-{day}T00:00:00Z', 'zk'), runs_dir)
-        runs.write(churn_record('linux-lxc-server', f'2026-08-{day}T00:00:00Z', 'other'), runs_dir)
-
-    found = report.never_converged([runs.read(path) for path in runs.list_runs(runs_dir)])
-
-    assert {entry.machine for entry in found} == {MACHINE, 'linux-lxc-server'}
-    assert all(entry.applies == 3 for entry in found)
 
 
 def test_the_json_list_carries_the_same_outcome_the_table_prints(runs_dir: Path) -> None:

@@ -248,14 +248,14 @@ def test_an_online_environment_is_told_nothing_about_bundles() -> None:
 def test_an_install_pins_its_own_record_alongside_its_log_and_status() -> None:
     """Three artifacts, or the rung that reuses an install answers about two runs.
 
-    `dotfiles/latest` moves under the next apply and the next apply is a test in
+    `report latest` moves under the next apply and the next apply is a test in
     `test_machine.py`, so a record read from there describes the second apply while
     the status beside it still describes the install."""
     command = harness.install_command(harness.WSL)
 
     assert harness.INSTALL_LOG in command
     assert harness.INSTALL_STATUS in command
-    assert f'cp {harness.LATEST_RECORD} ' in command
+    assert f'cp {harness.NEWEST_RECORD} ' in command
     assert command.index(harness.INSTALL_STATUS) < command.index(harness.INSTALL_RECORD), (
         'the status is read off PIPESTATUS, so anything between it and the pipeline overwrites it'
     )

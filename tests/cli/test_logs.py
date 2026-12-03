@@ -20,7 +20,6 @@ from pathlib import Path
 import pytest
 import structlog
 from runlogs import MACHINE
-from runlogs import OTHER
 from runlogs import ran
 from runlogs import stream
 from typer.testing import CliRunner
@@ -46,16 +45,6 @@ def test_a_run_in_progress_is_found_before_it_has_a_record(runs_dir: Path) -> No
 
     assert runs.latest_event_log() == live
     assert runs.list_runs() == [runs_dir / '20260815T100000Z-archlinux-check.json']
-
-
-def test_another_machines_newer_stream_is_not_this_boxs_latest(runs_dir: Path) -> None:
-    """A copied directory can put a peer's stream in `runs/`, so the newest file and
-    the newest local run are different questions. Answering the first would have a follow
-    pane switch to narrating a different computer mid-session."""
-    mine = stream(runs_dir, '20260815T100000Z', ran('git status'))
-    stream(runs_dir, '20260815T120000Z', ran('brew list'), machine=OTHER)
-
-    assert runs.latest_event_log() == mine
 
 
 def test_a_run_id_resolves_as_well_as_a_filename_prefix(runs_dir: Path) -> None:

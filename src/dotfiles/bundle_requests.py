@@ -64,7 +64,9 @@ STILL_WAITING_EVERY_SECONDS = 60
 LOG_TAIL_LINES = 40
 
 BUILD_VERB = 'build'
-"""The verb a build's run record is filed under, one of `vocabulary.RECORDED_VERBS`, so `dotfiles report list` shows each build."""
+"""The verb a build's run record is filed under, so `dotfiles report list` shows each build.
+
+Outside `vocabulary.RECONCILE_VERBS`, so `report latest` never answers with one."""
 
 
 class MalformedRequest(Refusal):
@@ -567,7 +569,7 @@ def answer(where: transport.Remote, machine: str, request_id: str) -> bool:
     finally:
         stdlib_logging.root.removeHandler(tail)
         try:
-            runs.write(runs.finish(record), latest_follows=False)
+            runs.write(runs.finish(record))
         except OSError as unwritten:
             log.warning(f'the run record for request {request_id} was not written: {unwritten}')
         logging.configure()

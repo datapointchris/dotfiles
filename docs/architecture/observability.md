@@ -58,8 +58,8 @@ The **run record** is a transcript of the walk rather than a verb's answer.
 `sinks.record` keeps every `Change` the engine yielded, under both lenses, so
 `RunRecord.verdict` grades what was found — `issue` for that same plan. Graded
 under the verb's lens instead, a box would report clean whenever its last run
-happened to be a `plan`, because a fold across the directory takes the newest
-record per box and cannot choose which verb wrote it. `report show` prints the
+happened to be a `plan`, because a reader that takes the newest record cannot
+choose which verb wrote it. `report show` prints the
 word as `found <verdict>` for that reason.
 
 **`status-<box>.json` is the narrowest**, written under the check lens alone. Its
@@ -72,7 +72,7 @@ An aggregator is a different tool on the same box, and the thing it reads has to
 be a door rather than a file, or the naming
 convention and the box-selection key become its problem to get right. `report
 list --json` carries the verdict, and both buckets of addresses behind it, for
-every run in the directory: this box's own and any copied in from another box.
+every run this box recorded.
 The `outcome` sentence beside them is a rendering and names three.
 
 ## Nothing here prunes anything
