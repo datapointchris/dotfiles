@@ -52,7 +52,10 @@ def root_spelled_out() -> list[str]:
 
 
 def every_example() -> list[str]:
-    return [found for _, command in nodes(get_command(app)) for found in EXAMPLE.findall(command.epilog or '')]
+    examples: list[str] = []
+    for _, command in nodes(get_command(app)):
+        examples.extend(EXAMPLE.findall(command.epilog or ''))
+    return examples
 
 
 def test_the_root_help_spells_out_the_session_sequence() -> None:

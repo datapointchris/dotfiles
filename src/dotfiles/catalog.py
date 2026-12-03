@@ -25,6 +25,7 @@ import typing
 from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
+from itertools import chain
 from pathlib import Path
 from typing import Any
 from typing import ClassVar
@@ -1617,9 +1618,11 @@ def retired_rows(declared: Any, entries: Mapping[str, tuple[Entry, ...]]) -> tup
 def entries_installing(installer: str, name: str, entries: Mapping[str, tuple[Entry, ...]]) -> list[Entry]:
     """The entries that install the copy a retired row names: a uv tool by its package, a placed file by its executable."""
     if installer == 'uv':
-        return [entry for cls in (UvTool, GitUvTool) for entry in entries[cls.section] if entry.name == name]
+        uv_entries = chain.from_iterable(entries[cls.section] for cls in (UvTool, GitUvTool))
+        return [entry for entry in uv_entries if entry.name == name]
     placers = (GoTool,) if installer == 'go' else (GithubRelease, CustomInstaller)
-    return [entry for cls in placers for entry in entries[cls.section] if entry.executable == name]
+    placed_entries = chain.from_iterable(entries[cls.section] for cls in placers)
+    return [entry for entry in placed_entries if entry.executable == name]
 
 
 NPM_LOCK_FILES = ('package.json', 'package-lock.json')

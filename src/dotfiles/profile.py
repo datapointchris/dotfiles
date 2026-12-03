@@ -625,7 +625,10 @@ def schema_of(hint: Any, definitions: dict[str, Any]) -> dict[str, Any]:
     origin, args = typing.get_origin(hint), typing.get_args(hint)
     if origin is Annotated:
         base, *marks = args
-        return {**schema_of(base, definitions), **{key: value for mark in marks for key, value in mark.keywords().items()}}
+        keywords: dict[str, Any] = {}
+        for mark in marks:
+            keywords.update(mark.keywords())
+        return {**schema_of(base, definitions), **keywords}
     if origin in UNIONS:
         arms = [arm for arm in args if arm is not types.NoneType]
         return schema_of(arms[0], definitions) if len(arms) == 1 else {'anyOf': [schema_of(arm, definitions) for arm in arms]}

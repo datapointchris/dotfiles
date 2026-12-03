@@ -14,6 +14,7 @@ import os
 import shutil
 import stat
 import subprocess
+from itertools import chain
 from pathlib import Path
 
 import pytest
@@ -538,7 +539,7 @@ def test_replacing_the_template_rewrites_its_copies_in_clones_and_leaves_edits(h
 def test_pre_commit_install_takes_the_template_hook_as_its_own(templated_repo: Path) -> None:
     """A hook pre-commit does not recognize is moved to <stage>.legacy and run as
     well as pre-commit's own, so every check would run twice."""
-    stages = [flag for stage in steps.TEMPLATE_HOOK_STAGES for flag in ('-t', stage)]
+    stages = list(chain.from_iterable(('-t', stage) for stage in steps.TEMPLATE_HOOK_STAGES))
     env = {**os.environ, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull}
     subprocess.run(['pre-commit', 'install', *stages], cwd=templated_repo, env=env, check=True, capture_output=True)
 

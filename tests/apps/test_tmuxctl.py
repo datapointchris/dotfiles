@@ -30,6 +30,7 @@ import shlex
 import subprocess
 import sys
 import time
+from itertools import chain
 from typing import Any
 
 import pytest
@@ -250,7 +251,8 @@ def coordinator_window(build):
 def seated(build, columns, window_id='@2', arrivals=None, capacity=2, opener='%1', **kwargs):
     """A window opened for `opener`'s workers, by default with every worker in it arrived and still there."""
     if arrivals is None:
-        arrivals = tuple(spec[0] for column in columns for spec in column if spec[1] == 'worker')
+        specs = chain.from_iterable(columns)
+        arrivals = tuple(spec[0] for spec in specs if spec[1] == 'worker')
     return build(window_id, columns, opener=opener, capacity=capacity, arrivals=arrivals, **kwargs)
 
 

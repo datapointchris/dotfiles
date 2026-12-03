@@ -28,6 +28,7 @@ import datetime as dt
 import platform
 import time
 from collections.abc import Sequence
+from itertools import chain
 from pathlib import Path
 
 import typer
@@ -249,7 +250,9 @@ def declared(machine: machines.Machine, measurement: network.Measurement) -> Dec
     """
     routes = routing.read(offline=False, declared_at=routing.stacked_copy(paths.REPO_ROOT, machine.overlays, machine.coordinates))
     refused = {verdict.landed or verdict.probe.host for verdict in measurement.verdicts if not verdict.reachable}
-    answered = {host for verdict in measurement.verdicts if verdict.reachable for host in (verdict.probe.host, verdict.landed) if host}
+    reached = (verdict for verdict in measurement.verdicts if verdict.reachable)
+    reached_hosts = chain.from_iterable((verdict.probe.host, verdict.landed) for verdict in reached)
+    answered = {host for host in reached_hosts if host}
     target = coordinates.target_for(machine.coordinates)
     items = resolve.resolve(catalog.load(), machine).items
     return Declared(
