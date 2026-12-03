@@ -3,9 +3,10 @@
 Nothing here shells out — `sinks.keep` wrote the records on the way past, so this
 reads them off disk and does not change when the resources move underneath it.
 
-`path` exists to be substituted into another command: `ifiles upload "$(dotfiles
-report path)"` is the whole fleet-analysis loop, which is why it prints a bare
-path to stdout and nothing else. It is not the only place a path appears, though,
+`path` exists to be substituted into another command, as in `jq . "$(dotfiles
+report path)"`, which is why it prints a bare path to stdout and nothing else.
+The records stay on the box that wrote them, and a log shipper reads them there.
+It is not the only place a path appears, though,
 because a verb that makes you go and ask for one is a verb nobody knows about:
 `latest` and `show` render it too, and a failed `apply` prints it unasked.
 """
@@ -15,7 +16,6 @@ from __future__ import annotations
 import dataclasses as dc
 import json
 import statistics
-import tempfile
 from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -26,23 +26,14 @@ from pathlib import Path
 import typer
 from rich.table import Table
 
-from dotfiles import paths
-from dotfiles import publishing
-from dotfiles import remote as transport
 from dotfiles import runs
-from dotfiles.commands import QuietOption
-from dotfiles.commands import VerboseOption
-from dotfiles.commands import verbosity
 from dotfiles.output import VERDICT_COLORS
 from dotfiles.output import Phrase
 from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.output import error
-from dotfiles.output import hint
-from dotfiles.output import render_note
 from dotfiles.output import warn
 from dotfiles.resources import OutcomeStatus
-from dotfiles.session import Session
 from dotfiles.vocabulary import ExitCode
 
 app = typer.Typer(
@@ -59,7 +50,7 @@ app = typer.Typer(
 JsonOption = typer.Option(False, '--json', help='Emit machine-readable output on stdout')
 
 LimitOption = typer.Option(20, '--limit', '-n', min=0, help='Most recent N only')
-"""One option and one meaning for both verbs that take it.
+"""How many runs `list` shows.
 
 **Zero asks for nothing**, here and on every other `--limit` in this CLI. The
 caller that computes a bound, `--limit "$(remaining)"`, is the one that reaches
@@ -467,229 +458,6 @@ def show(identifier: str = typer.Argument(..., help='Run id, or a unique prefix'
 def path(identifier: str = typer.Argument(None, help='Run id (default: the newest)')) -> None:
     """Print a run record's path, for piping into another command."""
     print(find(identifier))
-
-
-@app.command(
-    'upload',
-    epilog=(
-        'Examples:\n\ndotfiles report upload — send every record the remote does not have\n\ndotfiles report upload RUN — send one run'
-    ),
-)
-def upload(
-    identifier: str = typer.Argument(None, help='Run id (default: every record the remote does not have)'),
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Send this machine's run records to the remote, masked.
-
-    Bare it is a reconcile rather than a push: the shelf is listed, and only the
-    records missing from it are sent. So it is idempotent, it is the whole answer
-    to "keep these in sync", and it needs no second verb — running it twice sends
-    nothing the second time. One closed verb vocabulary runs across every resource,
-    which is why this is `upload` beside `status upload` and `bundle upload` rather
-    than a `sync` that means the same act under a third name.
-
-    **Both files, always.** A run writes a `.json` of what it decided and a
-    `.jsonl` of what it ran, and each answers half of a failure — the first its
-    scope, the second its cause. Sending one is the shape that makes somebody ask
-    for the other.
-
-    Only this box's own records. The runs directory also holds what `report
-    download` fetched, so a bare "upload everything" would put a peer's records on
-    this machine's shelf.
-    """
-    verbosity(verbose, quiet)
-    directory, sent = send(identifier)
-    if not sent:
-        render_note(f'{directory} already has every record for this machine')
-        raise typer.Exit(ExitCode.CONVERGED)
-    render_note(f'sent {sent} file(s) to {directory}')
-
-
-@app.command(
-    'download',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles report download --machine NAME — what that apply installed\n\n'
-        'dotfiles report download --machine NAME -n 1 — its newest run only'
-    ),
-)
-def download(
-    machine: str = typer.Option(None, '--machine', help="Whose shelf to read, by its profile's machine name (default: this machine's)"),
-    limit: int = LimitOption,
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Fetch a machine's run records off the remote, so they can be read here.
-
-    The counterpart to `upload`. A record says what an `apply` decided and what it
-    ran, and the remote holds the only copy another box can reach — which makes this
-    the route to "what did that apply actually install".
-
-    A reconcile in the same shape as `upload`: only what the local runs directory
-    does not already hold, so running it twice fetches nothing the second time.
-
-    Records land in the same directory `list` and `show` read, and are addressed
-    afterwards by run id. What travels is the screened copy: identifying values
-    inside a record are replaced before it is sent, and the filename is not — a
-    published run is filed under the box's own name, which is what `list --machine`
-    matches and what the line printed at the end of a fetch names.
-    """
-    verbosity(verbose, quiet)
-    where = transport.reachable()
-    named = machine or Session.resolve(None).machine_name
-    directory = transport.reports_for(where, named)
-    listed = transport.listed(where, directory) or ()
-
-    records = sorted((name for name in listed if name.endswith('.json')), reverse=True)
-    # The shelf, not the slice. Guarding on what `--limit` left reports an empty
-    # remote to a caller who asked for none of it, and sends them to the other
-    # machine to fill a shelf that is already full.
-    if not records:
-        error(f'the remote holds no run records for {named} at {directory}')
-        hint('send some from that machine with: dotfiles report upload')
-        raise typer.Exit(ExitCode.ISSUE)
-
-    wanted = records[:limit]
-    fetched = 0
-    for name in wanted:
-        # Both files, for the reason `upload` sends both: the record carries what a
-        # run decided and the log carries what it ran, and each answers half of a
-        # failure. A log the shelf never received is skipped rather than refused.
-        for one in (name, f'{Path(name).stem}.jsonl'):
-            local = paths.RUNS_DIR / one
-            if local.exists() or one not in listed:
-                continue
-            transport.pull(where, f'{directory}/{one}', local)
-            fetched += 1
-
-    if not fetched:
-        # Scoped to what was asked for, because that is what was looked at. A shelf
-        # of fifty with the newest twenty local is not a shelf this run drained.
-        held = f'the newest {len(wanted)}' if len(wanted) < len(records) else 'every record'
-        render_note(f'{paths.under_home(paths.RUNS_DIR)} already holds {held} on that shelf')
-        raise typer.Exit(ExitCode.CONVERGED)
-
-    render_note(f'fetched {fetched} file(s) from {directory}')
-    hint(f'read them with: dotfiles report list --machine {runs.machine_of(Path(wanted[0]).stem)}')
-    raise typer.Exit(ExitCode.CONVERGED)
-
-
-def send(identifier: str | None) -> tuple[str, int]:
-    """The shelf written to, and how many files reached it.
-
-    Its own function because `publish_after_apply` needs the same act without the
-    verb's verbosity handling or its exit codes — a command function calling
-    another command function inherits both, and typer's argument defaults are not
-    the same thing as Python's.
-
-    **`MACHINE_ID` selects, and the trust coordinate only screens.** `runs.begin`
-    stamps every filename with the bare hostname on every box, so that is the one
-    name `list_runs` can match. `publishing.discriminator` answers a different
-    question — which name may *leave* here — and gives a blake2b digest to a
-    hostname carrying a hyphen or a box off the fleet. Selecting on it matched no
-    file at all and reported the digest, which appears in nothing the reader can
-    see.
-    """
-    where = transport.reachable()
-    session = Session.resolve(None)
-
-    directory = transport.reports_for(where, session.machine_name)
-    chosen = [find(identifier)] if identifier else runs.list_runs(machine=paths.MACHINE_ID)
-    if not chosen:
-        error(f'no runs recorded for {paths.MACHINE_ID}')
-        raise typer.Exit(ExitCode.ISSUE)
-
-    already = frozenset(transport.listed(where, directory) or ())
-    identities = publishing.identifying(publishing.configured_hostname())
-    sent = 0
-    # One directory for the whole send, removed when it ends. A record and its
-    # log share a stem and differ by suffix, and two runs cannot share a
-    # filename, so nothing staged here collides.
-    with tempfile.TemporaryDirectory(prefix='dotfiles-report-') as staging:
-        for record in chosen:
-            for local in (record, record.with_suffix('.jsonl')):
-                if not local.is_file() or local.name in already:
-                    continue
-                transport.push(where, masked_copy(local, identities, Path(staging)), directory)
-                sent += 1
-    return directory, sent
-
-
-def screened(payload: object, identities: Mapping[str, str]) -> object:
-    """Rooted first, then masked, and the order is what keeps the file readable.
-
-    `rooted` turns every path under this home into `~/…`, which is both how a
-    person writes one and how the account name leaves most of the document. What
-    masking then finds is the handful that are not paths — an answer a command
-    printed, a domain in an argument — and those become a placeholder because
-    there is no shorter true form of them.
-
-    Masking first would reach the same names and spell them
-    `/home/<account-this-runs-as>/.local/bin/dotfiles`, which is a path nobody can
-    read and a `~` that was available the whole time.
-    """
-    return publishing.masked(publishing.rooted(payload, str(Path.home())), identities)
-
-
-def masked_copy(local: Path, identities: Mapping[str, str], into: Path) -> Path:
-    """The same file with every identifying name taken out, written into `into`.
-
-    A copy rather than a rewrite, because the record on this machine is the
-    account of what happened here and screening it in place would take that away
-    from the one box entitled to it.
-
-    **The caller owns the directory, and that is what makes it disposable.** A
-    `mkdtemp` here answers to nobody: every file sent leaves a directory that
-    nothing removes, and where `/tmp` is a tmpfs those are resident pages. A
-    scheduled check that uploads twice a day then fills memory on a timer.
-
-    `.jsonl` is handled line by line so the file stays line-delimited JSON: the
-    whole file is not one document, and a raw-text pass would hold until a name
-    contained a character JSON escapes.
-    """
-    if into.resolve() == local.parent.resolve():
-        # The copy keeps the record's filename, so staging into its own directory
-        # screens it in place — and the account of what happened on this box is
-        # then gone, which is the one thing the copy exists to prevent.
-        raise ValueError(f'{into} is where the record already lives, so staging there would overwrite it')
-    staged = into / local.name
-    if local.suffix == '.jsonl':
-        lines = (screened(json.loads(line), identities) for line in local.read_text().splitlines() if line.strip())
-        staged.write_text(''.join(json.dumps(line) + '\n' for line in lines))
-        return staged
-    staged.write_text(json.dumps(screened(json.loads(local.read_text()), identities), indent=2) + '\n')
-    return staged
-
-
-def publish_after_apply() -> None:
-    """Publish this run's record, where the machine asked for that to be automatic.
-
-    Off unless `remote.publish_reports_after_apply` says otherwise, for the reason
-    `status.publish_after_apply` gives: a converge that reaches a server unasked is
-    a change in posture on a monitored network.
-
-    **Unlike the status, this publishes a failed run too.** A status describes what
-    the machine *is*, and one composed from a half-finished apply describes a
-    machine part way through being something else. A record describes what a run
-    *did*, and the run that failed is the one worth reading.
-
-    Every failure is a warning rather than an exit code. The apply's verdict is
-    about the machine, and failing it because a server did not answer would report
-    a converged box as broken.
-    """
-    found = transport.read()
-    if found.remote is None or not found.remote.publish_reports_after_apply:
-        return
-    try:
-        directory, sent = send(None)
-    except typer.Exit:
-        return
-    except Exception as failed:
-        warn(f'this run finished and its record was not published: {failed}')
-        return
-    if sent:
-        render_note(f'published {sent} file(s) to {directory}')
 
 
 @app.command(

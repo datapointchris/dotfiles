@@ -16,8 +16,8 @@ carries its step breakdown and `record_outcome` will not accept one without it.
 The split matters because "the install was slow" and "the *downloads* were slow"
 are different findings, and only a per-step number tells them apart.
 
-Reading a record needs no special tooling — it is JSON. One machine reads another's
-by fetching it with `dotfiles report download`.
+Reading a record needs no special tooling — it is JSON. A record never leaves the
+box that wrote it, so a log shipper reading `runs/` is how another place sees it.
 
 **Records are kept indefinitely.** There is no retention bound and no prune verb,
 because the value of the history is that it goes back: "is this getting slower"
@@ -633,9 +633,9 @@ def list_event_logs(runs_dir: Path | None = None, *, machine: str | None = None,
     this could not find.
 
     `machine` filters on the stem exactly as `list_runs` does, and every caller
-    here passes this box: `report download` puts a peer's logs in `runs/`, so one
-    fetched mid-run is otherwise the newest log in the directory and a follow pane
-    would switch to narrating a different computer.
+    here passes this box: `runs/` can hold a peer's logs copied in from another
+    box, and one copied mid-run is otherwise the newest log in the directory, so a
+    follow pane would switch to narrating a different computer.
     """
     directory = runs_dir or paths.RUNS_DIR
     if not directory.exists():

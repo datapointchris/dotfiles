@@ -269,50 +269,6 @@ def rooted(value: Any, home: str) -> Any:
     return value
 
 
-def placeholder(what: str) -> str:
-    """What a masked name is replaced by, built from the reason it is masked.
-
-    Derived rather than tabulated, so there is no second structure to keep in step
-    with `identifying`. A leading article goes because `<the-windows-account>`
-    reads worse than `<windows-account>` and carries nothing extra.
-    """
-    return '<' + what.lower().removeprefix('the ').replace(' ', '-') + '>'
-
-
-def masked(value: Any, identities: Mapping[str, str]) -> Any:
-    """Every identifying name replaced in place, keeping the shape around it.
-
-    **Masking rather than withholding, because a run record is read by a person
-    diagnosing a failure.** Dropping the line takes the command, its exit code and
-    its timing with it. `screened` drops rows instead, for a document whose
-    consumer is a bundle builder that can afford to lose one.
-
-    **Case-insensitive**, because `machine_id` lowercases and Windows reports a
-    hostname in upper — so a case-sensitive pass reads the asset tag straight past
-    and the gate then refuses the document.
-
-    **Longest first**, so a name containing another does not leave the shorter
-    one's placeholder embedded in a half-substituted string.
-
-    Recursive over the whole document: an account name can appear in any string a
-    resource chose to write.
-    """
-    named = sorted(((value, placeholder(what)) for what, value in identities.items() if value), key=lambda pair: len(pair[0]), reverse=True)
-    return masking(value, named)
-
-
-def masking(value: Any, named: list[tuple[str, str]]) -> Any:
-    if isinstance(value, str):
-        for name, token in named:
-            value = re.sub(re.escape(name), token, value, flags=re.IGNORECASE)
-        return value
-    if isinstance(value, dict):
-        return {key: masking(item, named) for key, item in value.items()}
-    if isinstance(value, list):
-        return [masking(item, named) for item in value]
-    return value
-
-
 def identifying(hostname: Hostname) -> dict[str, str]:
     """The names that must not leave, read off the machine this is running on.
 

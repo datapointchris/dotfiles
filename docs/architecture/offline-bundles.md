@@ -36,11 +36,8 @@ to describe in a sentence.
                               │
                               ▼
                         apply --offline   unpacks the newest archive into
-                              │           staged/<archive name>/, then reads
-                              │           across the whole stack
-                              ▼
-  report download ◀──── report upload     what that apply decided and ran
-        (pull)
+                                          staged/<archive name>/, then reads
+                                          across the whole stack
 ```
 
 Each round is planned against the last. The blocked box publishes what it has,
@@ -274,13 +271,13 @@ once it is uploaded, because a builder's cache outlives the pass.
 ## The automatic legs are off by default
 
 The `[remote]` settings close the loop with nothing typed: fetching a bundle,
-publishing a status, publishing a run's record, and requesting a bundle when
-blocked items are behind. Each defaults to false.
+publishing a status, and requesting a bundle when blocked items are behind. Each
+defaults to false. A run's record never travels, so no setting sends one.
 
 Read that as one decision. The restricted network is what decides it: the fault worth avoiding there is a machine reaching a server nobody
 pointed it at. Each leg's module records what its own setting gates —
-`src/dotfiles/reconcile.py`, `src/dotfiles/commands/status.py`,
-`src/dotfiles/commands/report.py` and `src/dotfiles/bundle_requests.py`.
+`src/dotfiles/reconcile.py`, `src/dotfiles/commands/status.py` and
+`src/dotfiles/bundle_requests.py`.
 
 The nonfleet config turns the request on, because the box it serves cannot
 download what its network blocks. The rest stay off there too.

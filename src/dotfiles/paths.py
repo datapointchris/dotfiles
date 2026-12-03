@@ -82,9 +82,9 @@ FLAGS_FILE = INSTALL_DIR / 'flags.yml'
 # deleting it changes what the tool can answer rather than costing a recompute. Each
 # machine keeps its own.
 #
-# Every name carries the machine, because `report download` puts another machine's
-# records here and a directory can be copied whole. Without it the second machine's
-# "what happened last" overwrites the first's.
+# Every name carries the machine, because a directory can be copied whole onto
+# another box. Without it the second machine's "what happened last" overwrites the
+# first's.
 STATE_HOME = xdg_home('XDG_STATE_HOME', '.local/state') / 'dotfiles'
 RUNS_DIR = STATE_HOME / 'runs'
 

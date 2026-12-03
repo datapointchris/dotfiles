@@ -6,9 +6,9 @@ duration of the run the stream exists and the record does not. Every discovery
 path here goes through the `.jsonl` files for that reason, and a reader routed
 through the records would find the live run last rather than first.
 
-The other half is `report download`. Another machine's stream arrives in the same
-directory, so "the newest file" and "the newest run on this box" are
-different questions and only the second one is ever being asked.
+The other half is a directory copied from another box. Another machine's stream can
+sit in the same directory, so "the newest file" and "the newest run on this box"
+are different questions and only the second one is ever being asked.
 """
 
 from __future__ import annotations
@@ -49,8 +49,8 @@ def test_a_run_in_progress_is_found_before_it_has_a_record(runs_dir: Path) -> No
 
 
 def test_another_machines_newer_stream_is_not_this_boxs_latest(runs_dir: Path) -> None:
-    """`report download` puts a peer's stream in `runs/`, so the newest file and the
-    newest local run are different questions. Answering the first would have a follow
+    """A copied directory can put a peer's stream in `runs/`, so the newest file and
+    the newest local run are different questions. Answering the first would have a follow
     pane switch to narrating a different computer mid-session."""
     mine = stream(runs_dir, '20260815T100000Z', ran('git status'))
     stream(runs_dir, '20260815T120000Z', ran('brew list'), machine=OTHER)

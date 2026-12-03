@@ -248,8 +248,7 @@ class TestListing:
     def test_a_machine_whose_name_contains_hyphens_still_filters(self, runs_dir):
         """Asserting which record comes back rather than how many. One record per
         machine makes a count of 1 the answer for the filter and for its exact
-        inverse, so `==` could become `!=` in `list_runs` with this still green —
-        and did, in the form that sent `report upload` looking for a digest."""
+        inverse, so `==` could become `!=` in `list_runs` with this still green."""
         runs.write(a_run(machine='macos-personal-workstation'), runs_dir)
         record = a_run(machine='linux-lxc-server')
         record.started_at = '2026-08-01T00:00:00Z'

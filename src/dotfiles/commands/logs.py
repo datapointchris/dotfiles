@@ -224,8 +224,8 @@ def show(
     """Print one run's debug stream.
 
     With no argument this is the newest run on *this* machine, which is not the
-    newest file in the directory: `report download` puts other machines' logs in
-    `runs/`, so another box's check fetched mid-run would otherwise be the answer.
+    newest file in the directory: `runs/` can hold logs copied in from another box,
+    and one copied mid-run would otherwise be the answer.
 
     `--follow` keeps the pane live across runs. Start it once beside the terminal
     you are working in, and it moves to each new run's stream as that run opens

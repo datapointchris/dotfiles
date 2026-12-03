@@ -344,10 +344,10 @@ def test_an_install_that_left_the_item_absent_is_named_in_the_listing(sandbox: S
 
 
 def test_latest_follows_this_box_link_rather_than_the_newest_record(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """`runs/` is shared by the whole fleet, so the newest record in it is whichever
-    machine ran most recently. The link is what makes `latest` a statement about
-    this box — asserted by writing the older record last, which is what a Mac's
-    record arriving by `report download` looks like from here."""
+    """`runs/` can hold other boxes' records, so the newest record in it is
+    whichever machine ran most recently. The link is what makes `latest` a
+    statement about this box — asserted by writing the older record last, which is
+    what a Mac's record copied in looks like from here."""
     record(sandbox, identifier='newerbyname1', verb='plan', when='20260202T000000Z')
     record(sandbox, identifier='writtenlast1', verb='check', when='20260101T000000Z')
 

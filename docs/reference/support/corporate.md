@@ -85,10 +85,9 @@ bundle can be built against it.
 which is what `bundle check` and `bundle show` read, and for a tarball carried
 across by hand from somewhere the search does not look.
 
-To read back what an apply did, `dotfiles report upload` from the restricted box and
-`dotfiles report download --machine wsl-work-workstation` where the network is.
-The record says what the run decided and the log beside it says what it ran,
-which is the pair that answers a converge nobody was watching.
+To read back what an apply did, run `dotfiles report latest` on the restricted
+box. The record says what the run decided, and `dotfiles logs` prints what it ran.
+Neither leaves the box.
 
 On a machine with no CLI yet the bootstrap comes first.
 `./install.sh --offline` finds the newest archive in the download

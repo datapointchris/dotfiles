@@ -127,7 +127,6 @@ class TestReadingTheTable:
         assert found.remote.keep_bundles == transport.DEFAULT_KEEP
         assert found.remote.fetch_bundle_when_none_is_staged is False
         assert found.remote.publish_status_after_offline_apply is False
-        assert found.remote.publish_reports_after_apply is False
 
     def test_every_flag_is_a_field_and_a_key(self) -> None:
         """`FLAGS` is what `config show` renders and what the parser accepts. A name

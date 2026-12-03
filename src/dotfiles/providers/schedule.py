@@ -74,8 +74,8 @@ def answer(machine: Machine | None, config: settings.Config | None = None) -> An
     timer never sees. `None` is a caller with no machine, and the config alone
     decides.
 
-    **Off unless something says otherwise**, which is the direction
-    `remote.publish_reports_after_apply` already fails in and for the same reason.
+    **Off unless something says otherwise**, which is the direction every
+    `[remote]` flag fails in, for the same reason.
     A timer is a standing background process that outlives the session installing
     it, and this one runs `check --refresh` — one request per declared release,
     once a day, forever. Behind a monitored egress that is a workstation

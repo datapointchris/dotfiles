@@ -97,7 +97,6 @@ machine that says nothing.
 FLAGS = (
     'fetch_bundle_when_none_is_staged',
     'publish_status_after_offline_apply',
-    'publish_reports_after_apply',
     'request_bundle_when_blocked_items_are_behind',
 )
 """The boolean settings in the `[remote]` table, in the order they are shown.
@@ -188,7 +187,6 @@ class Remote:
 
     fetch_bundle_when_none_is_staged: bool = False
     publish_status_after_offline_apply: bool = False
-    publish_reports_after_apply: bool = False
     request_bundle_when_blocked_items_are_behind: bool = False
     """Whether `apply` asks a builder for the blocked items it lacks, then waits for the bundle.
 
@@ -239,23 +237,19 @@ class Remote:
 
 BUNDLES = 'bundles'
 STATUSES = 'status'
-REPORTS = 'reports'
 REQUESTS = 'requests'
 """The kinds of artifact under `root`, and dotfiles decides all of them.
 
 A *shelf* is one machine's directory inside one of these — `<root>/bundles/<machine>`
 — which is what every `--machine` flag here reads and what `bundles_for`,
-`statuses_for`, `reports_for` and `requests_for` build. These are kinds, not shelves: one word for
+`statuses_for` and `requests_for` build. These are kinds, not shelves: one word for
 both would leave the term with two referents on one help screen.
 
 `requests` is the one kind written by both ends. A restricted box leaves a request
 there, the builder answers beside it, and `bundle_requests` owns the shapes.
 
-`reports` differs from the others in who reads it. A bundle and a status are
-consumed by this tool, on the other end of the offline loop. A report is consumed
-by a person, which is why it is the one kind whose contents are masked rather than
-row-screened — `publishing.masked` records why.
-
+Run records have no kind here. They stay on the box that wrote them, where the
+warehouse reads them.
 
 A remote's layout is this tool's to choose because both ends of the exchange are
 this tool — nothing else reads these directories, and a machine that had to
@@ -276,10 +270,6 @@ def bundles_for(remote: Remote, machine: str) -> str:
 
 def statuses_for(remote: Remote, machine: str) -> str:
     return remote.directory(STATUSES, machine)
-
-
-def reports_for(remote: Remote, machine: str) -> str:
-    return remote.directory(REPORTS, machine)
 
 
 def requests_for(remote: Remote, machine: str) -> str:
@@ -418,8 +408,6 @@ def read(config: settings.Config | None = None) -> Configured:
     problems.extend([problem] if problem else [])
     publish, problem = flag(table, 'publish_status_after_offline_apply')
     problems.extend([problem] if problem else [])
-    reports, problem = flag(table, 'publish_reports_after_apply')
-    problems.extend([problem] if problem else [])
     requesting, problem = flag(table, 'request_bundle_when_blocked_items_are_behind')
     problems.extend([problem] if problem else [])
 
@@ -440,7 +428,6 @@ def read(config: settings.Config | None = None) -> Configured:
             from_table=frozenset(set(table) & KEYS),
             fetch_bundle_when_none_is_staged=fetch,
             publish_status_after_offline_apply=publish,
-            publish_reports_after_apply=reports,
             request_bundle_when_blocked_items_are_behind=requesting,
             request_hook_url=str(hook_url),
         )
