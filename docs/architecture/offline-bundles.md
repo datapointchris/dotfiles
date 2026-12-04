@@ -268,6 +268,130 @@ run. Both live on whatever ran the pass, so a pass in a throwaway container leav
 only its console lines, in that container's output. A pass deletes each archive
 once it is uploaded, because a builder's cache outlives the pass.
 
+## The bundle service protocol signs each call per machine under RFC 9421
+
+A bundle service takes a box's request over HTTP, builds one bundle for it, and
+serves that bundle until the box confirms it arrived. dotfiles publishes the
+protocol as the JSON Schemas below, under `schemas/`. Any server that answers the
+calls below with those documents is a bundle service.
+
+| Document | Schema | Written by | Read by |
+| --- | --- | --- | --- |
+| request | `bundle-request.schema.json` | the box | the build, whole |
+| request state | `bundle-request-state.schema.json` | the service | the box |
+| bundle record | `bundle-record.schema.json` | the build | the service passes it through, and the box verifies the archive against it |
+| signature vector | `bundle-request-signature-vector.schema.json` | `task schemas:write`, from the signer | every signer and verifier |
+
+Each schema holds its examples in its own `examples` keyword. Whoever copies a
+schema file copies its examples with it. Tests of a server send the request
+example and check each answer against the schemas.
+
+**The calls.** Every box call is under one configured base URL, such as
+`https://<service>/api/v1/bundle-requests`.
+
+| Call | Caller | Answer |
+| --- | --- | --- |
+| `POST {base}` | the box, with a request document | 202, `{id, state}`, and `Location: {base}/{id}` |
+| `GET {base}` | the box | 200, this machine's live requests, zero or one |
+| `GET {base}/{id}` | the box | 200, the request state, held up to RFC 7240's `Prefer: wait`, at most 25 s |
+| `GET {base}/{id}/archive` | the box | 200 or 206, the archive, resumable with `Range`, with `Cache-Control: no-store` |
+| `POST {base}/{id}/received` | the box, once it has verified the archive | 204, and the request reads `collected` |
+| `GET {base}/{id}/document` | the build | 200, `{id, machine, document}`, under a credential the service gives the build |
+
+The service mints each request's id as a UUIDv7, so the request document carries
+none. The build learns the id from the document call and writes it into the
+bundle's `bundle.json` as `request`. A state moves one way:
+
+```text
+queued ──▶ building ──▶ ready ──▶ collected
+   │           │           │
+   └───────────┴───────────┴──▶ failed | superseded
+```
+
+A `ready` answer carries the record and the archive's path. A `failed` answer
+carries the error and the build log's last lines. A newer request from the same
+machine supersedes the one before it.
+
+**Every box call carries an RFC 9421 HMAC-SHA256 signature, keyed per machine.**
+The key id is the profile's `machine:`, and the service holds one secret for each.
+A call to the request POST looks like this:
+
+```http
+POST /api/v1/bundle-requests HTTP/1.1
+Content-Digest: sha-256=:ODLu8JdNZ59nxAHnmm3yQ+0hYwJnZRwQiRTEZ3hRSH0=:
+Signature-Input: req=("@method" "@path" "content-digest");created=1764790000;keyid="example-workstation";alg="hmac-sha256"
+Signature: req=:ExByXqB4qp1471m1vzy229gL8c7axreX+OWHc6j4PO4=:
+```
+
+The signature is the HMAC of the signature base below. Its lines are joined by
+LF, with no LF after the last:
+
+```text
+"@method": POST
+"@path": /api/v1/bundle-requests
+"content-digest": sha-256=:ODLu8JdNZ59nxAHnmm3yQ+0hYwJnZRwQiRTEZ3hRSH0=:
+"@signature-params": ("@method" "@path" "content-digest");created=1764790000;keyid="example-workstation";alg="hmac-sha256"
+```
+
+- A GET covers `@method` and `@path`. Every POST also covers `content-digest`,
+  the RFC 9530 sha-256 of its body, even when the body is empty.
+- The key is the secret file's bytes with surrounding ASCII whitespace removed.
+  When `openssl rand -base64 48` wrote the file, its 64 characters are the key.
+  The newline after them is no part of it.
+- The service's clock and `created` may differ by 300 s at most.
+
+**A verifier runs its checks in one order, and refuses on the first that fails.**
+The vectors name each refusal as this table does.
+
+| Refusal | Status | The call |
+| --- | --- | --- |
+| `malformed-signature` | 401 | cannot be read as one signature, in any of the cases listed below the table |
+| `uncovered-component` | 401 | leaves `@method` or `@path` uncovered, or is a POST leaving `content-digest` uncovered |
+| `keyid-not-a-machine-name` | 401 | names a `keyid` that fails the profile's machine-name pattern |
+| `created-stale` | 401 | was signed more than 300 s before the service's clock |
+| `created-future` | 401 | was signed more than 300 s after it |
+| `unknown-keyid` | 401 | names a `keyid` that names no signer file |
+| `secret-too-short` | 401 | names a machine whose secret is under 32 bytes, an empty one included |
+| `signature-mismatch` | 401 | carries a signature that differs from the HMAC under its machine's secret |
+| `digest-mismatch` | 401 | carries a body that is not the one its signed `Content-Digest` names |
+| `machine-mismatch` | 403 | is signed by one machine and carries a request document naming another |
+
+A call is `malformed-signature` in each of these cases:
+
+- `Signature-Input` or `Signature` is missing, or does not parse as RFC 8941.
+- The two headers do not carry exactly one signature, under one label.
+- The signature has no `keyid` string or no `created` integer.
+- It names an `alg` other than `hmac-sha256`.
+- It covers one component twice.
+- It covers a derived component other than `@method` and `@path`.
+- It covers a header that the call does not carry.
+- It covers a value that is not ASCII.
+
+Each vector row that fails two checks expects the earlier refusal, so the vectors
+pin the order as well as the reasons. The order guards the signers directory. A `keyid` of `../../../../dev/null` fails
+the pattern before any file is read. Read anyway, it would yield an empty key,
+and anyone can compute an HMAC under an empty key. The service reads only a name
+that the signers directory lists, and refuses a short secret for the same reason.
+
+**The signature vectors are the decision table that every implementation passes.**
+`src/dotfiles/bundle_request_signature_vectors.py` signs each row with the signer
+in `src/dotfiles/bundle_service.py`, and `task schemas:write` writes the rows into
+the vector schema. `tests/install/test_bundle_service.py` signs each vector again
+and runs the verifier over it against a real signers directory. Another
+language's implementation passes on two counts. Its signer reproduces each
+vector's headers byte for byte. Its verifier reaches each vector's verdict. The
+signer also reproduces RFC 9421's own HMAC example, Appendix B.2.5.
+
+When a network intercepts TLS, it sees only signatures. Each one is bound to one
+method, path, body digest and five-minute window. The secret never crosses it.
+
+- *Rejected:* an OAuth client per box through client credentials. Its secret
+  crosses the intercepting proxy on every token request.
+- *Rejected:* `private_key_jwt` client authentication. No secret travels, but the
+  access token does, and a captured token replays until it expires.
+- *Rejected:* headers of dotfiles' own naming. RFC 9421 names the same facts, and
+  a stranger's server checks it with any RFC 9421 library.
+
 ## The automatic legs are off by default
 
 The `[remote]` settings close the loop with nothing typed: fetching a bundle,

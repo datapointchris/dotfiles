@@ -108,7 +108,10 @@ class Matches:
         return '' if re.search(self.pattern, value) else f'is {value!r}, which is not {self.meaning}'
 
 
-MachineName = Annotated[str, Matches(r'^[A-Za-z0-9][A-Za-z0-9._-]*$', 'one filename of letters, digits, dots, dashes and underscores')]
+MACHINE_NAME = Matches(r'^[A-Za-z0-9][A-Za-z0-9._-]*$', 'one filename of letters, digits, dots, dashes and underscores')
+"""What a `machine:` may be: one filename, so it can name a file."""
+
+MachineName = Annotated[str, MACHINE_NAME]
 BundleName = Annotated[str, OneOf(tuple(axes.PLATFORM_BUNDLES))]
 OverlayPath = Annotated[str, Matches(r'^(~[/\\]|/|[A-Za-z]:[/\\])', 'an absolute or ~-rooted path')]
 

@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/datapointchris/dotfiles/schemas/bundle-request.schema.json",
+  "title": "dotfiles bundle request",
+  "description": "What a box asks the bundle service to build: its profile, its CPU, the status it measured and the entries it wants. The service mints the request's id, so the document carries none. `machine`, `status.machine` and `profile.machine` name one machine, which the build checks.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "machine",
+    "arch",
+    "status",
+    "requested_at",
+    "dotfiles_commit",
+    "entries",
+    "profile"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "description": "The version of the request format the document is written in.",
+      "const": 1
+    },
+    "machine": {
+      "description": "The profile's `machine:`, which is the signature's keyid.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "arch": {
+      "description": "The box's CPU, which the bundle's binaries are built for.",
+      "enum": [
+        "x86_64",
+        "arm64"
+      ]
+    },
+    "status": {
+      "$ref": "#/$defs/StatusDocument"
+    },
+    "requested_at": {
+      "description": "When the box made the request, in UTC.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "dotfiles_commit": {
+      "description": "The commit the box's dotfiles engine was built from, cut to twelve characters, empty where the box could not tell.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{0,40}$"
+    },
+    "entries": {
+      "description": "The entry names wanted. Empty asks for every bundled entry the status shows behind.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "profile": {
+      "description": "The box's profile as it wrote it, without its overlays, which the build resolves against the base tree.",
+      "$ref": "profile.schema.json"
+    }
+  },
+  "$defs": {
+    "StatusDocument": {
+      "description": "What `dotfiles plan` measured on the box over the publishable resources, screened by the publishing gate before it left. The status document keeps its own `version`, which an added key does not move, so the schema leaves its objects open to keys it does not name.",
+      "type": "object",
+      "required": [
+        "version",
+        "verb",
+        "machine",
+        "checked",
+        "scope",
+        "verdict",
+        "resources"
+      ],
+      "properties": {
+        "version": {
+          "description": "The version of the status document's format.",
+          "const": 2
+        },
+        "verb": {
+          "description": "Which question produced it. A bundle is planned against `plan`.",
+          "enum": [
+            "plan",
+            "check"
+          ]
+        },
+        "machine": {
+          "description": "The profile's `machine:`.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "checked": {
+          "description": "When the measurement started.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "scope": {
+          "description": "The resources it covers. A resource outside it says nothing about the box.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "verdict": {
+          "description": "The worst resource verdict.",
+          "type": "string"
+        },
+        "written_by": {
+          "description": "Which box composed it, as the publishing discriminator gives it.",
+          "type": "string"
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Resource"
+          }
+        }
+      }
+    },
+    "Resource": {
+      "description": "One resource's verdict, its counts, and the rows behind them.",
+      "type": "object",
+      "required": [
+        "address",
+        "verdict",
+        "findings",
+        "others",
+        "examined"
+      ],
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "pending": {
+          "type": "integer"
+        },
+        "attention": {
+          "type": "integer"
+        },
+        "unmeasured": {
+          "type": "integer"
+        },
+        "privileged": {
+          "type": "integer"
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "findings": {
+          "description": "Items that differ, each with what the box has in `observed`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Change"
+          }
+        },
+        "others": {
+          "description": "Items that differ and that the counts do not name.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Change"
+          }
+        },
+        "examined": {
+          "description": "Items measured and found fine, each with its measured version in `detail`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Examined"
+          }
+        },
+        "invalid": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "Change": {
+      "description": "One item that differs from the declaration.",
+      "type": "object",
+      "required": [
+        "item"
+      ],
+      "properties": {
+        "resource": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string"
+        },
+        "item": {
+          "description": "The item's address, `category/name`.",
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string"
+        },
+        "repair": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "advice": {
+          "type": "string"
+        },
+        "observed": {
+          "description": "What the box has, such as the version it measured.",
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "privileged": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Examined": {
+      "description": "One item measured and found fine.",
+      "type": "object",
+      "required": [
+        "item"
+      ],
+      "properties": {
+        "item": {
+          "description": "The item's address, `category/name`.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "What was measured, such as the version.",
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "schema_version": 1,
+      "machine": "example-workstation",
+      "arch": "x86_64",
+      "status": {
+        "version": 2,
+        "verb": "plan",
+        "machine": "example-workstation",
+        "checked": "2025-12-03T19:26:40+00:00",
+        "scope": [
+          "packages"
+        ],
+        "verdict": "drift",
+        "resources": [
+          {
+            "address": "packages",
+            "verdict": "drift",
+            "detail": "1 pending",
+            "pending": 1,
+            "attention": 0,
+            "unmeasured": 0,
+            "privileged": 0,
+            "seconds": 1.25,
+            "findings": [
+              {
+                "resource": "packages",
+                "stage": "tools",
+                "item": "binary/ripgrep",
+                "verdict": "stale",
+                "repair": "automatic",
+                "detail": "14.1.0 installed, 14.1.1 declared",
+                "advice": "",
+                "observed": "14.1.0",
+                "source": "",
+                "privileged": false
+              }
+            ],
+            "others": [],
+            "examined": [
+              {
+                "item": "binary/fd",
+                "detail": "10.2.0",
+                "group": ""
+              }
+            ],
+            "invalid": []
+          }
+        ],
+        "written_by": "5d41402a"
+      },
+      "requested_at": "2025-12-03T19:26:41Z",
+      "dotfiles_commit": "37a0f01e5c2b",
+      "entries": [
+        "ripgrep"
+      ],
+      "profile": {
+        "schema_version": 1,
+        "machine": "example-workstation",
+        "platform": "wsl",
+        "tool_sets": [
+          "interactive-shell",
+          "software-development-clis"
+        ]
+      }
+    }
+  ]
+}
