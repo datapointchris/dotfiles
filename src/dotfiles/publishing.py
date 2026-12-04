@@ -87,14 +87,13 @@ leak that a denylist silently permits.
 PROTOCOL_KEYS = ('machine', 'written_by')
 """Fields the exchange itself is built on, excluded from the byte scan.
 
-`machine` is the profile's `machine:`, and `remote.statuses_for` builds the shelf
-directory out of it — so a scan that read it as a leak would refuse every
-document ever composed. It names a kind of box rather than the box: two boxes can
+`machine` is the profile's `machine:`, and a bundle request is keyed on it — so a
+scan that read it as a leak would refuse every document ever composed. It names a kind of box rather than the box: two boxes can
 share one, and the hostname that *would* identify a machine is deliberately not
 what goes here.
 
 On a box named `archlinux` whose profile names `archlinux-personal-workstation`,
-the hostname is a substring of the shelf key, and the gate refused its own
+the hostname is a substring of the request's key, and the gate refused its own
 protocol.
 
 `written_by` is `discriminator` below, which is what tells two boxes sharing a
@@ -145,9 +144,9 @@ def configured_hostname(config: settings.Config | None = None) -> Hostname:
 def discriminator(hostname: Hostname) -> str:
     """What tells this box apart from the others sharing its profile's `machine:`.
 
-    Two machines legitimately share one, so a filename keyed on the machine alone
-    has one overwrite the other. Every machine writing its own file is what makes
-    that collision unreachable, because a shelf has no merge step.
+    Two machines legitimately share one, so a status keyed on the machine alone
+    cannot say which of them it measured. A bundle built against it records this
+    as `built_for`, and staging refuses a sparse bundle measured on the other box.
 
     **`[publishing] hostname` decides which answer**, because the constraint does.
     `named` gives the hostname, which the fleet overlay's `config.toml` sets. Every
@@ -167,8 +166,13 @@ def discriminator(hostname: Hostname) -> str:
 
 
 def filename(machine: str, when: dt.datetime, hostname: Hostname) -> str:
+    return status_filename(machine, when, discriminator(hostname))
+
+
+def status_filename(machine: str, when: dt.datetime, written_by: str) -> str:
+    """A status document's filename, from the box that wrote it as its `written_by` gives it."""
     stamped = when.astimezone(dt.UTC).strftime('%Y%m%dT%H%M%SZ')
-    return f'{PREFIX}{stamped}-{machine}-{discriminator(hostname)}{SUFFIX}'
+    return f'{PREFIX}{stamped}-{machine}-{written_by}{SUFFIX}'
 
 
 def wrote(name: str) -> str:
@@ -188,9 +192,8 @@ def wrote(name: str) -> str:
 STAMPED = re.compile(r'-v(\d{8}T\d{6}Z)-')
 """The build stamp inside a published artifact's name, for both readers of it.
 
-One parse, because a bundle's age is rendered two ways — `bundle list` in a label
-column and `bundle download` in a sentence — and two parses disagree about the
-unparseable name while nothing compares them.
+One parse, so `bundle prune`'s rows and a bundle's sparse base agree about a
+name that will not parse.
 """
 
 
@@ -218,23 +221,6 @@ def age_of(name: str, now: dt.datetime | None = None) -> dt.timedelta | None:
     if made is None:
         return None
     return max((now or dt.datetime.now(dt.UTC)) - made, dt.timedelta(0))
-
-
-def age_column(name: str) -> str:
-    """A published artifact's age, short enough to sit in the label column.
-
-    The label is what the eye runs down and age is the fact that varies down it.
-    Putting it there leaves the filename unpadded, which matters because these
-    names run to eighty characters: padded into a fixed column, every row wraps
-    mid-name on a 120-column terminal and splits the identity a reader is about to
-    paste into the next command.
-    """
-    since = age_of(name)
-    if since is None:
-        return 'undated'
-    if since.days:
-        return f'{since.days}d ago'
-    return f'{since.seconds // 3600}h ago' if since.seconds >= 3600 else f'{since.seconds // 60}m ago'
 
 
 def published_by(document: object, name: str = '') -> str:
@@ -437,6 +423,6 @@ def publishable(document: Any, hostname: Hostname) -> Screened:
         raise Unpublishable(
             'this document carries more than packages and versions, so it stays here:\n' + '\n'.join(found.problems),
             code=ExitCode.ISSUE,
-            advice='dotfiles status show --json is what would have been sent',
+            advice='dotfiles bundle request --dry-run prints what would have been sent',
         )
     return found

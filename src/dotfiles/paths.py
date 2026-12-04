@@ -130,11 +130,10 @@ def cache_home() -> Path:
 
 
 def archive_dir() -> Path:
-    """Bundle archives, whether `bundle create` built one or `bundle download` fetched it.
+    """Bundle archives, whether `bundle create` built one or `bundle request` received it.
 
-    A downloaded archive arrives with its `.json` record beside it; a built one has
-    none until `bundle upload` composes one, which it does into a temporary
-    directory because the record describes the transfer rather than the file.
+    A received archive has its `.json` record beside it, the one the bundle service
+    answered with and the archive was verified against. A built one has none.
     """
     return cache_home() / 'bundles'
 

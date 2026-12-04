@@ -34,11 +34,9 @@ from dotfiles.commands import logs
 from dotfiles.commands import manage
 from dotfiles.commands import network
 from dotfiles.commands import profile as profile_commands
-from dotfiles.commands import remote
 from dotfiles.commands import report
 from dotfiles.commands import resources
 from dotfiles.commands import staging
-from dotfiles.commands import status as status_commands
 from dotfiles.commands import timers
 from dotfiles.commands import tool_sets
 from dotfiles.commands import updates
@@ -99,9 +97,7 @@ app.add_typer(config.app, name='config', rich_help_panel='Declaration')
 app.add_typer(report.app, name='report', rich_help_panel='History')
 app.add_typer(logs.app, name='logs', rich_help_panel='History')
 app.add_typer(network.app, name='network', rich_help_panel='Staging')
-app.add_typer(remote.app, name='remote', rich_help_panel='Staging')
 app.add_typer(staging.bundle_app, name='bundle', rich_help_panel='Staging')
-app.add_typer(status_commands.app, name='status', rich_help_panel='Staging')
 app.add_typer(manage.repo_app, name='repo', rich_help_panel='Manage')
 app.add_typer(timers.app, name='timers', rich_help_panel='Manage')
 app.add_typer(updates.app, name='updates', rich_help_panel='Manage')
@@ -135,14 +131,14 @@ OfflineOption = typer.Option(
     False,
     '--offline',
     help=(
-        'Install what the config blocks from the staged bundle and contact no remote unless --request-bundle is given; '
+        'Install what the config blocks from the staged bundle and ask the bundle service nothing unless --request-bundle is given; '
         'with nothing blocked, reach no network'
     ),
 )
 RequestBundleOption = typer.Option(
     False,
     '--request-bundle',
-    help='Ask a builder, through the remote, for the blocked items no staged bundle carries, and install them this run',
+    help='Ask the bundle service for the blocked items no staged bundle carries, and install them this run',
 )
 OfflineMeasureOption = resources.OfflineMeasureOption
 JsonOption = typer.Option(False, '--json', help='Emit machine-readable output on stdout')
@@ -465,18 +461,14 @@ def converged(
     flags: dict[str, object],
     as_json: bool,
 ) -> ExitCode:
-    """The apply, and the status it publishes afterwards where one was asked for.
+    """The apply, with the bundle request its flags and `[bundle_service]` allow.
 
-    A named function rather than the publish sitting beside an inline
-    `typer.Exit`, so what reaches the boundary is still something annotated
-    `ExitCode` — `tests/cli/test_conformance.py` holds every leaf to that, because
-    an integer from somewhere else lands on 1 and 1 means DRIFT.
-
-    After the run and only where it converged. The whole value of the document is
-    that it says what this machine has *now*, and one published from a failed
-    apply describes a machine part way through being something else.
+    A named function rather than an inline `typer.Exit`, so what reaches the
+    boundary is still something annotated `ExitCode` — `tests/cli/test_conformance.py`
+    holds every leaf to that, because an integer from somewhere else lands on 1 and
+    1 means DRIFT.
     """
-    code = reconcile.apply_machine(
+    return reconcile.apply_machine(
         selection,
         profile=profile,
         offline=offline,
@@ -490,9 +482,6 @@ def converged(
         as_json=as_json,
         request_bundle=bundle_requests.requester(offline=offline, forced=request_bundle),
     )
-    if offline and code is ExitCode.CONVERGED:
-        status_commands.publish_after_apply(profile)
-    return code
 
 
 # Registered after check and apply so that Reconcile is the first panel the help

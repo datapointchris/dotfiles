@@ -592,7 +592,7 @@ def profile_of(machine: str) -> profiles.Profile:
 
 
 def status_reporting(path: Path, machine: str = MACHINE, **installed: str) -> Path:
-    """A status document shaped the way `status show --json` shapes one.
+    """A status document shaped the way a bundle request carries one.
 
     The `item` is the whole `provider/name` plan address, because that string is
     the key `already_current` looks the target up by — a bare name here would let
@@ -940,8 +940,8 @@ def test_the_archive_lands_in_the_bundle_cache_and_not_beside_the_checkout(
 ) -> None:
     """`newest` searches `archive_dir`, the cwd and `$HOME`, and `prune`
     sweeps `archive_dir` alone — so an archive written to the checkout root
-    was found by a bare `bundle upload` only from inside the checkout, and was
-    never swept while `prune` printed a count."""
+    was found only from inside the checkout, and was never swept while `prune`
+    printed a count."""
     monkeypatch.chdir(tmp_path)
 
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')

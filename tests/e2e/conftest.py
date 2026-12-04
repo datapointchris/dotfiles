@@ -357,11 +357,11 @@ def builder(request: pytest.FixtureRequest) -> Iterator[Machine]:
     try:
         copy_repo(subject)
         exchange.install_uv(subject)
-        exchange.serve_shelf(subject)
-        # Its own shelf by the same name the peer uses, so one script and one
-        # config serve both machines rather than the builder getting a special case.
-        exchange.authorize(subject, subject)
-        exchange.declare_transport(subject, subject)
+        exchange.serve_bundle_requests(subject)
+        # Its own service by the name the peer uses, so one config serves both
+        # machines rather than the builder getting a special case.
+        exchange.trust(subject, subject, cli=exchange.REPO_CLI)
+        exchange.declare_service(subject, subject)
         yield subject
     finally:
         if keeping_containers(request.config):
@@ -373,20 +373,19 @@ def builder(request: pytest.FixtureRequest) -> Iterator[Machine]:
 
 @pytest.fixture(scope='session')
 def exchanging(machine: Machine, builder: Machine) -> tuple[Machine, Machine]:
-    """A converged offline machine and a builder that can trade with it.
+    """A converged offline machine and a builder whose bundle service it asks.
 
-    Both ends declare the same transport against the same shelf, so what crosses
-    between them goes through `remote.py` rather than through `docker cp`. That
-    is what puts the upload path on the trip: `status show` composes a document
-    and `status upload` is the only caller that passes it through the gate, so a
-    trip built on the first cannot see a gate that refuses everything.
+    The machine signs with the secret the service holds for it, so what crosses
+    between them goes through `bundle_service` rather than through `docker cp`.
+    A request passes its status through the publishing gate, so a gate that
+    refuses everything shows up here.
     """
     if not machine.environment.offline:
         pytest.skip('the exchange is between the builder and the offline machine')
 
     exchange.join(machine.container)
-    exchange.authorize(machine, builder)
-    exchange.declare_transport(machine, builder)
+    exchange.trust(machine, builder)
+    exchange.declare_service(machine, builder)
     return machine, builder
 
 

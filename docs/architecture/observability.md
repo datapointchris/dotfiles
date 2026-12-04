@@ -88,7 +88,7 @@ tool's.
 `plan --json` and `check --json` compose it and hand it to stdout, so where it
 lands is the caller's business. It is the one artifact of the four with no reader
 on this machine. The builder learns what a restricted box needs from this document.
-`status upload` scopes it to packages and toolchains. Whatever it lists as missing
+A bundle request carries it, scoped to packages and toolchains. Whatever it lists as missing
 goes into the next offline bundle for that box. Why it
 carries a version, and what each generation holds, are `VERSION` in
 `src/dotfiles/status.py`.

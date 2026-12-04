@@ -713,17 +713,17 @@ def test_staging_with_no_archive_anywhere_says_where_it_looked(sandbox: Sandbox,
     """The three directories searched are the ones a tarball is ever found in, and
     naming them is what turns "no bundle" into something a reader can act on.
 
-    The way onward is `download` rather than `create`: this runs on the machine
+    The way onward is `request` rather than `create`: this runs on the machine
     that cannot reach the network, where building one is not a thing it can do.
-    An unconfigured remote is answered by that verb in turn, which is where the
-    pointer at the config belongs.
+    An unconfigured bundle service is answered by that verb in turn, which is where
+    the pointer at the config belongs.
     """
     ran = cli('bundle', 'stage', catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.ISSUE
     assert 'no bundle archive in' in ran.stderr
     assert str(sandbox.cache / 'dotfiles' / 'bundles') in ran.stderr
-    assert 'dotfiles bundle download' in ran.stderr
+    assert 'dotfiles bundle request' in ran.stderr
 
 
 @pytest.mark.parametrize('directory', ['root', 'home'], ids=['beside-the-checkout', 'in-home'])

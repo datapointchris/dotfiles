@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 import yaml
 
+from dotfiles import bundle_service
 from dotfiles import catalog
 from dotfiles import paths
 from dotfiles import validate
@@ -334,56 +335,52 @@ DOTFILES_CONFIG = '.config/dotfiles/config.toml'
 STATED = '[schedule]\nenabled = false\n\n[network]\nblocked = []\n'
 """What every dotfiles config states, so a tree that omits it reports that instead of what a test is about."""
 
-REMOTE = (
-    STATED
-    + """
-[remote]
-root = "/dotfiles"
-
-[remote.transport]
-program = "ifiles"
-probe = ["auth", "status"]
-list = ["list", "{dir}"]
-upload = ["upload", "{local}", "{dir}"]
-download = ["download", "{remote}", "{local}"]
-"""
-)
+SERVICE = STATED + '\n[bundle_service]\nurl = "https://bundles.example.internal/api/v1/bundle-requests"\n'
+RETIRED = STATED + '\n[remote]\nroot = "/dotfiles"\n\n[remote.transport]\nprogram = "ifiles"\n'
 
 NATIVE, WSL = f'virtualization/none/{DOTFILES_CONFIG}', f'virtualization/wsl/{DOTFILES_CONFIG}'
 """Two values of one axis, which no box selects together, so each copy is one box's whole answer."""
 
 
-def test_one_remote_table_in_every_copy_is_silent_however_it_is_written(tmp_path: Path) -> None:
-    """Compared as parsed values, so key order and alignment are not findings."""
-    retyped = REMOTE.replace('root = "/dotfiles"', 'root   = "/dotfiles"').replace('program = "ifiles"\n', '') + 'program = "ifiles"\n'
-    root = configs_tree(tmp_path, configs={NATIVE: REMOTE, WSL: retyped})
+def test_one_bundle_service_in_every_copy_is_silent_whatever_each_side_asks_unprompted(tmp_path: Path) -> None:
+    """Only the url has to agree. Whether an apply asks unprompted is each box's own call."""
+    asking = SERVICE + f'{bundle_service.REQUEST_FLAG} = true\n'
+    root = configs_tree(tmp_path, configs={NATIVE: SERVICE, WSL: asking})
 
     assert validate.declaration(root) == ()
 
 
-def test_a_remote_one_copy_declares_and_another_omits_is_an_error(tmp_path: Path) -> None:
+def test_a_bundle_service_one_copy_declares_and_another_omits_is_an_error(tmp_path: Path) -> None:
     """The likelier half of the drift, and the half a value comparison cannot see."""
-    root = configs_tree(tmp_path, configs={NATIVE: REMOTE, WSL: STATED})
+    root = configs_tree(tmp_path, configs={NATIVE: SERVICE, WSL: STATED})
 
     assert messages(validate.declaration(root), Severity.ERROR) == [
-        f'configs/{NATIVE} declares a remote table and configs/{WSL} does not, so the machines reading each address different servers'
+        f'configs/{NATIVE} declares a bundle_service table and configs/{WSL} does not, so the machines reading each ask different services'
     ]
 
 
-def test_two_copies_declaring_different_remote_tables_is_an_error(tmp_path: Path) -> None:
-    """An upload onto a shelf the other end never lists succeeds, which reads as a handoff that was never built."""
-    root = configs_tree(tmp_path, configs={NATIVE: REMOTE, WSL: REMOTE.replace('/dotfiles', '/backups')})
+def test_two_copies_naming_different_bundle_services_is_an_error(tmp_path: Path) -> None:
+    root = configs_tree(tmp_path, configs={NATIVE: SERVICE, WSL: SERVICE.replace('bundles.example', 'other.example')})
 
-    assert messages(validate.declaration(root), Severity.ERROR) == [f'configs/{NATIVE}, configs/{WSL} declare different remote tables']
+    assert messages(validate.declaration(root), Severity.ERROR) == [f'configs/{NATIVE}, configs/{WSL} name different bundle_service urls']
+
+
+def test_a_leftover_remote_table_is_a_warning_naming_its_replacement(tmp_path: Path) -> None:
+    root = configs_tree(tmp_path, configs={NATIVE: RETIRED, WSL: STATED})
+
+    assert messages(validate.declaration(root), Severity.ERROR) == []
+    assert messages(validate.declaration(root), Severity.WARNING) == [
+        f'configs/{NATIVE} declares a remote table: {bundle_service.RETIRED_ADVICE}'
+    ]
 
 
 def test_a_config_that_does_not_state_the_schedule_is_an_error_and_copies_may_disagree(tmp_path: Path) -> None:
     """Silence and `enabled = false` mean the same thing and read differently, so
-    each copy has to answer. Unlike the remote, two copies answering differently is the point of the key."""
-    root = configs_tree(tmp_path, configs={NATIVE: REMOTE.replace('enabled = false', 'enabled = true'), WSL: REMOTE})
+    each copy has to answer. Unlike the bundle service, two copies answering differently is the point of the key."""
+    root = configs_tree(tmp_path, configs={NATIVE: STATED.replace('enabled = false', 'enabled = true'), WSL: STATED})
     assert validate.declaration(root) == ()
 
-    configs_tree(tmp_path, configs={WSL: REMOTE.replace('[schedule]\nenabled = false\n', '')})
+    configs_tree(tmp_path, configs={WSL: STATED.replace('[schedule]\nenabled = false\n', '')})
 
     assert messages(validate.declaration(root), Severity.ERROR) == [
         f'configs/{WSL} does not state schedule.enabled, '

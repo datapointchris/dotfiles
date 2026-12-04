@@ -84,8 +84,8 @@ class TestPlatform:
         assert name == 'dotfiles-offline-v20260808T000000Z-m-linux-x86_64'
 
     def test_a_sparse_bundle_says_so_in_its_own_name(self):
-        """Read before anything is unpacked, so `bundle list` can say which is
-        which without fetching a sidecar for every row."""
+        """Read before anything is unpacked, so a listing of archives can say which
+        is which without opening a sidecar for every row."""
         built = dt.datetime(2026, 8, 7, 19, 2, 3, tzinfo=dt.UTC)
 
         assert create_bundle.bundle_name('m', 'linux', 'x86_64', built, sparse=True).endswith('-linux-x86_64-sparse')

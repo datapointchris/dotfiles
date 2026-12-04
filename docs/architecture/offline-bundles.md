@@ -1,48 +1,56 @@
 # Offline Bundles
 
 A bundle is a tarball of installers, carried to a box that cannot fetch them
-itself. This page is the arrangement between the two machines. Each end's own
-half sits in its module: `src/dotfiles/create_bundle.py` builds one,
-`src/dotfiles/offline_bundle.py` fetches and unpacks it, `src/dotfiles/paths.py`
-classifies where it lands, and `src/dotfiles/providers/bundle.py` is the manifest
-the two programs agree on.
+itself. This page is the arrangement between that box and the build that
+answers it. Each end's own half sits in its module:
 
-`docs/reference/support/corporate.md` is the runbook. It carries both ends in
-order: what to type where the network is, and what to type at the blocked box.
+- `src/dotfiles/create_bundle.py` builds a bundle.
+- `src/dotfiles/offline_bundle.py` verifies and unpacks one.
+- `src/dotfiles/bundle_requests.py` asks for one on the box, and serves one from the build.
+- `src/dotfiles/bundle_service.py` makes every HTTP call between them.
+- `src/dotfiles/paths.py` classifies where an archive lands.
+- `src/dotfiles/providers/bundle.py` is the manifest the two programs agree on.
 
-## Two machines and one exchange
+`docs/reference/support/corporate.md` is the runbook for a box behind a
+restricted network: what to type there, in order.
 
-The connected box has a network. The restricted box does not reach GitHub.
-Everything here follows from those two facts and a third: the restricted box is
-read-only with respect to the fleet, so the channel back has to be narrow enough
-to describe in a sentence.
+## The bundle service answers each restricted box's request with one build
+
+The restricted box does not reach GitHub. A bundle service sits where a network
+is. It takes the box's request, starts one build for it, and passes the finished
+bundle back. Everything here follows from those facts and one more: the box is
+read-only with respect to everything it reaches. So the channel back is narrow
+enough to describe in a sentence. It is one request document, carrying a
+screened status.
 
 ```text
-  CONNECTED BOX                                  RESTRICTED BOX
+  RESTRICTED BOX                BUNDLE SERVICE               BUILD
+  bundle request                                             bundle serve
 
-  status download ──┐                     ┌── status show   packages, toolchains
-        (pull)      │                     │        │
-                    │                     │        ▼
-                    │                     │   redaction gate ── withholds the row,
-                    ▼                     │        │            refuses the rest
-  bundle create --against <status>        └── status upload
-        │                                          ▲
-        │  resolve upstream for every item         │
-        │  omit what the status already has ───────┘
-        ▼        record it in bundle.json
-  bundle upload ──────────────┐
-                              ▼
-                        bundle download   confirm, sha256, into the cache
-                              │
-                              ▼
-                        apply --offline   unpacks the newest archive into
-                                          staged/<archive name>/, then reads
-                                          across the whole stack
+  status, screened by
+  the redaction gate
+  signed POST {base} ─────────▶ mints a UUIDv7 id,
+                                starts one build ──────────▶ GET {base}/{id}/document
+                                                             bundle create --against
+                                                              <the request's status>
+  held GET {base}/{id} ◀──────▶ queued, building,            listens on /record,
+                                ready ◀───────────────────── /archive, /received
+  GET {base}/{id}/archive ◀──── passed through ◀──────────── 200 or 206, with Range
+  verify size and sha256
+  POST {base}/{id}/received ──▶ collected ─────────────────▶ exits 0
+  stage, then install
 ```
 
-Each round is planned against the last. The blocked box publishes what it has,
-the builder leaves out everything already current, and the next bundle is
-smaller than the one before it. A box that has never published gets everything.
+Each bundle is planned against the box as it stands. The request carries the
+box's status, and the build leaves out everything already current there. Nothing
+is stored between requests: the build exits once the box confirms, and the next
+request starts another.
+
+*Rejected:* a shared file server that both ends read and write. Writing a
+request there woke nothing. So the box sent a push hook to start a builder. A
+scheduled pass answered the requests that no push had started. Each file had its
+writer on one machine and its deleter on the other. Bundles stayed until a sweep
+removed them.
 
 ## Each item is routed to the bundle or the network, so one apply converges the box
 
@@ -68,22 +76,24 @@ the bundle, so apt was never asked what was behind and no plugin was pulled,
 though both answer on this network. Converging the box took a second, networked
 apply that skipped the resources reaching blocked hosts.
 
-`--offline` keeps the list and contacts no remote. Where the list is empty or
-absent, it counts every host as blocked, which is the only reading available to
-a box that names nothing its network refuses.
+`--offline` keeps the list, and asks no bundle service unless `--request-bundle`
+is given. Where the list is empty or absent, it counts every host as blocked,
+which is the only reading available to a box that names nothing its network
+refuses.
 
 ## The apply unpacks; `bundle stage` is for looking first
 
 An apply that routes any item to the bundle stages the newest archive it finds
 for this machine. It skips the unpacking only when that archive is already among
-the staged directories. So downloading and applying is the whole sequence, and a
-bundle fetched to replace an out-of-date one takes effect on the next run.
+the staged directories. So the next apply takes up whatever bundle arrived, by
+any route.
 
 With no archive anywhere the run goes on. Everything the network serves still
-installs. An apply that may ask a builder asks for what the bundle would have
-supplied. Otherwise each such item gets a row naming its blocked host and the
-bundle it needs. The one exception is `--offline` with an empty or absent list
-and no request, where nothing could install, so the run refuses before measuring.
+installs. Where the apply may ask the bundle service, it asks for what the
+bundle would have supplied. Otherwise each such item gets a row naming its
+blocked host and the bundle it needs. The one exception is `--offline` with an
+empty or absent list and no request, where nothing could install, so the run
+refuses before measuring.
 
 `bundle stage` unpacks without installing anything, which is what `bundle check`
 and `bundle show` read. Reach for it to see what a bundle covers before letting
@@ -98,28 +108,48 @@ The read verbs stage nothing — a `check` that unpacked a tarball would be
 writing. They say so instead: `plan --offline` and `check --offline` warn when an
 archive on disk is newer than what they measured against.
 
-## A machine declares its transport, and every call runs with stdin closed
+## A box names one bundle service, and signs every call with its own secret
 
-A machine names a transport program and its argv templates in
-`~/.config/dotfiles/config.toml`. `src/dotfiles/remote.py` holds the keys, and
-why that table stays a document rather than a program.
+`[bundle_service]` in `~/.config/dotfiles/config.toml` names the service. Base's
+copy of that file names none, so a box that applies base alone asks nothing.
 
-Write each template with whatever flag makes the program answer without a
-terminal. Nothing here can supply one — `src/dotfiles/effects.py` closes stdin
-for every child it runs. `ifiles` refuses an unconfirmed delete on closed stdin,
-so a `delete` template written without `--force` leaves retention reported and
-never performed.
+```toml
+[bundle_service]
+url = "https://<service>/api/v1/bundle-requests"
+request_bundle_when_blocked_items_are_behind = true
+```
+
+`url` is the base that every call is under. The flag lets an apply ask on its
+own, as the last section below says. `dotfiles config show` reports what each
+key resolved to. When `config.toml` still holds a `[remote]` table from the
+file-server exchange, dotfiles warns and names its replacement. That warning
+never fails an apply, a check or `dotfiles validate`.
+
+The secret sits at `~/.local/state/dotfiles/bundle-service-secret`, mode 0600.
+`dotfiles bundle secret set` writes it from a pipe, or from a prompt that does
+not echo, and takes no value as an argument. It refuses a secret under 32 bytes.
+The service holds the same secret under the box's `machine:` name. That store is
+the source. The box's register row restores the file from it, never from a
+backup. A backup would be a second place to rotate the secret.
+
+`dotfiles network check` reads the service with one signed `GET {base}`, and
+reports it as accepted, refused or unreached. A refused or unreached service
+exits 3. Nothing else calls the service outside a request. `dotfiles check`
+never does, because a box behind a monitored egress that calls out on an
+interval reads as a beacon.
 
 ## What travels back is packages, toolchains, and nothing else
 
 Nothing written on a firewalled machine travels back, and that is the arrangement
-this cuts through. The status document is the single hole in that seam. It stays narrow
-because the code narrows it, not because somebody reads each one before it goes.
+this cuts through. The status inside a request document is the single hole in
+that seam. It stays narrow because the code narrows it, not because somebody
+reads each one before it goes.
 
 Two guards stand in front of it, and `src/dotfiles/publishing.py` is the account
 of both — why an allowlist rather than a denylist, why a row carrying an
 identifying name is withheld rather than the whole document refused, and why the
-trust coordinate decides which names count.
+trust coordinate decides which names count. `dotfiles bundle request --dry-run`
+prints the document after both guards, and sends nothing.
 
 ## For go, cargo and winget the bundler is the only verifier
 
@@ -140,133 +170,110 @@ The bundle's own `checksums.txt` cannot stand in for it. That file records the
 digest of the file that was downloaded, and for an extracted binary or a repacked
 tarball the downloaded file is not what the bundle carries.
 
-## A restricted box requests its own bundle, and a builder answers on the same server
+## An apply asks for what is behind, and installs it in the same run
 
-A request and its two answers live in `<root>/requests/<manifest>/`, and
-`src/dotfiles/bundle_requests.py` owns their shapes.
-
-**A signed push starts the builder, and a scheduled pass answers what a push
-missed.** FileBrowser Quantum offers no upload hook, so uploading a request wakes
-nothing. The box follows the upload with one POST to `[remote].request_hook_url`.
-The body is `{"request": "<id>"}`, signed as GitHub signs a webhook: HMAC-SHA256 in
-`X-Hub-Signature-256`. Whatever answers at that URL starts one pass of `bundle serve
---once`, so no process waits between requests. A scheduled pass of the same command
-answers a request whose push was lost. `src/dotfiles/request_hook.py` owns the push.
-
-A box behind a monitored egress pushes once per real request, because a repeating
-call reads as a beacon. So nothing retries a push, and `dotfiles check` never sends
-one. `dotfiles remote check` sends one no-op, `{"request": ""}`, when a person asks.
-It starts nothing and names a wrong secret.
-
-The secret sits in a 0600 file under the tool's state directory. `dotfiles remote
-hook-secret set` writes it from a pipe or a prompt that does not echo, and it takes
-no value as an argument. The required-files register lists it for restricted boxes
-and keeps it out of the safekeep block, because the hook's own secret store is the
-source and a backup would be a second place to rotate it.
-
-A missing or refused secret never fails an apply. The request is already on the
-server, so the run says the push did not start a builder and stops waiting at once.
-The apply installs the rest, and `bundle download` collects the bundle once the
-scheduled pass has answered.
-
-*Rejected:* a watcher polling the shelf from a long-lived process. It was one more
-thing to keep alive on one box, and it kept failing unnoticed once its server moved.
-
-An apply runs the restricted box's half itself, between its measure pass and its
-walk. It asks for the entries `packages.bundle_need` names: blocked items missing
-or behind that no staged bundle carries. Once the bundle is staged it measures
+An apply runs the box's half itself, between its measure pass and its walk. It
+asks for the entries `packages.bundle_need` names: blocked items missing or
+behind that no staged bundle carries. Once the bundle is staged it measures
 those resources again, so the same run installs them. It asks where
 `request_bundle_when_blocked_items_are_behind` is on or `--request-bundle` is
 given, and `--offline` alone never asks. `bundle request` is the same half with
 no apply around it.
 
-```text
-  RESTRICTED BOX          REMOTE <root>/            BUILDER
-  bundle request          (m = manifest)            bundle serve --once
+**The apply never fails when a request ends without a bundle.** The run warns
+with the ending's line and `ask again: dotfiles bundle request`, then installs
+the rest. Each item that the bundle would have carried keeps its row. That row
+names the blocked host. A missing secret, an unreached service and a refused
+signature end the same way. `bundle request` alone prints the same lines and
+exits 1.
 
-  probe
-  status upload ────────→ status/m/<file>
-  write request ────────→ requests/m/<id>.json
-  signed push of <id> ──────────────────────────→  one pass starts
-                          requests/m/<id>.json ◀─── read, newest
-                                                    per box, older
-                                                    deleted
-                          <id>.building.json ◀───── acknowledge
-                          status/m/<file> ────────→ download
-                                                    bundle create
-                                                     --against <file>
-                                                     --entry ...
-                          bundles/m/<archive> ◀──── upload, with a
-                                                    record naming <id>
-                          <id>.json, .building ◀─── delete
-  poll ◀───────────────── record naming <id>
-  download, verify,
-  stage
-```
+**Timings.** `src/dotfiles/bundle_requests.py` declares both limits.
 
-**Who writes and who deletes.**
-
-| File | Written by | Deleted by |
+| Limit | Value | The box stops waiting with |
 | --- | --- | --- |
-| `<id>.json`, the request | restricted box | builder, after the upload, or when a newer request from the same box supersedes it |
-| `<id>.building.json` | builder, before it starts | builder, with the request or on failure |
-| `<id>.failed.json` | builder, when a build fails | builder, when a newer request from the same box supersedes it |
+| `QUEUED_LIMIT_SECONDS` | 5 minutes | `no run started for request <id> within 5 minutes` |
+| `READY_DEADLINE_SECONDS` | 20 minutes, for a build of about fifteen | `request <id> was not ready within 20 minutes` |
 
-An id is `<UTC stamp>-<box>`, where the box is the discriminator a status
-filename carries. The request names the exact status file, its machine, CPU,
-dotfiles commit and entries. Naming the file is what keeps two boxes sharing a
-manifest apart, which `--against latest` refuses to guess. The bundle's
-`bundle.json` carries `request`, and that field is how the waiting box knows the
-bundle is its own.
-
-**Timings.** The box polls on the interval `src/dotfiles/bundle_requests.py`
-declares. A pass started in a fresh container acknowledges about 20 seconds after
-its push, a cold `uv` cache included, well inside `ACKNOWLEDGE_DEADLINE_SECONDS`.
-With no acknowledgement by then no builder started, so the requester stops waiting
-there. An acknowledged build gets until `REQUEST_TIMEOUT_SECONDS`. Either way the
-request stays in place, so the scheduled pass still answers it and `bundle download`
-collects the result.
+Each state read is held with RFC 7240's `Prefer: wait=25`. When a transport
+error, a 502 or a 503 cuts a read, the box tries it up to four times. It waits
+2, 4 and 8 seconds between tries. A cut download resumes with `Range` from the
+last byte written. The box confirms only once the archive matches its record's
+size and sha256. A mismatch ends the request unconfirmed.
 
 **What goes wrong, and what each end says.**
 
-- *No builder starts.* The push is lost or refused, or what it started never
-  acknowledges. The requester says so and stops, and the apply installs the rest.
-  The scheduled pass answers the request.
-- *One entry cannot be staged.* An asset upstream renamed, a checksum that does
-  not match, a release that will not resolve: the builder leaves that entry out
-  and builds the rest. `bundle.json` records it under `unstaged` with the reason.
-  The requester prints the reason, and the entry's row on the box repeats it
-  until a later bundle carries it.
-- *The build fails.* Nothing asked for could be staged, or uv, the wheelhouse or
-  the status could not be read. The builder writes `<id>.failed.json` with the
-  error and the tail of the build's log, and the requester prints both and
-  stops. The failed request is not retried. The box's next request supersedes it.
-- *The bundle uploads and the cleanup does not.* A bundle naming the request
-  answers before any marker does, so the requester takes it. The builder logs the
-  request it could not remove, and a later pass builds it once more.
-- *An entry the builder's checkout does not declare.* `bundle create --entry`
-  refuses the name, which arrives as a failed marker. The usual cause is a builder
-  checkout behind the requester's, and both commits are in the builder's log.
-- *Two boxes share the manifest.* The builder answers each box's newest request.
-  A box's later request supersedes only its own earlier one, and that requester
-  reports that a newer request took its place.
-- *A file on the shelf does not parse.* A request that is not JSON, or whose id
-  or status is a path rather than a filename, becomes a failed marker. A marker
-  or acknowledgement the requester cannot parse is read again on the next poll.
-- *The remote stops answering mid-wait.* The box logs the poll that failed and
-  keeps polling. The builder's pass exits non-zero, so whatever started it sees the
-  failure.
+- *The service is unreached, or refuses the signature.* The box names the host
+  or the refusal. A refused `created` reads as clock skew, given in seconds
+  against the service's `Date`.
+- *No build starts.* The request stays queued past five minutes. That means a
+  full queue or a stopped service. The box stops waiting.
+- *One entry cannot be staged.* Upstream may rename an asset, publish a checksum
+  that does not match, or cut a release that will not resolve. The build then
+  leaves that entry out and builds the rest. `bundle.json` records it under
+  `unstaged` with the reason. The box prints the reason, and the entry's row
+  repeats it until a later bundle carries it.
+- *The build fails.* The build fails when it stages none of the entries, or when
+  the request document fails its check. The request reads `failed` with the
+  error and the build log's last lines, and the box prints both. The failed
+  request is not retried.
+- *The build's checkout does not declare an entry.* `bundle create --entry`
+  refuses the name. The box sees that as a failed request. The usual cause is a
+  build checkout behind the box's, and both commits are in the build's log.
+- *A newer request from the same machine.* The service supersedes the older one
+  and stops its build. That requester reports that a newer request took its
+  place.
+- *The box cannot use the ready state.* The box refuses a record that names a
+  path, no digest, or another machine. It refuses before it writes anything
+  under that name.
 
 `--entry` scopes a build to the named entries plus uv and the wheelhouse. The
 rest of the plan is recorded as `left_out` rather than in `current`, because
 `current` means measured on the target and these were only not asked for. A
 scoped bundle is sparse, so it never becomes the base a stack reads through.
 
+## `bundle serve` reads one request, builds it, serves it, and exits
+
+`dotfiles bundle serve` is what a service starts for each request. The service
+passes `--request-url` as `{base}/{id}/document`. `--bearer-token-file` names the
+file that holds the credential for that one read. `--listen` takes `:8080` or
+`host:8080`. `--collect-within` bounds how long it serves, and defaults to 30
+minutes.
+
+The build reads `{id, machine, document}` and validates the whole document as
+input from another machine. It builds with the id as the bundle's `request`,
+then listens. It listens only once the build has ended, so a refused connection
+means the build is still running.
+
+| Route | Answer |
+| --- | --- |
+| `GET /record` | 200 and the bundle record. 409 and `{error, log_tail}` where the build failed |
+| `GET /archive` | 200, or 206 for one `Range`, as `application/gzip` with `Cache-Control: no-store`. 416 for a range past the end |
+| `POST /received` | 204, and the build exits 0. 409 where the build failed |
+
+A service maps what `/record` answers onto the request's state:
+
+| `/record` answers | The request reads |
+| --- | --- |
+| a refused connection, or nothing | `building` |
+| 200 | `ready`, with the record and the archive's path |
+| 409 | `failed`, with `error` and `log_tail` |
+
+A failed build exits 1 once its 409 has been read, so the service keeps the text
+from that first read. When `--collect-within` passes, the build exits 0 if one
+transfer sent the archive's last byte. When the confirm is lost on the way back,
+the bundle was still delivered. Where no transfer finished, the build exits 1.
+It deletes its archive as it exits.
+
 Each build writes a run record under the verb `build`, and its event log holds
-the build's whole debug stream. A build leaves `latest` on the builder's own last
-run. Both live on whatever ran the pass, so a pass in a throwaway container leaves
-only its console lines, in that container's output. A pass deletes each archive
-once it is uploaded, because a builder's cache outlives the pass.
+the build's whole debug stream. Both stay where the build ran, so a build in a
+throwaway container leaves only its console lines, in that container's output.
+
+- *Rejected:* exiting once the last byte is sent. The build's network can go
+  before the bytes clear the proxies between it and the box, so the box confirms
+  instead.
+- *Rejected:* serving a failed build's 409 until `--collect-within`. That holds a
+  build for half an hour after a failure, where one write on the service keeps
+  the text.
 
 ## The bundle service protocol signs each call per machine under RFC 9421
 
@@ -285,6 +292,8 @@ calls below with those documents is a bundle service.
 Each schema holds its examples in its own `examples` keyword. Whoever copies a
 schema file copies its examples with it. Tests of a server send the request
 example and check each answer against the schemas.
+`tests/reference_bundle_service.py` is one such server, built from the schemas.
+The tests run it with the real `bundle serve` as its build.
 
 **The calls.** Every box call is under one configured base URL, such as
 `https://<service>/api/v1/bundle-requests`.
@@ -298,9 +307,11 @@ example and check each answer against the schemas.
 | `POST {base}/{id}/received` | the box, once it has verified the archive | 204, and the request reads `collected` |
 | `GET {base}/{id}/document` | the build | 200, `{id, machine, document}`, under a credential the service gives the build |
 
-The service mints each request's id as a UUIDv7, so the request document carries
-none. The build learns the id from the document call and writes it into the
-bundle's `bundle.json` as `request`. A state moves one way:
+The service answers a refused call with `{"error": "<refusal>", "detail": "..."}`.
+The box prints both fields. The service mints each request's id as a UUIDv7, so
+the request document carries none. The build learns the id from the document
+call and writes it into the bundle's `bundle.json` as `request`. A state moves
+one way:
 
 ```text
 queued ──▶ building ──▶ ready ──▶ collected
@@ -392,23 +403,20 @@ method, path, body digest and five-minute window. The secret never crosses it.
 - *Rejected:* headers of dotfiles' own naming. RFC 9421 names the same facts, and
   a stranger's server checks it with any RFC 9421 library.
 
-## The automatic legs are off by default
+## The automatic leg is off by default
 
-The `[remote]` settings close the loop with nothing typed: fetching a bundle,
-publishing a status, and requesting a bundle when blocked items are behind. Each
-defaults to false. A run's record never travels, so no setting sends one.
+`request_bundle_when_blocked_items_are_behind` lets an apply ask the bundle
+service with nothing typed. It defaults to false. A run's record never travels,
+so no setting sends one.
 
-Read that as one decision. The restricted network is what decides it: the fault worth avoiding there is a machine reaching a server nobody
-pointed it at. Each leg's module records what its own setting gates —
-`src/dotfiles/reconcile.py`, `src/dotfiles/commands/status.py` and
-`src/dotfiles/bundle_requests.py`.
-
-The nonfleet config turns the request on, because the box it serves cannot
-download what its network blocks. The rest stay off there too.
+The restricted network is what decides it: the fault worth avoiding there is a
+machine reaching a server nobody pointed it at. `src/dotfiles/bundle_requests.py`
+records what the setting gates. An overlay turns it on for a box that cannot
+download what its network blocks.
 
 ## Related
 
-- [Restricted Networks](../reference/support/corporate.md) — the runbook for both ends, in order
+- [Restricted Networks](../reference/support/corporate.md) — the runbook for a box behind one, in order
 - [Observability](observability.md) — the interchange document this all rides on
 - [GitHub Releases](github-releases.md) — how the assets a bundle carries are named
 - [Management Interface](management-interface.md) — the verbs, and what `task` keeps for itself

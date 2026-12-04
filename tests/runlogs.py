@@ -3,7 +3,7 @@
 A named module rather than a `conftest`, because these are plain functions and a
 test file has to import them. Five directories here carry a `conftest.py` and
 every one of them is the module `conftest` to an importer, so `from conftest
-import stream` resolves by collection order. `tests/relay.py` is the precedent
+import stream` resolves by collection order. `tests/spies.py` is the precedent
 and `tests/` is already on the path.
 
 The `runs_dir` fixture is the half pytest injects, so it lives in

@@ -1,9 +1,13 @@
-"""Sign and verify a bundle service call under RFC 9421 HTTP Message Signatures, with HMAC-SHA256.
+"""The bundle service protocol's every HTTP call: RFC 9421 HMAC-SHA256 signing and verifying, the box's five calls, and the build's one.
 
 `docs/architecture/offline-bundles.md` § "The bundle service protocol signs each
 call per machine under RFC 9421" is what a server checks, in what order. The structured-field reader below covers the RFC 8941 shapes that
 `Signature-Input`, `Signature` and `Content-Digest` carry, and refuses decimals,
 which none of them uses.
+
+This module is the one HTTP client outside `effects.py`'s door. Each call carries
+a header made from a secret, the box's signature or the build's bearer token,
+which must reach no log line, and the archive download resumes with `Range`.
 """
 
 from __future__ import annotations
@@ -14,15 +18,28 @@ import dataclasses as dc
 import enum
 import hashlib
 import hmac
+import json
 import os
 import re
 import string
+import tempfile
+import time
+from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
+import httpx2
+
+from dotfiles import github_release
+from dotfiles import paths
 from dotfiles import profile as profiles
+from dotfiles import settings
+from dotfiles.refusal import Refusal
+from dotfiles.vocabulary import ExitCode
 
 ALGORITHM = 'hmac-sha256'
 LABEL = 'req'
@@ -473,3 +490,379 @@ def serialized_string(value: str) -> str:
 
 def encoded(raw: bytes) -> str:
     return base64.b64encode(raw).decode('ascii')
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The box's config: which service it asks, and whether an apply may ask unprompted
+# ─────────────────────────────────────────────────────────────────────────────
+
+TABLE = 'bundle_service'
+URL_KEY = 'url'
+REQUEST_FLAG = 'request_bundle_when_blocked_items_are_behind'
+FLAGS = (REQUEST_FLAG,)
+KEYS = frozenset({URL_KEY, *FLAGS})
+RETIRED_TABLE = 'remote'
+"""The table that named a file server and its transport. Nothing reads it, and `dotfiles validate` warns where one is left."""
+
+UNCONFIGURED = f'nothing in config.toml declares a {TABLE} table'
+ADVICE = f'declare {TABLE}.{URL_KEY} in config.toml; run: dotfiles config show'
+RETIRED_ADVICE = f'nothing reads the {RETIRED_TABLE} table any more; remove it, and name the bundle service as {TABLE}.{URL_KEY}'
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Service:
+    """Where this box's bundle requests go, as `[bundle_service]` declares it."""
+
+    url: str
+    request_bundle_when_blocked_items_are_behind: bool = False
+    """Whether `apply` asks the service for the blocked items it lacks, then waits for the bundle. Off unless declared."""
+
+    from_table: frozenset[str] = frozenset()
+    """Which keys the table set, as against this tool's defaults, so `config show` names the layer of each."""
+
+    @property
+    def host(self) -> str:
+        return urlsplit(self.url).netloc
+
+    @property
+    def base_path(self) -> str:
+        return urlsplit(self.url).path.rstrip('/')
+
+    def absolute(self, path: str) -> str:
+        """A path the service answered with, joined to the scheme and host of the configured URL."""
+        found = urlsplit(self.url)
+        return f'{found.scheme}://{found.netloc}{path}'
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Configured:
+    """What config.toml said about the bundle service, and why it could not be read where it could not."""
+
+    service: Service | None = None
+    problem: str = ''
+
+
+def read(config: settings.Config | None = None) -> Configured:
+    """What this box declares under `[bundle_service]`, with every fault at once."""
+    found = config if config is not None else settings.read_config()
+    if found.problem:
+        return Configured(problem=found.problem)
+    table = found.values.get(TABLE)
+    if table is None:
+        return Configured()
+    if not isinstance(table, dict):
+        return Configured(problem=f'{TABLE} must be a table')
+
+    problems = [f'{TABLE}.{key} is not a setting this reads' for key in sorted(set(table) - KEYS)]
+    url = table.get(URL_KEY)
+    if not isinstance(url, str) or urlsplit(url).scheme not in ('https', 'http') or not urlsplit(url).netloc:
+        problems.append(f'{TABLE}.{URL_KEY} must be an http or https URL')
+    requesting = table.get(REQUEST_FLAG, False)
+    if not isinstance(requesting, bool):
+        problems.append(f'{TABLE}.{REQUEST_FLAG} must be true or false')
+    if problems:
+        return Configured(problem='\n'.join(problems))
+    return Configured(Service(str(url), bool(requesting), frozenset(set(table) & KEYS)))
+
+
+class ServiceUnconfigured(Refusal):
+    """A box that names no bundle service, or names one its config cannot parse."""
+
+
+def require() -> Service:
+    found = read()
+    if found.problem:
+        raise ServiceUnconfigured(f'the {TABLE} table cannot be read\n{found.problem}', advice=ADVICE)
+    if found.service is None:
+        raise ServiceUnconfigured(UNCONFIGURED, advice=ADVICE)
+    return found.service
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The box's signing secret
+# ─────────────────────────────────────────────────────────────────────────────
+
+SECRET_FILENAME = 'bundle-service-secret'
+STORE_SECRET = 'place the secret: dotfiles bundle secret set'
+
+
+def secret_path() -> Path:
+    return paths.STATE_HOME / SECRET_FILENAME
+
+
+def held_secret() -> bytes:
+    """The secret's bytes, or empty where this box holds none it can read."""
+    try:
+        return secret_path().read_bytes()
+    except OSError:
+        return b''
+
+
+def store_secret(value: str) -> Path:
+    """Write the secret by rename, from a file `mkstemp` creates at 0600, so no reader meets a wider or partial one."""
+    where = secret_path()
+    where.parent.mkdir(parents=True, exist_ok=True)
+    handle, staged = tempfile.mkstemp(dir=str(where.parent), prefix=f'.{where.name}.')
+    try:
+        with os.fdopen(handle, 'w') as target:
+            target.write(value)
+        os.replace(staged, where)
+    except BaseException:
+        Path(staged).unlink(missing_ok=True)
+        raise
+    return where
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The box's five calls
+# ─────────────────────────────────────────────────────────────────────────────
+
+HELD_POLL_SECONDS = 25
+"""How long the box asks the service to hold a state read, under RFC 7240's `Prefer: wait`. The service caps it at 25 s."""
+
+POLL_RETRY_BACKOFF_SECONDS = (2, 4, 8)
+"""The waits between the four tries of a state read or a download cut by the network, a 502 or a 503."""
+
+RETRIED_STATUSES = frozenset({502, 503})
+TIMEOUT = httpx2.Timeout(60.0, connect=15.0)
+"""A read waits past the 25 s hold. A connect that takes 15 s is a network that is not answering."""
+
+DOWNLOAD_CHUNK_BYTES = 1 << 20
+REFUSAL_CHARACTERS = 300
+
+
+class CallEnded(Refusal):
+    """A call that ended the request, carrying the ending line and what to do next.
+
+    `advice` is the step that fixes the cause, where one exists. Every ending is
+    followed by the line saying to ask again.
+    """
+
+
+class Unanswered(CallEnded):
+    """The service did not answer, or answered a 5xx, so the network or the service is at fault."""
+
+    def __init__(self, message: str, *, retried: bool = True) -> None:
+        super().__init__(message)
+        self.retried = retried
+        """Whether a state read or a download tries again: a cut connection, a 502 or a 503, and no other 5xx."""
+
+
+class SignatureRefused(CallEnded):
+    """The service answered 401 or 403, so this box's secret, clock or machine name is at fault."""
+
+
+class UnexpectedAnswer(CallEnded):
+    """The service answered with something the protocol does not say it answers."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Client:
+    """The box's signed calls to one bundle service, as one machine.
+
+    `clock` and `sleep` are parameters so a test drives the waits without waiting.
+    """
+
+    service: Service
+    machine: str
+    secret: bytes
+    clock: Callable[[], float] = time.time
+    sleep: Callable[[float], None] = time.sleep
+
+    def headers(self, method: str, path: str, body: bytes = b'') -> dict[str, str]:
+        call = Call(method, path, body)
+        signed = signed_headers(call, keyid=self.machine, secret=self.secret, created=int(self.clock()))
+        return {'User-Agent': github_release.USER_AGENT, **signed}
+
+    def call(self, method: str, path: str, *, body: bytes = b'', extra: Mapping[str, str] | None = None) -> httpx2.Response:
+        """One signed call, with a refusal and an unreached service raised as the ending each is."""
+        headers = self.headers(method, path, body) | dict(extra or {})
+        if body:
+            headers['Content-Type'] = 'application/json'
+        try:
+            answered = httpx2.request(method, self.service.absolute(path), content=body, headers=headers, timeout=TIMEOUT)
+        except httpx2.TransportError as unreached:
+            raise self.unanswered(str(unreached) or type(unreached).__name__) from unreached
+        self.refuse_on(answered)
+        return answered
+
+    def unanswered(self, reason: str, *, retried: bool = True) -> Unanswered:
+        return Unanswered(f'the bundle service at {self.service.host} did not answer: {reason}', retried=retried)
+
+    def refuse_on(self, answered: httpx2.Response) -> None:
+        """Raise the ending a 401, 403 or 5xx names, and return for any other status."""
+        if answered.status_code in (401, 403):
+            raise self.refused(answered)
+        if answered.status_code >= 500:
+            spoken = f'{answered.status_code} {said_by(answered)}'.strip()
+            raise self.unanswered(spoken, retried=answered.status_code in RETRIED_STATUSES)
+
+    def refused(self, answered: httpx2.Response) -> SignatureRefused:
+        """The ending for a refused signature, read as a clock skew where the service's `Date` is past the allowed skew."""
+        skew = clock_skew(answered, self.clock())
+        if answered.status_code == 401 and skew is not None and abs(skew) > CREATED_SKEW_SECONDS:
+            return SignatureRefused(
+                f"the bundle service refused the signature's time, {abs(skew)} s from its own clock",
+                advice="set this box's clock, which the signature's created time comes from",
+            )
+        return SignatureRefused(
+            f"the bundle service refused this machine's signature: {said_by(answered)}",
+            advice=f'the secret is {paths.under_home(secret_path())} and the key id is the profile machine {self.machine}; {STORE_SECRET}',
+        )
+
+    def submit(self, document: Mapping[str, Any]) -> dict[str, Any]:
+        """`POST {base}`: send the request document, answering the 202's `{id, state}`."""
+        body = json.dumps(document, separators=(',', ':')).encode()
+        answered = self.call('POST', self.service.base_path, body=body)
+        if answered.status_code != 202:
+            raise self.unexpected('POST', answered)
+        return self.state_in(answered)
+
+    def live(self) -> list[Any]:
+        """`GET {base}`: this machine's live requests, zero or one."""
+        answered = self.call('GET', self.service.base_path)
+        if answered.status_code != 200:
+            raise self.unexpected('GET', answered)
+        try:
+            found = answered.json()
+        except ValueError as unreadable:
+            raise UnexpectedAnswer(f'the bundle service answered GET with something other than JSON: {unreadable}') from unreadable
+        listed = found.get('requests', found) if isinstance(found, dict) else found
+        return listed if isinstance(listed, list) else []
+
+    def state(self, request_id: str) -> dict[str, Any]:
+        """`GET {base}/{id}`: the request's state, held up to `HELD_POLL_SECONDS`, tried four times against a cut connection, 502 or 503."""
+        path = f'{self.service.base_path}/{request_id}'
+        for backoff in POLL_RETRY_BACKOFF_SECONDS:
+            try:
+                return self.read_state(path)
+            except Unanswered as unanswered:
+                if not unanswered.retried:
+                    raise
+                self.sleep(backoff)
+        return self.read_state(path)
+
+    def read_state(self, path: str) -> dict[str, Any]:
+        answered = self.call('GET', path, extra={'Prefer': f'wait={HELD_POLL_SECONDS}'})
+        if answered.status_code != 200:
+            raise self.unexpected('GET', answered)
+        return self.state_in(answered)
+
+    def download(self, archive: str, destination: Path, size: int) -> Path:
+        """`GET` the archive path a ready state names into `destination`, resuming a cut transfer with `Range`.
+
+        The bytes land in a `.partial` beside the destination, renamed once the
+        whole size has arrived. Verifying them is the caller's, against the record.
+        """
+        partial = destination.with_name(f'{destination.name}.partial')
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        for backoff in (*POLL_RETRY_BACKOFF_SECONDS, None):
+            held = partial.stat().st_size if partial.exists() else 0
+            if held >= size:
+                break
+            try:
+                self.transfer(archive, partial, held)
+            except Unanswered as unanswered:
+                if backoff is None or not unanswered.retried:
+                    raise
+                self.sleep(backoff)
+        if not partial.exists() or partial.stat().st_size != size:
+            got = partial.stat().st_size if partial.exists() else 0
+            raise UnexpectedAnswer(f'the archive arrived as {got} bytes, and its record says {size}')
+        partial.replace(destination)
+        return destination
+
+    def transfer(self, archive: str, partial: Path, held: int) -> None:
+        """One streamed GET of the archive, appending from `held` where the service answers 206."""
+        headers = self.headers('GET', archive) | ({'Range': f'bytes={held}-'} if held else {})
+        try:
+            with httpx2.stream('GET', self.service.absolute(archive), headers=headers, timeout=TIMEOUT) as answered:
+                if answered.status_code in RETRIED_STATUSES:
+                    raise self.unanswered(f'{answered.status_code} while sending the archive')
+                if answered.status_code not in (200, 206):
+                    answered.read()
+                    self.refuse_on(answered)
+                    raise self.unexpected('GET', answered)
+                resumed = answered.status_code == 206
+                with partial.open('ab' if resumed else 'wb') as written:
+                    for chunk in answered.iter_bytes(DOWNLOAD_CHUNK_BYTES):
+                        written.write(chunk)
+        except httpx2.TransportError as cut:
+            raise self.unanswered(f'the archive transfer was cut: {cut or type(cut).__name__}') from cut
+
+    def acknowledge(self, request_id: str) -> None:
+        """`POST {base}/{id}/received`: tell the service the archive arrived whole, so the build's run ends."""
+        answered = self.call('POST', f'{self.service.base_path}/{request_id}/received')
+        if answered.status_code not in (200, 202, 204):
+            raise self.unexpected('POST', answered)
+
+    def state_in(self, answered: httpx2.Response) -> dict[str, Any]:
+        try:
+            found = answered.json()
+        except ValueError as unreadable:
+            raise UnexpectedAnswer(f'the bundle service answered with something other than JSON: {unreadable}') from unreadable
+        if not isinstance(found, dict) or not isinstance(found.get('id'), str) or not isinstance(found.get('state'), str):
+            raise UnexpectedAnswer(f'the bundle service answered with no request id and state: {str(found)[:REFUSAL_CHARACTERS]}')
+        return found
+
+    def unexpected(self, method: str, answered: httpx2.Response) -> UnexpectedAnswer:
+        spoken = f'{answered.status_code} {said_by(answered)}'.strip()
+        return UnexpectedAnswer(f'the bundle service at {self.service.host} answered {method} with {spoken}')
+
+
+def said_by(answered: httpx2.Response) -> str:
+    """What a refusal's body says: `error` and `detail` from a JSON body, else its text, cut short."""
+    try:
+        found = answered.json()
+    except ValueError:
+        return answered.text.strip()[:REFUSAL_CHARACTERS]
+    if isinstance(found, dict) and isinstance(found.get('error'), str):
+        detail = found.get('detail')
+        return f'{found["error"]}: {detail}' if isinstance(detail, str) and detail else found['error']
+    return str(found)[:REFUSAL_CHARACTERS]
+
+
+def clock_skew(answered: httpx2.Response, now: float) -> int | None:
+    """How many seconds this box's clock runs ahead of the service's, from the answer's `Date`, or None where it carries none."""
+    stated = answered.headers.get('Date')
+    if not stated:
+        return None
+    try:
+        theirs = parsedate_to_datetime(stated).timestamp()
+    except (TypeError, ValueError):
+        return None
+    return round(now - theirs)
+
+
+def client_for(machine: str, service: Service | None = None) -> Client:
+    """A client signing as `machine`, or the ending that names the missing secret."""
+    secret = held_secret()
+    if not key_of(secret):
+        raise SignatureRefused(
+            f'this box holds no signing secret at {paths.under_home(secret_path())}, so the bundle service would refuse every call',
+            code=ExitCode.ISSUE,
+            advice=STORE_SECRET,
+        )
+    return Client(service or require(), machine, secret)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The build's one call
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def request_document(url: str, token: str) -> dict[str, Any]:
+    """`GET {base}/{id}/document` under the build's own bearer token: `{id, machine, document}`."""
+    try:
+        answered = httpx2.get(url, headers={'Authorization': f'Bearer {token}', 'User-Agent': github_release.USER_AGENT}, timeout=TIMEOUT)
+    except httpx2.TransportError as unreached:
+        raise Unanswered(f'{urlsplit(url).netloc} did not answer the request document read: {unreached}') from unreached
+    if answered.status_code != 200:
+        raise UnexpectedAnswer(f'the request document read answered {answered.status_code} {said_by(answered)}')
+    try:
+        found = answered.json()
+    except ValueError as unreadable:
+        raise UnexpectedAnswer(f'the request document read answered with something other than JSON: {unreadable}') from unreadable
+    if not isinstance(found, dict):
+        raise UnexpectedAnswer('the request document read answered with something other than a JSON object')
+    return found

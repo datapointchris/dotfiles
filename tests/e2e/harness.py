@@ -343,7 +343,7 @@ class Environment:
     user: str
     home: str
     machine: str
-    """The profile's `machine:`, which a run record, a bundle's name and a shelf carry."""
+    """The profile's `machine:`, which a run record, a bundle's name and a bundle request carry."""
 
     profile: Mapping[str, Any] = field(default_factory=dict)
     """The profile this box applies, less `schema_version` and `machine`."""

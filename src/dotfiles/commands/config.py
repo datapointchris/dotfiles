@@ -16,10 +16,10 @@ from pathlib import Path
 
 import typer
 
+from dotfiles import bundle_service
 from dotfiles import machine as machines
 from dotfiles import paths
 from dotfiles import profile as profiles
-from dotfiles import remote as transport
 from dotfiles import routing
 from dotfiles import session
 from dotfiles import settings
@@ -51,11 +51,11 @@ def show(as_json: bool = typer.Option(False, '--json', help='Emit machine-readab
     do are different questions — and only the second one is ever the one being
     asked.
 
-    The remote is reported here beside the registers even though it resolves
-    through one rung rather than three. It is the only other thing this file
-    answers, and a reader sent here by a refusal that could not find one arrives
-    asking what is declared — an answer that omitted it would send them to `cat`
-    after all.
+    The bundle service is reported here beside the registers even though it
+    resolves through one rung rather than three. A reader sent here by a refusal
+    that could not find one arrives asking what is declared, so an answer that
+    omitted it would send them to `cat` after all. Its row says whether this box
+    holds the secret that signs each call, and never prints the secret.
 
     The schedule is here for a sharper version of the same reason. It decides
     whether a background process runs on this machine and reaches the network on
@@ -68,7 +68,7 @@ def show(as_json: bool = typer.Option(False, '--json', help='Emit machine-readab
     """
     config = settings.read_config()
     path = settings.config_file()
-    remote = transport.read(config)
+    service = bundle_service.read(config)
     # Never through a Session, which needs a machine name: the state this is most
     # worth running in is one where ~/.env answered nothing, and resolving a
     # machine first would exit before printing why.
@@ -94,16 +94,17 @@ def show(as_json: bool = typer.Option(False, '--json', help='Emit machine-readab
                     }
                     for entry in described
                 ],
-                'remote': {
-                    'declared': remote.declared,
-                    'problem': remote.problem,
-                    'root': remote.remote.root if remote.remote else '',
-                    'program': remote.remote.transport.program if remote.remote else '',
-                    'operations': sorted(str(name) for name in remote.remote.transport.commands) if remote.remote else [],
-                    'keep_bundles': remote.remote.keep_bundles if remote.remote else 0,
-                    'from_table': sorted(remote.remote.from_table) if remote.remote else [],
-                    transport.HOOK_KEY: remote.remote.request_hook_url if remote.remote else '',
-                    **{name: bool(remote.remote and getattr(remote.remote, name)) for name in transport.FLAGS},
+                'bundle_service': {
+                    'declared': service.service is not None or bool(service.problem),
+                    'problem': service.problem,
+                    bundle_service.URL_KEY: service.service.url if service.service else '',
+                    'from_table': sorted(service.service.from_table) if service.service else [],
+                    **{name: bool(service.service and getattr(service.service, name)) for name in bundle_service.FLAGS},
+                    'secret': {
+                        'path': str(bundle_service.secret_path()),
+                        'held': bool(bundle_service.key_of(bundle_service.held_secret())),
+                    },
+                    'retired_remote_table': bundle_service.RETIRED_TABLE in config.values,
                 },
                 'network': {'blocked': sorted(routes.blocked), 'source': routes.source, 'dropped': list(routes.dropped)},
                 'schedule': {'enabled': decided.wanted, 'setting': decided.setting, 'source': decided.where, 'profile_problem': unread},
@@ -116,7 +117,7 @@ def show(as_json: bool = typer.Option(False, '--json', help='Emit machine-readab
         console.print(f'  [red]cannot be read[/] — {config.problem}')
     console.print()
 
-    width = max((len(entry.name) for entry in described), default=0)
+    width = max([len('BUNDLE SERVICE'), *(len(entry.name) for entry in described)])
     for entry in described:
         if not entry.answered:
             console.print(f'  {entry.name:<{width}}  [yellow]nothing names it[/]')
@@ -127,21 +128,21 @@ def show(as_json: bool = typer.Option(False, '--json', help='Emit machine-readab
         console.print(f'  {"":<{width}}  from {entry.source}')
 
     console.print()
-    console.print(f'  {"REMOTE":<{width}}  {remote_line(remote)}')
-    if remote.remote:
-        console.print(f'  {"":<{width}}  via {remote.remote.transport.program}, keeping {remote.remote.keep_bundles}')
-        console.print(f'  {"":<{width}}  {kept_from(remote.remote)}')
-        # Every setting in the table, read from the one list that names them.
-        # These decide whether a document leaves the machine unasked, which is at
-        # least as worth seeing as a retention count.
-        for name in transport.FLAGS:
-            console.print(f'  {"":<{width}}  {name} {"on" if getattr(remote.remote, name) else "off"} ({layer(remote.remote, name)})')
-        hook_url = remote.remote.request_hook_url or 'unset'
-        console.print(f'  {"":<{width}}  {transport.HOOK_KEY} {hook_url} ({layer(remote.remote, transport.HOOK_KEY)})')
+    console.print(f'  {"BUNDLE SERVICE":<{width}}  {service_line(service)}')
+    if service.service:
+        # Every setting in the table, read from the one list that names them. Each
+        # decides whether a document leaves the machine unasked.
+        for name in bundle_service.FLAGS:
+            console.print(f'  {"":<{width}}  {name} {"on" if getattr(service.service, name) else "off"} ({layer(service.service, name)})')
+        held = bool(bundle_service.key_of(bundle_service.held_secret()))
+        secret = paths.under_home(bundle_service.secret_path())
+        console.print(f'  {"":<{width}}  {"signs with" if held else "[yellow]holds no secret at[/]"} {secret}')
+    if bundle_service.RETIRED_TABLE in config.values:
+        console.print(f'  {"":<{width}}  [yellow]{bundle_service.RETIRED_ADVICE}[/]')
 
     console.print()
     console.print(f'  {"NETWORK":<{width}}  {"blocks " + ", ".join(sorted(routes.blocked)) if routes.blocked else "blocks no host"}')
-    console.print(f'  {"":<{width}}  {"from " + routes.source if routes.source else "no config declares [network] blocked"}')
+    console.print(f'  {"":<{width}}  {"from " + routes.source if routes.source else "no config declares network.blocked"}')
     if routes.dropped:
         console.print(f'  {"":<{width}}  [yellow]not hostnames, so they route nothing[/] — {", ".join(routes.dropped)}')
 
@@ -168,26 +169,21 @@ def this_machine() -> tuple[machines.Machine | None, str]:
         return None, str(failure)
 
 
-def layer(found: transport.Remote, key: str) -> str:
+def layer(found: bundle_service.Service, key: str) -> str:
     """Which layer decided one setting, the way the registers above say it.
 
     A resolved value reports which layer set it, and the failure this prevents is a
-    plausible value rather than a wrong one. These govern deletion from a server and
-    whether a document leaves the machine unasked, and unattributed beside rows that
-    all carry `from {source}` they read as declared on a machine that declared
-    nothing.
+    plausible value rather than a wrong one. A setting here decides whether a
+    document leaves the machine unasked, and unattributed beside rows that all carry
+    `from {source}` it reads as declared on a machine that declared nothing.
     """
-    return f'from {transport.TABLE}.{key}' if key in found.from_table else 'this tool’s default'
+    return f'from {bundle_service.TABLE}.{key}' if key in found.from_table else 'this tool’s default'
 
 
-def kept_from(found: transport.Remote) -> str:
-    return layer(found, 'keep_bundles')
-
-
-def remote_line(found: transport.Configured) -> str:
-    """One line for the remote, saying which of its three states this machine is in."""
+def service_line(found: bundle_service.Configured) -> str:
+    """One line for the bundle service, saying which of its three states this machine is in."""
     if found.problem:
         return f'[red]cannot be read[/] — {found.problem.splitlines()[0]}'
-    if found.remote is None:
-        return f'[yellow]{transport.UNCONFIGURED}[/]'
-    return found.remote.root
+    if found.service is None:
+        return f'[yellow]{bundle_service.UNCONFIGURED}[/]'
+    return found.service.url

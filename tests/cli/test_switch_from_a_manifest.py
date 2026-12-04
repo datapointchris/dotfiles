@@ -23,10 +23,17 @@ from dotfiles.vocabulary import ExitCode
 
 MANIFEST = 'machine: work-box\nplatform: wsl\nsystem_packages: workstation\nprofiles: [shell]\n'
 BOX_CONFIG = '[remote]\nroot = "/srv/shared/dotfiles"\n\n[network]\nblocked = ["proxy.golang.org"]\n'
+HOOK_SECRET_ROW = {
+    'name': 'remote-hook-secret',
+    'path': '~/.local/state/dotfiles/remote-hook-secret',
+    'network_trust': 'nonfleet',
+    'backed_up': False,
+    'restore': "carried from the store that holds the hook's secret, never from a backup; pipe it to: dotfiles remote hook-secret set",
+}
 FLAGS = {
     'required_files': [
         {'name': 'local.sh', 'path': '~/.local/shell/local.sh', 'network_trust': 'nonfleet', 'restore': 'safekeep'},
-        {'name': 'remote-hook-secret', 'path': '~/.config/dotfiles/hook-secret', 'network_trust': 'nonfleet', 'restore': 'by hand'},
+        HOOK_SECRET_ROW,
         {
             'name': 'safekeep config',
             'path': '~/.config/safekeep/',
@@ -81,9 +88,14 @@ def test_the_printed_step_writes_the_profile_and_the_box_s_own_overlay(repo: Pat
     assert written.exit_code == ExitCode.CONVERGED, written.output
 
     overlay = local_overlay.default_path()
-    assert (overlay / 'configs/common/.config/dotfiles/config.toml').read_text() == BOX_CONFIG
+    config = (overlay / 'configs/common/.config/dotfiles/config.toml').read_text()
+    assert config == f'[network]\nblocked = ["proxy.golang.org"]\n\n{local_overlay.SERVICE_NEEDED}'
+    assert 'This box needs bundle_service.url' in ' '.join(written.output.split())
     rows = yaml.safe_load((overlay / 'install/flags.yml').read_text())['required_files']
-    assert [row['name'] for row in rows] == [*local_overlay.MOVED_ROWS, local_overlay.OWN_ROW_NAME]
+    assert [row['name'] for row in rows] == ['local.sh', 'bundle-service-secret', 'safekeep config', local_overlay.OWN_ROW_NAME]
+    assert rows[1]['path'] == '~/.local/state/dotfiles/bundle-service-secret'
+    assert rows[1]['restore'].endswith('pipe it to: dotfiles bundle secret set')
+    assert rows[1]['backed_up'] is False
     assert all('network_trust' not in row for row in rows)
     assert 'dotfiles profile requirements --safekeep' in rows[2]['restore']
     assert Path(rows[-1]['path']).expanduser() == overlay

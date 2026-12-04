@@ -34,12 +34,12 @@ from typing import Any
 
 import yaml
 
+from dotfiles import bundle_service
 from dotfiles import catalog as catalogs
 from dotfiles import coordinates as axes
 from dotfiles import machine as machines
 from dotfiles import paths
 from dotfiles import profile as profiles
-from dotfiles import remote as transport
 from dotfiles import routing
 from dotfiles.providers import custom
 from dotfiles.providers import releases
@@ -123,7 +123,7 @@ def declaration(
     findings.extend(templates(root, points))
     for tree in (root, *(machine.overlays if machine else ())):
         findings.extend(registry_paths(tree))
-        findings.extend(remote_tables(tree))
+        findings.extend(bundle_service_tables(tree))
         findings.extend(schedule_declared(tree))
         findings.extend(network_declared(tree))
     return tuple(findings)
@@ -568,23 +568,25 @@ def registry_paths(root: Path) -> list[Finding]:
     return findings
 
 
-REMOTE_TABLE = 'remote'
+SERVICE_TABLE = bundle_service.TABLE
 DOTFILES_CONFIG = '.config/dotfiles/config.toml'
 
 
-def remote_tables(root: Path) -> list[Finding]:
-    """Every copy of this tool's own config in one tree declares the same remote, or none does.
+def bundle_service_tables(root: Path) -> list[Finding]:
+    """Every copy of this tool's own config in one tree names the same bundle service, or none does.
 
     Copies within a tree differ by coordinate, and every one of them has to reach
-    the same server. A copy that drifts does not fail: the upload succeeds onto a
-    shelf the other end never lists, which reads as a handoff that was never built.
+    the same service. A copy that drifts does not fail: its requests go to a
+    service the other copies never name.
 
     Omission is checked as well as disagreement, and it is the likelier fault. One
     copy edited and another forgotten leaves the declared copies trivially in
-    agreement while the machine reading the forgotten one has no remote at all.
+    agreement while the machine reading the forgotten one has no service at all.
+    Only `url` has to agree, because whether an apply asks unprompted is a fact
+    about each side.
 
-    The automatic flags must be stated in every copy, and only their values may
-    differ. They say what each side does on its own, which is a fact about the side.
+    A `[remote]` table left in a copy is a warning naming its replacement. Nothing
+    reads it, and a box carrying one asks no service until it declares one.
     """
     declared: dict[str, Any] = {}
     absent: list[str] = []
@@ -592,10 +594,19 @@ def remote_tables(root: Path) -> list[Finding]:
     for config in sorted((root / 'configs').rglob(DOTFILES_CONFIG)):
         relative = str(config.relative_to(root))
         try:
-            table = tomllib.loads(config.read_text()).get(REMOTE_TABLE)
+            values = tomllib.loads(config.read_text())
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as unreadable:
-            findings.append(Finding(REMOTE_TABLE, Severity.ERROR, f'{relative} cannot be read — {unreadable}'))
+            findings.append(Finding(SERVICE_TABLE, Severity.ERROR, f'{relative} cannot be read — {unreadable}'))
             continue
+        if bundle_service.RETIRED_TABLE in values:
+            findings.append(
+                Finding(
+                    SERVICE_TABLE,
+                    Severity.WARNING,
+                    f'{relative} declares a {bundle_service.RETIRED_TABLE} table: {bundle_service.RETIRED_ADVICE}',
+                )
+            )
+        table = values.get(SERVICE_TABLE)
         if table is None:
             absent.append(relative)
         else:
@@ -606,18 +617,15 @@ def remote_tables(root: Path) -> list[Finding]:
     if absent:
         findings.append(
             Finding(
-                REMOTE_TABLE,
+                SERVICE_TABLE,
                 Severity.ERROR,
-                f'{", ".join(sorted(declared))} declares a {REMOTE_TABLE} table and {", ".join(absent)} does not, '
-                f'so the machines reading each address different servers',
+                f'{", ".join(sorted(declared))} declares a {SERVICE_TABLE} table and {", ".join(absent)} does not, '
+                f'so the machines reading each ask different services',
             )
         )
-    # Compared as parsed values rather than as text, so whitespace and key order
-    # are not a difference and a retyped table is only reported when it says
-    # something else.
-    addressed = [{key: key if key in transport.FLAGS else value for key, value in table.items()} for table in declared.values()]
-    if not all(table == addressed[0] for table in addressed):
-        findings.append(Finding(REMOTE_TABLE, Severity.ERROR, f'{", ".join(sorted(declared))} declare different {REMOTE_TABLE} tables'))
+    urls = {table.get(bundle_service.URL_KEY) if isinstance(table, dict) else table for table in declared.values()}
+    if len(urls) > 1:
+        findings.append(Finding(SERVICE_TABLE, Severity.ERROR, f'{", ".join(sorted(declared))} name different {SERVICE_TABLE} urls'))
     return findings
 
 
@@ -627,7 +635,7 @@ SCHEDULE_TABLE = 'schedule'
 def schedule_declared(root: Path) -> list[Finding]:
     """Every variant of this tool's own config says whether it wants the timer.
 
-    Unlike the remote, copies are *expected* to disagree — that is the point of
+    Unlike the bundle service's url, copies are *expected* to disagree — that is the point of
     the key. What is checked is that each one answers, because the value
     is off when nothing says otherwise and a silent copy reads identically to a
     machine that decided. The schedule is a standing background process that calls
@@ -640,7 +648,7 @@ def schedule_declared(root: Path) -> list[Finding]:
         try:
             table = tomllib.loads(config.read_text()).get(SCHEDULE_TABLE)
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-            # Already reported by `remote_tables`, which reads the same file.
+            # Already reported by `bundle_service_tables`, which reads the same file.
             continue
         if not isinstance(table, dict) or not isinstance(table.get('enabled'), bool):
             findings.append(

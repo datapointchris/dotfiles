@@ -28,11 +28,14 @@ import datetime as dt
 import platform
 import time
 from collections.abc import Sequence
+from enum import StrEnum
 from itertools import chain
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import typer
 
+from dotfiles import bundle_service
 from dotfiles import catalog
 from dotfiles import coordinates
 from dotfiles import machine as machines
@@ -59,6 +62,7 @@ from dotfiles.output import render_verdict
 from dotfiles.output import section_line
 from dotfiles.output import success
 from dotfiles.output import tally
+from dotfiles.output import warn
 from dotfiles.results import ResourceVerdict
 from dotfiles.session import Session
 from dotfiles.vocabulary import ExitCode
@@ -94,6 +98,10 @@ def check(
     Exit 3 on a block rather than 0, so a scheduled run or a container assertion
     does not have to parse the output to learn the answer. A blocked source is a
     real finding: it means an install here would fail, or would need a bundle.
+
+    Where `[bundle_service]` names a service, one signed read of this machine's
+    live requests says whether the service accepts this box: accepted, refused
+    or unreached. A refused or unreached service exits 3 as well.
     """
     verbosity(verbose, quiet)
     machine = Session.resolve(profile).machine
@@ -107,6 +115,7 @@ def check(
     verdicts = measurement.verdicts
     blocked = [verdict for verdict in verdicts if not verdict.reachable]
     found = declared(machine, measurement)
+    service = service_reach(machine.name)
 
     if as_json:
         emit_json(
@@ -140,10 +149,11 @@ def check(
                     }
                     for verdict in verdicts
                 ],
+                'bundle_service': dc.asdict(service) if service else None,
             }
         )
     else:
-        render(machine.name, measurement, blocked, seconds, found)
+        render(machine.name, measurement, blocked, seconds, found, service)
 
     if output is not None:
         written = network.render(
@@ -156,11 +166,50 @@ def check(
         output.write_text(written)
         success(f'results written to {output}')
 
-    raise typer.Exit(ExitCode.ISSUE if blocked else ExitCode.CONVERGED)
+    unusable = service is not None and service.state != ServiceState.ACCEPTED
+    raise typer.Exit(ExitCode.ISSUE if blocked or unusable else ExitCode.CONVERGED)
+
+
+class ServiceState(StrEnum):
+    ACCEPTED = 'accepted'
+    REFUSED = 'refused'
+    UNREACHED = 'unreached'
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ServiceReach:
+    """Whether the bundle service this box declares accepts its signed calls."""
+
+    url: str
+    state: ServiceState
+    detail: str
+
+
+def service_reach(machine: str) -> ServiceReach | None:
+    """One signed `GET {base}`, read as accepted, refused or unreached. None where no service is declared."""
+    found = bundle_service.read()
+    if found.service is None:
+        if found.problem:
+            warn(f'the {bundle_service.TABLE} table cannot be read, so no bundle service is measured: {found.problem}')
+        return None
+    service = found.service
+    try:
+        live = bundle_service.client_for(machine, service).live()
+    except bundle_service.SignatureRefused as refused:
+        detail = f'{refused}; {refused.advice}' if refused.advice else str(refused)
+        return ServiceReach(service.url, ServiceState.REFUSED, detail)
+    except bundle_service.CallEnded as unreached:
+        return ServiceReach(service.url, ServiceState.UNREACHED, str(unreached))
+    return ServiceReach(service.url, ServiceState.ACCEPTED, f'it accepts this machine, {machine}, and holds {len(live)} live request(s)')
 
 
 def render(
-    machine_name: str, measurement: network.Measurement, blocked: Sequence[network.ProbeResult], seconds: float, found: Declared
+    machine_name: str,
+    measurement: network.Measurement,
+    blocked: Sequence[network.ProbeResult],
+    seconds: float,
+    found: Declared,
+    service: ServiceReach | None = None,
 ) -> None:
     """The probe run as a section, its refusals as rows, and one closing verdict.
 
@@ -216,6 +265,9 @@ def render(
         # rows or only the count, and the two sit three lines apart.
         render_row(Phrase.UNPROBED, '', reason, 'magenta', width)
     render_declared(found, max([width, *(len(host) for host in (*found.reaching, *found.undeclared, *found.answered))]))
+    if service is not None:
+        color = 'green' if service.state is ServiceState.ACCEPTED else 'red'
+        render_row(str(service.state), 'bundle service', f'{urlsplit(service.url).netloc}: {service.detail}', color, width)
 
     console.print()
     standing = Phrase.CANNOT_INSTALL if blocked else Phrase.CAN_INSTALL

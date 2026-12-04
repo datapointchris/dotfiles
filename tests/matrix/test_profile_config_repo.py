@@ -26,8 +26,8 @@ from typing import Any
 import pytest
 import yaml
 
+from dotfiles import bundle_service
 from dotfiles import paths
-from dotfiles import remote as transport
 from dotfiles.output import EVIDENCE_INDENT
 from dotfiles.vocabulary import ExitCode
 from matrix.harness import MINIMAL_PROFILE
@@ -853,10 +853,10 @@ REGISTER_KEYS = {
     'file_must_exist',
 }
 FINDING_KEYS = {'section', 'severity', 'message'}
-SETTINGS_KEYS = {'config_file', 'exists', 'problem', 'settings', 'remote', 'network', 'schedule'}
+SETTINGS_KEYS = {'config_file', 'exists', 'problem', 'settings', 'bundle_service', 'network', 'schedule'}
 SETTING_KEYS = {'name', 'value', 'source', 'exists', 'advice'}
-REMOTE_KEYS = {'declared', 'problem', 'root', 'program', 'operations', 'keep_bundles', 'from_table', transport.HOOK_KEY, *transport.FLAGS}
-"""The shape of the `remote` block, with the flags read from where they are named.
+SERVICE_KEYS = {'declared', 'problem', bundle_service.URL_KEY, 'from_table', 'secret', 'retired_remote_table', *bundle_service.FLAGS}
+"""The shape of the `bundle_service` block, with the flags read from where they are named.
 
 Spelling them again here would assert that `config show --json` emits the set this
 test happens to list, which is the same fact from two places — and the copy that
@@ -902,8 +902,8 @@ def test_the_settings_document_carries_the_file_and_every_rung_s_answer(sandbox:
 
     assert set(document) == SETTINGS_KEYS
     assert document['config_file'] == str(sandbox.config / 'dotfiles' / 'config.toml')
-    assert set(document['remote']) == REMOTE_KEYS
-    assert document['remote']['declared'] is False
+    assert set(document['bundle_service']) == SERVICE_KEYS
+    assert document['bundle_service']['declared'] is False
     # Every entry rather than a fixed list of them: the shape is the contract and
     # the count is whatever SHARED_PATHS currently holds.
     assert document['settings']

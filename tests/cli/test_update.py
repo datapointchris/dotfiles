@@ -27,9 +27,9 @@ from pathlib import Path
 
 import pytest
 from matrix.harness import unwrapped
-from relay import executable
-from relay import install_spy
-from relay import recorded
+from spies import executable
+from spies import install_spy
+from spies import recorded
 
 import dotfiles
 from dotfiles import checkout

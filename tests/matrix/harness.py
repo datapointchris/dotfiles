@@ -73,7 +73,7 @@ class ReachedTheNetwork(BaseException):
 MACHINE = 'box'
 """The `machine:` every synthetic profile names, unless a test writes another.
 
-Named once because a staged bundle's name and a shelf's directory carry it too.
+Named once because a staged bundle's name carries it too.
 """
 
 STAGED_BUNDLE = 'dotfiles-offline-v20260814T190203Z-box-linux-x86_64'

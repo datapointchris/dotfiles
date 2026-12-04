@@ -1,7 +1,7 @@
 """What the autouse guards in `tests/conftest.py` refuse, and the roots they refuse under.
 
 A module rather than fixtures on the guards themselves. `pythonpath` puts `tests/`
-on the path, which is how `derivations`, `relay` and `runlogs` are already reached
+on the path, which is how `derivations`, `spies` and `runlogs` are already reached
 by bare name, and it is what lets `tests/test_guards.py` read these at import —
 a fixture value cannot be read at module scope, so a table of probes would have to
 sit beside a docstring asserting its own independence rather than beside something

@@ -5,9 +5,6 @@
 # A container image takes this file too, so each CLI here comes from a public
 # source, because an image build's token reads no private repo.
 
-go_tools:
-  - ifiles  # the transport a bundle request and `bundle upload` use
-
 uv_tools:
   - syncer  # fast-forwards every checkout
   - refcheck  # finds references a move or rename left broken
