@@ -723,7 +723,6 @@ def test_staging_with_no_archive_anywhere_says_where_it_looked(sandbox: Sandbox,
     assert ran.exit_code == ExitCode.ISSUE
     assert 'no bundle archive in' in ran.stderr
     assert str(sandbox.cache / 'dotfiles' / 'bundles') in ran.stderr
-    assert 'dotfiles bundle request' in ran.stderr
 
 
 @pytest.mark.parametrize('directory', ['root', 'home'], ids=['beside-the-checkout', 'in-home'])

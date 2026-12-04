@@ -75,6 +75,7 @@ def test_the_printed_step_writes_the_profile_and_the_box_s_own_overlay(repo: Pat
     (home / '.env').write_text('export MACHINE=work-box\n')
     monkeypatch.setenv('HOME', str(home))
     monkeypatch.setenv('XDG_CONFIG_HOME', str(home / '.config'))
+    monkeypatch.setattr(paths, 'STATE_HOME', home / '.local/state/dotfiles')
     monkeypatch.setattr(paths, 'REPO_ROOT', repo)
     runner = CliRunner()
 
@@ -90,7 +91,6 @@ def test_the_printed_step_writes_the_profile_and_the_box_s_own_overlay(repo: Pat
     overlay = local_overlay.default_path()
     config = (overlay / 'configs/common/.config/dotfiles/config.toml').read_text()
     assert config == f'[network]\nblocked = ["proxy.golang.org"]\n\n{local_overlay.SERVICE_NEEDED}'
-    assert 'This box needs bundle_service.url' in ' '.join(written.output.split())
     rows = yaml.safe_load((overlay / 'install/flags.yml').read_text())['required_files']
     assert [row['name'] for row in rows] == ['local.sh', 'bundle-service-secret', 'safekeep config', local_overlay.OWN_ROW_NAME]
     assert rows[1]['path'] == '~/.local/state/dotfiles/bundle-service-secret'

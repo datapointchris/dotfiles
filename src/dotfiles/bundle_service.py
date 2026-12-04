@@ -583,7 +583,8 @@ def require() -> Service:
 # ─────────────────────────────────────────────────────────────────────────────
 
 SECRET_FILENAME = 'bundle-service-secret'
-STORE_SECRET = 'place the secret: dotfiles bundle secret set'
+SET_SECRET = 'dotfiles bundle secret set'
+STORE_SECRET = f'place the secret: {SET_SECRET}'
 
 
 def secret_path() -> Path:
@@ -617,15 +618,33 @@ def store_secret(value: str) -> Path:
 # The box's five calls
 # ─────────────────────────────────────────────────────────────────────────────
 
+
+class RequestState(enum.StrEnum):
+    """A request's state, as `schemas/bundle-request-state.schema.json` names each one."""
+
+    QUEUED = 'queued'
+    BUILDING = 'building'
+    READY = 'ready'
+    COLLECTED = 'collected'
+    FAILED = 'failed'
+    SUPERSEDED = 'superseded'
+
+
+WAITED_OUT = frozenset({RequestState.QUEUED, RequestState.BUILDING})
+"""A held read waits out these states. It answers any other at once, because the box acts on it."""
+
+ENDED = frozenset({RequestState.COLLECTED, RequestState.FAILED, RequestState.SUPERSEDED})
+"""The states that end a request. A request in any other is live, so a newer one from its machine supersedes it."""
+
 HELD_POLL_SECONDS = 25
-"""How long the box asks the service to hold a state read, under RFC 7240's `Prefer: wait`. The service caps it at 25 s."""
+"""How long the box asks the service to hold a state read, under RFC 7240's `Prefer: wait`."""
 
 POLL_RETRY_BACKOFF_SECONDS = (2, 4, 8)
-"""The waits between the four tries of a state read or a download cut by the network, a 502 or a 503."""
+"""The waits between tries of a call cut by the network, a 502 or a 503. One more try follows the last wait."""
 
 RETRIED_STATUSES = frozenset({502, 503})
 TIMEOUT = httpx2.Timeout(60.0, connect=15.0)
-"""A read waits past the 25 s hold. A connect that takes 15 s is a network that is not answering."""
+"""A read waits past the held poll. When a connect takes this long, the network is not answering."""
 
 DOWNLOAD_CHUNK_BYTES = 1 << 20
 REFUSAL_CHARACTERS = 300
@@ -730,17 +749,21 @@ class Client:
         listed = found.get('requests', found) if isinstance(found, dict) else found
         return listed if isinstance(listed, list) else []
 
-    def state(self, request_id: str) -> dict[str, Any]:
-        """`GET {base}/{id}`: the request's state, held up to `HELD_POLL_SECONDS`, tried four times against a cut connection, 502 or 503."""
-        path = f'{self.service.base_path}/{request_id}'
+    def retried[T](self, attempt: Callable[[], T]) -> T:
+        """`attempt`, tried again after each wait in `POLL_RETRY_BACKOFF_SECONDS` where a cut connection, a 502 or a 503 ends it."""
         for backoff in POLL_RETRY_BACKOFF_SECONDS:
             try:
-                return self.read_state(path)
+                return attempt()
             except Unanswered as unanswered:
                 if not unanswered.retried:
                     raise
                 self.sleep(backoff)
-        return self.read_state(path)
+        return attempt()
+
+    def state(self, request_id: str) -> dict[str, Any]:
+        """`GET {base}/{id}`: the request's state, held up to `HELD_POLL_SECONDS`."""
+        path = f'{self.service.base_path}/{request_id}'
+        return self.retried(lambda: self.read_state(path))
 
     def read_state(self, path: str) -> dict[str, Any]:
         answered = self.call('GET', path, extra={'Prefer': f'wait={HELD_POLL_SECONDS}'})
@@ -748,11 +771,12 @@ class Client:
             raise self.unexpected('GET', answered)
         return self.state_in(answered)
 
-    def download(self, archive: str, destination: Path, size: int) -> Path:
+    def download(self, archive: str, destination: Path, size: int, sha256: str) -> Path:
         """`GET` the archive path a ready state names into `destination`, resuming a cut transfer with `Range`.
 
-        The bytes land in a `.partial` beside the destination, renamed once the
-        whole size has arrived. Verifying them is the caller's, against the record.
+        The bytes land in a `.partial` beside the destination. The partial takes
+        the destination's name only once its size and sha256 match the record.
+        So no unchecked archive sits where `offline_bundle.newest` looks.
         """
         partial = destination.with_name(f'{destination.name}.partial')
         partial.parent.mkdir(parents=True, exist_ok=True)
@@ -769,6 +793,9 @@ class Client:
         if not partial.exists() or partial.stat().st_size != size:
             got = partial.stat().st_size if partial.exists() else 0
             raise UnexpectedAnswer(f'the archive arrived as {got} bytes, and its record says {size}')
+        if not github_release.digests_match(sha256, github_release.sha256_of(partial)):
+            partial.unlink()
+            raise UnexpectedAnswer(f'{destination.name} does not match the sha256 in its record, so it did not arrive whole')
         partial.replace(destination)
         return destination
 
@@ -792,7 +819,8 @@ class Client:
 
     def acknowledge(self, request_id: str) -> None:
         """`POST {base}/{id}/received`: tell the service the archive arrived whole, so the build's run ends."""
-        answered = self.call('POST', f'{self.service.base_path}/{request_id}/received')
+        path = f'{self.service.base_path}/{request_id}/received'
+        answered = self.retried(lambda: self.call('POST', path))
         if answered.status_code not in (200, 202, 204):
             raise self.unexpected('POST', answered)
 

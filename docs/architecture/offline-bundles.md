@@ -46,11 +46,10 @@ box's status, and the build leaves out everything already current there. Nothing
 is stored between requests: the build exits once the box confirms, and the next
 request starts another.
 
-*Rejected:* a shared file server that both ends read and write. Writing a
-request there woke nothing. So the box sent a push hook to start a builder. A
-scheduled pass answered the requests that no push had started. Each file had its
-writer on one machine and its deleter on the other. Bundles stayed until a sweep
-removed them.
+*Rejected:* a shared file server that both ends read and write. Writing a file
+there wakes no reader. So the box needs a push hook to start a builder, and a
+scheduled pass to answer each lost push. Each file has its writer on one machine
+and its deleter on the other. A bundle then stays until a sweep removes it.
 
 ## Each item is routed to the bundle or the network, so one apply converges the box
 
@@ -127,7 +126,8 @@ never fails an apply, a check or `dotfiles validate`.
 
 The secret sits at `~/.local/state/dotfiles/bundle-service-secret`, mode 0600.
 `dotfiles bundle secret set` writes it from a pipe, or from a prompt that does
-not echo, and takes no value as an argument. It refuses a secret under 32 bytes.
+not echo, and takes no value as an argument. It refuses a secret shorter than
+`MINIMUM_SECRET_BYTES` in `src/dotfiles/bundle_service.py`.
 The service holds the same secret under the box's `machine:` name. That store is
 the source. The box's register row restores the file from it, never from a
 backup. A backup would be a second place to rotate the secret.
@@ -189,24 +189,28 @@ exits 1.
 
 **Timings.** `src/dotfiles/bundle_requests.py` declares both limits.
 
-| Limit | Value | The box stops waiting with |
-| --- | --- | --- |
-| `QUEUED_LIMIT_SECONDS` | 5 minutes | `no run started for request <id> within 5 minutes` |
-| `READY_DEADLINE_SECONDS` | 20 minutes, for a build of about fifteen | `request <id> was not ready within 20 minutes` |
+| Limit | The box stops waiting with |
+| --- | --- |
+| `QUEUED_LIMIT_SECONDS` | `no run started for request <id> within <QUEUED_LIMIT_SECONDS> minutes` |
+| `READY_DEADLINE_SECONDS` | `request <id> was not ready within <READY_DEADLINE_SECONDS> minutes` |
 
-Each state read is held with RFC 7240's `Prefer: wait=25`. When a transport
-error, a 502 or a 503 cuts a read, the box tries it up to four times. It waits
-2, 4 and 8 seconds between tries. A cut download resumes with `Range` from the
-last byte written. The box confirms only once the archive matches its record's
-size and sha256. A mismatch ends the request unconfirmed.
+Each state read is held with RFC 7240's `Prefer: wait`, up to
+`HELD_POLL_SECONDS`. When a transport error, a 502 or a 503 cuts a state read,
+the download or the receipt, the box tries again after each wait in
+`POLL_RETRY_BACKOFF_SECONDS`. Both are in `src/dotfiles/bundle_service.py`. A
+cut download resumes with `Range` from the last byte written. The download takes
+its final name only once it matches its record's size and sha256. A mismatch
+deletes it and ends the request unconfirmed. When the service never hears the
+receipt, the box warns and keeps the bundle. The build then counts the finished
+transfer as collected at its window.
 
 **What goes wrong, and what each end says.**
 
 - *The service is unreached, or refuses the signature.* The box names the host
   or the refusal. A refused `created` reads as clock skew, given in seconds
   against the service's `Date`.
-- *No build starts.* The request stays queued past five minutes. That means a
-  full queue or a stopped service. The box stops waiting.
+- *No build starts.* The request stays queued past `QUEUED_LIMIT_SECONDS`. That
+  means a full queue or a stopped service. The box stops waiting.
 - *One entry cannot be staged.* Upstream may rename an asset, publish a checksum
   that does not match, or cut a release that will not resolve. The build then
   leaves that entry out and builds the rest. `bundle.json` records it under
@@ -236,11 +240,19 @@ scoped bundle is sparse, so it never becomes the base a stack reads through.
 `dotfiles bundle serve` is what a service starts for each request. The service
 passes `--request-url` as `{base}/{id}/document`. `--bearer-token-file` names the
 file that holds the credential for that one read. `--listen` takes `:8080` or
-`host:8080`. `--collect-within` bounds how long it serves, and defaults to 30
-minutes.
+`host:8080`. `--collect-within` bounds how long it serves. `bundle serve --help`
+prints its default.
 
-The build reads `{id, machine, document}` and validates the whole document as
-input from another machine. It builds with the id as the bundle's `request`,
+The service checks each request document against
+`schemas/bundle-request.schema.json` when the box sends it. It answers 400
+`malformed-request` to one the schema refuses. The build reads
+`{id, machine, document}` and checks again what it builds from, as input from
+another machine. It checks each top-level field, the profile, and the status's
+version, machine and required keys. It also checks `written_by`, because the
+build names a file after it. When a field it leaves unchecked is malformed, such
+as a finding's shape, the build fails.
+`test_each_fact_the_hand_written_schemas_copy_is_what_the_python_owning_it_holds`
+pins each copied name, pattern and required list to the schema. It builds with the id as the bundle's `request`,
 then listens. It listens only once the build has ended, so a refused connection
 means the build is still running.
 

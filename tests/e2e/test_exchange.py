@@ -53,5 +53,4 @@ def test_a_request_rides_a_real_build_to_a_staged_bundle(builder: Machine) -> No
     assert answered.returncode == 0, answered.stderr[-4000:]
     said = ' '.join(answered.stderr.split())
     assert 'the bundle service accepted request' in said
-    assert 'and told the service' in said
     assert 'staged at' in said

@@ -19,8 +19,8 @@ that answered, so an apply takes from the bundle what the network would serve.
 
 Where the box declares `[bundle_service]`, the check adds one row for it. It
 sends one signed `GET` and reads the service as accepted, refused or unreached.
-The refused row names the refusal, such as a wrong secret or a clock more than
-five minutes off.
+The refused row names the refusal, such as a wrong secret or a clock past the
+allowed skew.
 
 Pass `--output <path>` to render the run somewhere outside the repo. Keep it
 under `$XDG_STATE_HOME` to diff two runs after the firewall rules change.
@@ -95,13 +95,10 @@ Run these on the restricted box, in order.
    Then deploy it with `dotfiles symlinks apply`. Until this step a leftover
    `[remote]` table only warns, so nothing breaks in between.
 
-3. **Place the secret.** Where the service's signers are kept, print this box's:
-
-   ```bash
-   sops -d --extract '["fleet_bundle_request_signer_wsl-work-workstation"]' host-deploys/group_data/secrets.yaml
-   ```
-
-   On this box, paste it at the prompt. The prompt does not echo:
+3. **Place the secret.** Where the service's signers are kept, decrypt the signer
+   filed under this box's `machine:` name. The repo that deploys the service
+   says where its secrets file sits and how it names a signer's key. On this box,
+   paste the secret at the prompt. The prompt does not echo:
 
    ```bash
    dotfiles bundle secret set

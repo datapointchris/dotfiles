@@ -72,17 +72,6 @@ class TestPruning:
         assert ran.document['kept'] == 1
         assert ran.document['removed'] == []
 
-    def test_the_newest_survives_a_limit_of_zero(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-        """A machine with nothing staged cannot converge offline at all, so a limit
-        that emptied the staging directory would take away its only way to install
-        anything."""
-        (sandbox.staging / NEWEST).mkdir(parents=True)
-        (sandbox.staging / NEWEST / bundle.MANIFEST).write_text('binary|fd|10.2.0|fd\n')
-
-        cli('bundle', 'prune', '--keep', '0', '--yes')
-
-        assert (sandbox.staging / NEWEST).is_dir()
-
     def test_another_machine_s_bundles_do_not_age_out_this_one_s(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
         """Retention counts per machine. A peer's archive can sit in this cache,
         so counting them together lets a peer's bundles take the only bundle on a

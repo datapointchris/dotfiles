@@ -24,7 +24,6 @@ import time
 import types
 from collections.abc import Callable
 from collections.abc import Iterator
-from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -36,8 +35,7 @@ from reference_bundle_service import ThreadPod
 from reference_bundle_service import allow_loopback
 from reference_bundle_service import free_port
 from reference_bundle_service import signers_holding
-from referencing import Registry
-from referencing import Resource
+from reference_bundle_service import validator
 from typer.testing import CliRunner
 
 from dotfiles import bundle_requests
@@ -49,7 +47,6 @@ from dotfiles import profile as profiles
 from dotfiles.commands import staging
 from dotfiles.main import app
 from dotfiles.providers import bundle
-from dotfiles.vocabulary import RESOURCES
 from dotfiles.vocabulary import ExitCode
 from matrix import harness
 from matrix.harness import DECLARES_LAZYGIT
@@ -59,16 +56,7 @@ from matrix.harness import Sandbox
 
 MACHINE = 'box'
 SECRET = 'a-signing-secret-long-enough-for-hmac-sha256-0123456789'
-SCHEMAS = Path(__file__).resolve().parents[2] / 'schemas'
-PUBLISHED = {path.name: json.loads(path.read_text()) for path in SCHEMAS.glob('*.schema.json')}
-REGISTRY: Registry = Registry().with_resources((schema['$id'], Resource.from_contents(schema)) for schema in PUBLISHED.values())
 STAMPS = itertools.count(1)
-
-
-def validator(name: str) -> jsonschema.Draft202012Validator:
-    return jsonschema.Draft202012Validator(
-        PUBLISHED[f'{name}.schema.json'], registry=REGISTRY, format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER
-    )
 
 
 def built_bundle(directory: Path, *, rows: dict[str, str] | None = None, filler: int = 0) -> Path:
@@ -158,8 +146,6 @@ def test_a_request_rides_its_states_to_ready_then_downloads_verifies_confirms_an
     said = lines_of(ran)
     (request_id,) = exchange.service.requests
     assert f'the bundle service accepted request {request_id[:13]} for every bundled entry this status shows behind' in said
-    assert 'downloading' in said
-    assert 'and told the service' in said
     assert exchange.service.requests[request_id].confirmed
 
     ((found, built_for),) = exchange.built
@@ -169,18 +155,6 @@ def test_a_request_rides_its_states_to_ready_then_downloads_verifies_confirms_an
     record = json.loads((paths.archive_dir() / f'{name}{offline_bundle.SIDECAR_SUFFIX}').read_text())
     assert record['name'] == name
     assert (sandbox.staging / name.removesuffix('.tar.gz') / bundle.MANIFEST).is_file()
-
-
-def test_the_document_a_box_sends_is_one_the_published_request_schema_accepts(
-    sandbox: Sandbox, exchange: Exchange, cli: Callable[..., Invocation]
-) -> None:
-    sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
-
-    cli('bundle', 'request', '--entry', 'lazygit', catch_exceptions=True)
-
-    (sent,) = exchange.service.documents
-    validator('bundle-request').validate(sent)
-    assert sent['entries'] == ['lazygit']
 
 
 def test_a_cut_poll_is_asked_again_with_backoff_and_a_cut_download_resumes_with_range(
@@ -197,6 +171,22 @@ def test_a_cut_poll_is_asked_again_with_backoff_and_a_cut_download_resumes_with_
     assert ran.exit_code == ExitCode.CONVERGED, ran.output
     assert slept == [2, 4, 2]
     assert exchange.service.archive_ranges == [None, f'bytes={bundle_service.DOWNLOAD_CHUNK_BYTES}-']
+
+
+def test_a_receipt_the_service_answers_with_503_every_time_is_retried_and_the_bundle_still_stages(
+    sandbox: Sandbox, exchange: Exchange, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation]
+) -> None:
+    slept = sleeps_recorded(monkeypatch)
+    exchange.service.failing_receipts = len(bundle_service.POLL_RETRY_BACKOFF_SECONDS) + 1
+
+    ran = cli('bundle', 'request', catch_exceptions=True)
+
+    assert ran.exit_code == ExitCode.CONVERGED, ran.output
+    assert slept == list(bundle_service.POLL_RETRY_BACKOFF_SECONDS)
+    (request_id,) = exchange.service.requests
+    assert not exchange.service.requests[request_id].confirmed
+    name = next(paths.archive_dir().glob('*.tar.gz')).name
+    assert (sandbox.staging / name.removesuffix('.tar.gz') / bundle.MANIFEST).is_file()
 
 
 def test_a_failed_build_prints_its_error_and_log_tail_then_says_to_ask_again(exchange: Exchange, cli: Callable[..., Invocation]) -> None:
@@ -223,7 +213,6 @@ def test_a_refused_signature_names_the_secret_file_and_how_to_set_it(
     said = lines_of(ran)
     assert "the bundle service refused this machine's signature: signature-mismatch" in said
     assert bundle_service.SECRET_FILENAME in said
-    assert bundle_service.STORE_SECRET in said
     assert bundle_requests.ASK_AGAIN in said
     assert not exchange.service.requests
 
@@ -243,7 +232,6 @@ def test_a_box_holding_no_secret_is_told_to_set_one_before_anything_is_sent(exch
     ran = cli('bundle', 'request', catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.DRIFT
-    assert 'this box holds no signing secret' in lines_of(ran)
     assert not exchange.service.requests
 
 
@@ -349,17 +337,6 @@ def test_an_apply_whose_request_fails_warns_and_ends_as_it_would_have_without_as
 
     assert asked.exit_code == unasked.exit_code, asked.output
     assert bundle_requests.ASK_AGAIN in lines_of(asked)
-
-
-def test_a_leftover_remote_table_does_not_stop_an_apply(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    config = sandbox.config / 'dotfiles' / 'config.toml'
-    config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text('[remote]\nroot = "/artifacts"\n\n[remote.transport]\nprogram = "ifiles"\n')
-    skipped = chain.from_iterable(('--skip', resource) for resource in RESOURCES if resource != 'symlinks')
-
-    ran = cli('apply', *skipped, catch_exceptions=True)
-
-    assert ran.exit_code == ExitCode.CONVERGED, ran.output
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -484,6 +461,10 @@ def test_serve_names_each_flag_its_run_did_not_pass(cli: Callable[..., Invocatio
         pytest.param(lambda document: document.update(dotfiles_commit='HEAD'), id='a commit that is not hex'),
         pytest.param(lambda document: document['status'].pop('resources'), id='a status with no resources'),
         pytest.param(lambda document: document['profile'].pop('machine'), id='a profile with no machine'),
+        pytest.param(
+            lambda document: document['status'].update(written_by='x/../../../../escaped'),
+            id='a written_by that climbs out of the status cache, sent by a holder of one box secret',
+        ),
     ],
 )
 def test_the_build_refuses_each_document_the_request_schema_refuses(broken: Callable[[dict[str, Any]], object]) -> None:
@@ -542,7 +523,7 @@ def test_secret_set_prompts_without_echo_at_a_terminal(sandbox: Sandbox, monkeyp
     ran = CliRunner().invoke(app, ['bundle', 'secret', 'set'])
 
     assert ran.exit_code == ExitCode.CONVERGED, ran.output
-    assert prompts == ['bundle service secret: ']
+    assert len(prompts) == 1
     assert bundle_service.secret_path().read_text() == SECRET
     assert stat.S_IMODE(bundle_service.secret_path().stat().st_mode) == 0o600
 

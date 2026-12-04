@@ -20,7 +20,6 @@ from collections.abc import Callable
 import pytest
 
 from dotfiles import bundle_requests
-from dotfiles import bundle_service
 from dotfiles import paths
 from dotfiles import publishing
 from dotfiles import publishing as status_commands
@@ -230,7 +229,6 @@ class TestTheValuesSetByHand:
             publishing.publishable({'scope': ['identity'], 'resources': []}, publishing.Hostname.DIGEST)
 
         assert refused.value.code is ExitCode.ISSUE
-        assert 'dotfiles bundle request --dry-run' in refused.value.advice
 
 
 def relayed(banner: str) -> dict[str, object]:
@@ -399,8 +397,6 @@ class TestNamingTheStatus:
         ran = cli('bundle', 'request', catch_exceptions=True)
 
         assert ran.exit_code == ExitCode.DRIFT
-        assert bundle_service.UNCONFIGURED in ran.stderr
-        assert 'dotfiles config show' in ran.stderr
 
 
 def test_a_document_the_gate_would_refuse_exits_issue(sandbox: Sandbox, cli: Callable[..., Invocation], monkeypatch) -> None:

@@ -106,8 +106,9 @@
           "type": "string"
         },
         "written_by": {
-          "description": "Which box composed it, as the publishing discriminator gives it.",
-          "type": "string"
+          "description": "Which box composed it, as the publishing discriminator gives it. The build names a status file after it, so it holds no path separator.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._]*$"
         },
         "resources": {
           "type": "array",

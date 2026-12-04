@@ -44,6 +44,7 @@ from dotfiles import publishing
 from dotfiles import runs
 from dotfiles import sinks
 from dotfiles import status as status_document
+from dotfiles.bundle_service import RequestState as State
 from dotfiles.refusal import Refusal
 from dotfiles.resources import OutcomeStatus
 from dotfiles.results import Lens
@@ -57,7 +58,7 @@ QUEUED_LIMIT_SECONDS = 5 * 60
 """How long a request may sit queued before the box stops waiting. No run started means a full cluster or a stopped service."""
 
 READY_DEADLINE_SECONDS = 20 * 60
-"""How long the box waits for `ready` in all, which covers a build that takes about fifteen minutes."""
+"""How long the box waits for `ready` in all. It sits above the longest full build, with a margin for a slow mirror."""
 
 STILL_BUILDING_EVERY_SECONDS = 60
 LOG_TAIL_LINES = 40
@@ -222,6 +223,9 @@ def status_problems(status: Any, machine: str) -> list[str]:
             dt.datetime.fromisoformat(str(status['checked']))
         except ValueError:
             problems.append(f'request.status.checked is {status["checked"]!r}, which is not a date and time')
+    written_by = status.get(publishing.WRITTEN_BY, '')
+    if not isinstance(written_by, str) or not publishing.DISCRIMINATOR.fullmatch(written_by):
+        problems.append(f'request.status.written_by is {written_by!r}, which is not one part of a filename')
     resources = status.get('resources', [])
     if not isinstance(resources, list) or not all(isinstance(row, Mapping) for row in resources):
         return [*problems, 'request.status.resources is not a list of mappings']
@@ -345,12 +349,13 @@ def requested_and_staged(profile: Path | None, entries: tuple[str, ...]) -> Path
         said(f'the builder could not stage {name}, so it stays as it is: {reason}', warning=True)
 
     said(f'downloading {megabytes(record.size)}')
-    archive = client.download(str(ready['archive']), paths.archive_dir() / record.name, record.size)
-    if not offline_bundle.verified(archive, record):
-        raise RequestEnded(f'{record.name} does not match the sha256 in its record, so it did not arrive whole')
+    archive = client.download(str(ready['archive']), paths.archive_dir() / record.name, record.size, record.sha256)
     (paths.archive_dir() / f'{record.name}{offline_bundle.SIDECAR_SUFFIX}').write_text(json.dumps(record.as_dict(), indent=2) + '\n')
-    client.acknowledge(request_id)
-    said(f'verified it against its record, sha256 {record.sha256[:12]}, and told the service')
+    said(f'verified it against its record, sha256 {record.sha256[:12]}')
+    try:
+        client.acknowledge(request_id)
+    except bundle_service.CallEnded as unheard:
+        said(f'the service did not hear that it arrived, so its build stops at its collect window: {unheard}', warning=True)
 
     box = publishing.discriminator(publishing.configured_hostname())
     staged = offline_bundle.stage(archive, session.machine_name, box)
@@ -376,32 +381,32 @@ def waited_for(client: bundle_service.Client, answer: Mapping[str, Any], clock: 
         state = answer.get('state')
         if state not in seen:
             seen.add(str(state))
-            if state == 'queued':
+            if state == State.QUEUED:
                 said('queued, waiting for a run')
-            elif state == 'building':
+            elif state == State.BUILDING:
                 said(f'building on a run, first seen at {local_time()}')
                 last_said = clock()
-        if state == 'ready':
+        if state == State.READY:
             return answer
-        if state == 'failed':
+        if state == State.FAILED:
             tail = answer.get('log_tail')
             raise RequestEnded(
                 f'the builder could not build request {short(request_id)}: {answer.get("error", "no reason given")}',
                 tail=[str(line) for line in tail] if isinstance(tail, list) else (),
             )
-        if state == 'superseded':
+        if state == State.SUPERSEDED:
             raise RequestEnded(f'a newer request from this machine took the place of request {short(request_id)}')
-        if state == 'collected':
+        if state == State.COLLECTED:
             raise RequestEnded(f'request {short(request_id)} reads collected, and this box never downloaded it')
-        if state not in ('queued', 'building'):
+        if state not in bundle_service.WAITED_OUT:
             raise bundle_service.UnexpectedAnswer(f'the bundle service answered request {short(request_id)} with the state {state!r}')
 
         waited = clock() - began
-        if state == 'queued' and waited > QUEUED_LIMIT_SECONDS:
+        if state == State.QUEUED and waited > QUEUED_LIMIT_SECONDS:
             raise RequestEnded(f'no run started for request {short(request_id)} within {QUEUED_LIMIT_SECONDS // 60} minutes')
         if waited > READY_DEADLINE_SECONDS:
             raise RequestEnded(f'request {short(request_id)} was not ready within {READY_DEADLINE_SECONDS // 60} minutes')
-        if state == 'building' and clock() - last_said >= STILL_BUILDING_EVERY_SECONDS:
+        if state == State.BUILDING and clock() - last_said >= STILL_BUILDING_EVERY_SECONDS:
             said(f'still building, {int(waited) // 60}m{int(waited) % 60:02d}s in')
             last_said = clock()
         answer = client.state(request_id)

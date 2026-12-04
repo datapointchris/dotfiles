@@ -141,6 +141,10 @@ def configured_hostname(config: settings.Config | None = None) -> Hostname:
     return Hostname.NAMED if isinstance(table, dict) and table.get('hostname') == Hostname.NAMED else Hostname.DIGEST
 
 
+DISCRIMINATOR = re.compile(r'^[A-Za-z0-9._]*$')
+"""What `written_by` may hold. A build names a status file after it, so it stays one part of a filename."""
+
+
 def discriminator(hostname: Hostname) -> str:
     """What tells this box apart from the others sharing its profile's `machine:`.
 
@@ -153,14 +157,15 @@ def discriminator(hostname: Hostname) -> str:
     other box gets a blake2b digest, which is the direction a privacy boundary has
     to fail in.
 
-    A hostname carrying a hyphen also falls back, since `wrote` recovers this by
-    splitting on the last one and machine names are full of them.
+    A hostname that `DISCRIMINATOR` refuses also falls back. A hyphen is one such
+    character, because `wrote` recovers this by splitting on the last hyphen, and
+    machine names are full of them.
 
     **Here rather than in `status.py`, because this is the decision `identifying`
     makes** — which name may leave this box — and the two must not disagree.
     """
     named = paths.machine_id()
-    if hostname is Hostname.NAMED and '-' not in named:
+    if hostname is Hostname.NAMED and DISCRIMINATOR.fullmatch(named):
         return named
     return hashlib.blake2b(named.encode(), digest_size=4).hexdigest()
 

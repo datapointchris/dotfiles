@@ -1,7 +1,8 @@
 """A bundle service built from the protocol's published schemas, so both dotfiles halves run the whole exchange.
 
 It plays the service's daemon. Each box call is verified with `bundle_service.verified_signer`
-against a signers directory laid out as the daemon mounts one. A request starts a pod,
+against a signers directory laid out as the daemon mounts one. Each request document is
+checked against `schemas/bundle-request.schema.json` at the door. A request starts a pod,
 state reads are held, the archive is proxied with `Range`, and the box's confirm is
 forwarded to the pod. Every state it answers is derived as the design's table derives
 it, so a failed build's text is kept from the first 409.
@@ -42,18 +43,32 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 import httpx2
+import jsonschema
+from referencing import Registry
+from referencing import Resource
 
 from dotfiles import bundle_requests
 from dotfiles import bundle_service
 from dotfiles import offline_bundle
+from dotfiles.bundle_service import ENDED
+from dotfiles.bundle_service import WAITED_OUT
+from dotfiles.bundle_service import RequestState as State
+
+SCHEMAS = Path(__file__).resolve().parents[1] / 'schemas'
+PUBLISHED = {path.name: json.loads(path.read_text()) for path in SCHEMAS.glob('*.schema.json')}
+REGISTRY: Registry = Registry().with_resources((schema['$id'], Resource.from_contents(schema)) for schema in PUBLISHED.values())
+
+
+def validator(name: str) -> jsonschema.Draft202012Validator:
+    """A validator for one published schema, with every other schema resolvable by its `$id`."""
+    return jsonschema.Draft202012Validator(
+        PUBLISHED[f'{name}.schema.json'], registry=REGISTRY, format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER
+    )
+
 
 BASE = '/api/v1/bundle-requests'
 HOLD_CAP_SECONDS = 25.0
 HOLD_STEP_SECONDS = 0.05
-WAITED_THROUGH = frozenset({'queued', 'building'})
-"""The states a held read waits out. Any other is answered at once, because the box acts on it."""
-
-ENDED = frozenset({'collected', 'failed', 'superseded'})
 WAIT = re.compile(r'(?:^|[\s,;])wait=(\d+)')
 REQUEST_PATH = re.compile(r'^(?P<id>[0-9a-f-]{36})(?:/(?P<leaf>archive|received|document))?$')
 
@@ -218,7 +233,8 @@ class ReferenceBundleService:
     """The bundle service's routes, in Python, with the faults a test asks for.
 
     `queued_for` is how long a request waits for its pod, and None keeps it queued.
-    `failing_polls` answers that many state reads with 503. `cut_archive_once` ends
+    `failing_polls` answers that many state reads with 503, and `failing_receipts`
+    answers that many receipts with 503. `cut_archive_once` ends
     the first archive transfer halfway. `clock_offset` runs this service's clock ahead.
     """
 
@@ -239,6 +255,7 @@ class ReferenceBundleService:
         self.queued_for = queued_for
         self.clock_offset = clock_offset
         self.failing_polls = 0
+        self.failing_receipts = 0
         self.cut_archive_once = False
         self.requests: dict[str, Tracked] = {}
         self.documents: list[dict[str, Any]] = []
@@ -283,8 +300,9 @@ class ReferenceBundleService:
         if not isinstance(document, dict):
             return 400, {'error': 'malformed-request', 'detail': 'the body is not a JSON object'}
         bundle_service.require_own_document(document, signer)
-        if document.get('schema_version') != 1:
-            return 400, {'error': 'malformed-request', 'detail': f'schema_version {document.get("schema_version")!r} is not 1'}
+        refused = jsonschema.exceptions.best_match(validator('bundle-request').iter_errors(document))
+        if refused is not None:
+            return 400, {'error': 'malformed-request', 'detail': refused.message}
         tracked = Tracked(uuid7(), signer, document, secrets.token_urlsafe(24))
         with self.lock:
             for earlier in self.requests.values():
@@ -298,7 +316,7 @@ class ReferenceBundleService:
             self.start_pod(tracked)
         elif self.queued_for is not None:
             threading.Timer(self.queued_for, self.start_pod, args=(tracked,)).start()
-        return 202, {'id': tracked.id, 'machine': signer, 'state': 'queued'}
+        return 202, {'id': tracked.id, 'machine': signer, 'state': State.QUEUED}
 
     def start_pod(self, tracked: Tracked) -> None:
         if tracked.superseded_by:
@@ -313,7 +331,7 @@ class ReferenceBundleService:
         """The request's state, held while it reads queued or building and has not moved."""
         first = self.state_of(tracked)
         deadline = time.monotonic() + min(wait, self.hold_cap)
-        while first['state'] in WAITED_THROUGH and time.monotonic() < deadline:
+        while first['state'] in WAITED_OUT and time.monotonic() < deadline:
             time.sleep(HOLD_STEP_SECONDS)
             moved = self.state_of(tracked)
             if moved['state'] != first['state']:
@@ -324,32 +342,32 @@ class ReferenceBundleService:
         """The request state the design's table derives from the run and the pod's `/record`."""
         answer: dict[str, Any] = {'id': tracked.id, 'machine': tracked.machine}
         if tracked.superseded_by:
-            return answer | {'state': 'superseded'}
+            return answer | {'state': State.SUPERSEDED}
         if tracked.confirmed:
-            return answer | {'state': 'collected'}
+            return answer | {'state': State.COLLECTED}
         if tracked.failure is not None:
-            return answer | {'state': 'failed'} | tracked.failure
+            return answer | {'state': State.FAILED} | tracked.failure
         pod = tracked.pod
         if pod is None:
-            return answer | {'state': 'queued'}
+            return answer | {'state': State.QUEUED}
         code = pod.exit_code()
         if code == 0:
-            return answer | {'state': 'failed', 'error': 'the run ended before the box confirmed', 'log_tail': []}
+            return answer | {'state': State.FAILED, 'error': 'the run ended before the box confirmed', 'log_tail': []}
         if code is not None:
-            return answer | {'state': 'failed', 'error': f'the run exited {code}', 'log_tail': []}
+            return answer | {'state': State.FAILED, 'error': f'the run exited {code}', 'log_tail': []}
         if not probe:
-            return answer | {'state': 'building'}
+            return answer | {'state': State.BUILDING}
         try:
             record = httpx2.get(f'{pod.url}/record', timeout=5.0)
         except httpx2.TransportError:
-            return answer | {'state': 'building'}
+            return answer | {'state': State.BUILDING}
         if record.status_code == 200:
-            return answer | {'state': 'ready', 'record': record.json(), 'archive': f'{self.base}/{tracked.id}/archive'}
+            return answer | {'state': State.READY, 'record': record.json(), 'archive': f'{self.base}/{tracked.id}/archive'}
         if record.status_code == 409:
             said = record.json()
             tracked.failure = {'error': str(said.get('error', '')), 'log_tail': list(said.get('log_tail', []))}
-            return answer | {'state': 'failed'} | tracked.failure
-        return answer | {'state': 'building'}
+            return answer | {'state': State.FAILED} | tracked.failure
+        return answer | {'state': State.BUILDING}
 
     def forward_receipt(self, tracked: Tracked) -> tuple[int, Any]:
         if tracked.pod is None:
@@ -417,6 +435,9 @@ def handler_for(service: ReferenceBundleService) -> type[BaseHTTPRequestHandler]
                 self.answer(200, service.held(tracked, float(wait[1]) if wait else 0.0))
             elif leaf == 'archive' and method == 'GET':
                 self.proxy_archive(tracked)
+            elif leaf == 'received' and method == 'POST' and service.failing_receipts:
+                service.failing_receipts -= 1
+                self.answer(503, {'error': 'unavailable', 'detail': 'the reference service was told to fail this receipt'})
             elif leaf == 'received' and method == 'POST':
                 self.answer(*service.forward_receipt(tracked))
             else:

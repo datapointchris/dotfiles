@@ -16,6 +16,7 @@ from typing import Any
 
 import yaml
 
+from dotfiles import bundle_service
 from dotfiles import checkout
 from dotfiles import paths
 from dotfiles.refusal import Refusal
@@ -33,19 +34,22 @@ FLAGS = Path('install/flags.yml')
 MOVED_ROWS = ('local.sh', 'remote-hook-secret', 'safekeep config')
 """The `required_files` rows that a box's local overlay declares and base does not, by their names in that commit."""
 
-RENAMED_ROWS = {
-    'remote-hook-secret': {
-        'name': 'bundle-service-secret',
-        'path': '~/.local/state/dotfiles/bundle-service-secret',
-        'description': "The secret that signs this box's every call to the bundle service",
-        'consumers': ['src/dotfiles/bundle_service.py'],
-    },
-}
-"""Each copied row whose file was replaced, with the fields the replacement changes."""
+
+def renamed_rows() -> dict[str, dict[str, Any]]:
+    """Each copied row whose file was replaced, with the fields the replacement changes."""
+    return {
+        'remote-hook-secret': {
+            'name': bundle_service.SECRET_FILENAME,
+            'path': paths.under_home(bundle_service.secret_path()),
+            'description': "The secret that signs this box's every call to the bundle service",
+            'consumers': ['src/dotfiles/bundle_service.py'],
+        },
+    }
+
 
 RETIRED_KEYS = ('network_trust', 'capacity')
 
-RENAMED_VERBS = (('dotfiles machines ', 'dotfiles profile '), ('dotfiles remote hook-secret set', 'dotfiles bundle secret set'))
+RENAMED_VERBS = (('dotfiles machines ', 'dotfiles profile '), ('dotfiles remote hook-secret set', bundle_service.SET_SECRET))
 """Each verb that a copied row's `restore` names and the CLI no longer has, beside the verb that replaced it."""
 
 OWN_ROW_NAME = 'local overlay'
@@ -88,7 +92,7 @@ def moved_rows(flags_text: str, commit: str) -> list[dict[str, Any]]:
 
 
 def renamed(row: dict[str, Any]) -> dict[str, Any]:
-    row = row | RENAMED_ROWS.get(str(row.get('name')), {})
+    row = row | renamed_rows().get(str(row.get('name')), {})
     restore = row.get('restore')
     if isinstance(restore, str):
         for old, new in RENAMED_VERBS:
@@ -97,17 +101,16 @@ def renamed(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-RETIRED_TABLE = re.compile(r'^\[remote(\.[^\]]*)?\]\s*$')
+RETIRED_TABLE = re.compile(rf'^\[{re.escape(bundle_service.RETIRED_TABLE)}(\.[^\]]*)?\]\s*$')
 TABLE_HEADER = re.compile(r'^\[')
 
-SERVICE_NEEDED = """\
-# This box asks a bundle service for what its network blocks. The [remote] table
-# that named a file server is gone. Name the service here, then place its secret
-# with `dotfiles bundle secret set`:
+SERVICE_NEEDED = f"""\
+# This box asks a bundle service for what its network blocks. Name the service
+# here, then place its secret with `{bundle_service.SET_SECRET}`:
 #
-# [bundle_service]
-# url = "https://<service>/api/v1/bundle-requests"
-# request_bundle_when_blocked_items_are_behind = true
+# [{bundle_service.TABLE}]
+# {bundle_service.URL_KEY} = "https://<service>/api/v1/bundle-requests"
+# {bundle_service.REQUEST_FLAG} = true
 """
 
 

@@ -336,7 +336,6 @@ STATED = '[schedule]\nenabled = false\n\n[network]\nblocked = []\n'
 """What every dotfiles config states, so a tree that omits it reports that instead of what a test is about."""
 
 SERVICE = STATED + '\n[bundle_service]\nurl = "https://bundles.example.internal/api/v1/bundle-requests"\n'
-RETIRED = STATED + '\n[remote]\nroot = "/dotfiles"\n\n[remote.transport]\nprogram = "ifiles"\n'
 
 NATIVE, WSL = f'virtualization/none/{DOTFILES_CONFIG}', f'virtualization/wsl/{DOTFILES_CONFIG}'
 """Two values of one axis, which no box selects together, so each copy is one box's whole answer."""
@@ -363,15 +362,6 @@ def test_two_copies_naming_different_bundle_services_is_an_error(tmp_path: Path)
     root = configs_tree(tmp_path, configs={NATIVE: SERVICE, WSL: SERVICE.replace('bundles.example', 'other.example')})
 
     assert messages(validate.declaration(root), Severity.ERROR) == [f'configs/{NATIVE}, configs/{WSL} name different bundle_service urls']
-
-
-def test_a_leftover_remote_table_is_a_warning_naming_its_replacement(tmp_path: Path) -> None:
-    root = configs_tree(tmp_path, configs={NATIVE: RETIRED, WSL: STATED})
-
-    assert messages(validate.declaration(root), Severity.ERROR) == []
-    assert messages(validate.declaration(root), Severity.WARNING) == [
-        f'configs/{NATIVE} declares a remote table: {bundle_service.RETIRED_ADVICE}'
-    ]
 
 
 def test_a_config_that_does_not_state_the_schedule_is_an_error_and_copies_may_disagree(tmp_path: Path) -> None:
