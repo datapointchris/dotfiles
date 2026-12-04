@@ -43,7 +43,6 @@ from dotfiles import publishing
 from dotfiles import questions
 from dotfiles import refusal
 from dotfiles import registry
-from dotfiles import remote
 from dotfiles import runs
 from dotfiles import sinks
 from dotfiles import validate
@@ -440,7 +439,7 @@ def survey(
     one. `Session.resolve` says when it drops `refresh`.
     """
     # `announce_bundle` is off for a caller that is not rehearsing an install.
-    # `status show` walks offline to get versions rather than to install anything,
+    # `bundle request` walks offline to get versions rather than to install anything,
     # and on a machine with nothing staged the note read "holds no manifest.txt,
     # so nothing can be installed from it" and pointed at `bundle stage` — advice
     # away from the next real step, in the state that is the first turn of the
@@ -659,16 +658,15 @@ def exit_code(results: list[ResourceResult]) -> ExitCode:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def stage_bundle(machine: str, box: str, *, offline: bool = False, required: bool = True, requesting: bool = False) -> ExitCode | None:
+def stage_bundle(machine: str, box: str, *, required: bool = True, requesting: bool = False) -> ExitCode | None:
     """Put a bundle where the providers read one, and say which bundle that is.
 
     Called whenever this run routes an item to the bundle. With nothing staged and
     nothing on disk the run goes on: everything the network serves still installs,
     and each item the bundle would have supplied says a bundle is needed. `required`
     is the exception, where every host counts as blocked and so nothing could
-    install. `offline` keeps the remote out of it, since `--offline` contacts no
-    remote. `requesting` says this run asks a builder for what it lacks once it has
-    measured, so an empty stack is a note rather than a warning.
+    install. `requesting` says this run asks the bundle service for what it lacks
+    once it has measured, so an empty stack is a note rather than a warning.
 
     **Both identities are passed in, never resolved from the ambient environment.**
     `machine` is the profile's machine and `box` is the discriminator telling two
@@ -682,8 +680,6 @@ def stage_bundle(machine: str, box: str, *, offline: bool = False, required: boo
     condition for skipping is that archive's own identity rather than the stack
     being non-empty — which is also what keeps a machine part way through an
     offline install from re-unpacking the same tarball on every run.
-
-    The remote is consulted only when nothing is staged and nothing is on disk.
 
     **Both branches report**, because the bundle is the upstream for every item
     routed to it, and the already-staged branch is the one every run after the
@@ -699,8 +695,6 @@ def stage_bundle(machine: str, box: str, *, offline: bool = False, required: boo
     # A resolved machine name is what makes a peer's archive skippable, so without
     # one nothing is staged on top of a stack that already works.
     archive = offline_bundle.newest(machine=machine) if machine or not already else None
-    if archive is None and not already and not offline:
-        archive = fetched_bundle(machine)
 
     if archive is None and not already:
         # Two different findings, and the second is the one a person cannot
@@ -757,43 +751,6 @@ def stage_bundle(machine: str, box: str, *, offline: bool = False, required: boo
     return None
 
 
-def fetched_bundle(machine: str) -> Path | None:
-    """The newest bundle the remote holds, where this machine asked to be sent one.
-
-    Off unless `remote.fetch_bundle_when_none_is_staged` says otherwise, and the
-    default is what a machine that declares nothing gets. The machine this exists
-    for sits on a monitored network where the concern is observation rather than
-    capability, so an apply that reaches a server unasked is a change in posture
-    and not a convenience — it has to be something somebody turned on.
-
-    Reached only when nothing is staged and no archive was found locally. A failure
-    here answers None, and the run warns that no bundle is staged, because that is
-    what the caller can act on and is true either way.
-    """
-    found = remote.read()
-    if found.remote is None or not found.remote.fetch_bundle_when_none_is_staged:
-        return None
-    try:
-        # Probed first, so a network that is down reports itself as one rather
-        # than as a machine with nothing on its shelf. Both end this run the same
-        # way — for want of a bundle — and only one of them is worth going to look
-        # at the network about.
-        answer = remote.answered(found.remote)
-        if not answer.ok:
-            warn(f'could not reach the remote after {answer.attempts} attempt(s), so nothing was fetched')
-            return None
-        listed = offline_bundle.on_remote(found.remote, machine)
-        if not listed:
-            return None
-        warn(f'nothing staged; fetching {listed[0]} from the remote')
-        directory = remote.bundles_for(found.remote, machine)
-        record = offline_bundle.record_on_remote(found.remote, directory, listed[0])
-        return offline_bundle.fetch(found.remote, machine, listed[0], record)
-    except refusal.Refusal as failed:
-        warn(f'could not fetch a bundle from the remote: {failed}')
-        return None
-
-
 def report_bundle(staged: offline_bundle.Staging, machine: str) -> None:
     """Name the bundle a run is installing from, in the read verbs' own shape.
 
@@ -805,7 +762,7 @@ def report_bundle(staged: offline_bundle.Staging, machine: str) -> None:
 
     `machine` is what the staleness check needs, and it has no default: the archive
     search filters on the manifest name, so guessing it would compare this machine
-    against a peer's shelf. `''` is a live answer — `bundle check` and `bundle show`
+    against a peer's bundle. `''` is a live answer — `bundle check` and `bundle show`
     describe a staged bundle without one — and the parser is what makes each caller
     say which it means.
     """
@@ -1117,7 +1074,6 @@ def walked_apply(
         if unstaged := stage_bundle(
             session.machine_name,
             box,
-            offline=session.routes.offline,
             required=session.routes.everything and not requesting,
             requesting=requesting,
         ):

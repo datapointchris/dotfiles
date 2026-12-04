@@ -65,7 +65,9 @@ Two call sites stay outside, each needing what `effects.run` does not give:
 
 - `timer_reports.run` keeps stdout apart from stderr, and keeps what a timed-out child printed.
   `Completed` carries neither.
-- `request_hook.py` makes the one POST, signed with a secret that must reach no log line.
+- `bundle_service.py` makes every bundle service call. Each carries a header made from a secret, the
+  box's RFC 9421 signature or the build's bearer token, which must reach no log line, and the archive
+  download resumes with `Range`.
 
 ## Where things go
 

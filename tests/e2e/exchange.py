@@ -1,59 +1,49 @@
-"""Two containers and the shelf between them, so the host never runs the code.
+"""Two containers and the bundle service between them, so the host never runs the code.
 
-`bundle create` used to run on the host, out of the worktree, through
-`uv run --project UNDER_TEST`. That made the test runner the code under test:
-editing a source file mid-run changed what was being measured, and the only
-defense was not editing. It also meant the one machine in the trip that had a
-network was not a machine at all, so nothing about the builder was ever asserted.
+`BUILDER` has a network and builds. The offline environment has GitHub
+blackholed and installs. Neither is the host, and the host only drives docker.
 
-So the trip is two containers on one docker network. `BUILDER` has a network and
-builds; the offline environment has GitHub blackholed and installs. Neither is
-the host, and the host only drives docker.
-
-**The shelf is served over ssh by the builder, and the transport is declared the
-way `ifiles` is declared.** dotfiles reads a program name and an argv per
-operation out of `[remote.transport]`, so `shelf-transport.sh` implementing the
-same six operations puts `src/dotfiles/remote.py` on the trip rather than beside
-it — the probe, the one-name-per-line listing contract, and the digest check
-around push and pull. Stopping the builder makes the peer genuinely unreachable,
-which is the one thing a fake transport cannot be.
+**The builder runs the reference bundle service, and each pod it starts is a real
+`dotfiles bundle serve`.** `tests/reference_bundle_service.py` verifies every
+signature and derives each state as the protocol's table does, so a box's
+`bundle request` and an apply that asks run the whole exchange: the signed POST,
+the held polls, the build, the archive and the confirm.
 
 The offline container reaching the builder while GitHub stays blocked is not a
 compromise in the model. It is the arrangement being rehearsed: a machine on a
-managed network reaches an internal file server and cannot reach GitHub, and
+managed network reaches an internal service and cannot reach GitHub, and
 `firewalled` blackholes hosts by name rather than cutting the network.
 """
 
 from __future__ import annotations
 
+import secrets
 import shlex
 import tempfile
+import time
 from pathlib import Path
 
 import yaml
+from harness import DESK
 from harness import DOCKER_DIR
 from harness import Environment
 from harness import Machine
 from harness import container_name
 from harness import docker
+from harness import exec_script
 from harness import profile_document
 
 NETWORK = 'dotfiles-e2e-exchange'
 """The docker network both containers join, so each resolves the other by name."""
 
-SHELF_ROOT = '/srv/shelf'
-"""Where the builder keeps what has been published, and the `root` both declare.
+SERVICE_PORT = 8443
+BASE = '/api/v1/bundle-requests'
+SIGNERS = '/srv/bundle-service-signers'
+"""The builder's signers directory, one secret file per machine, as the service mounts one."""
 
-Outside either home directory on purpose. A shelf under `~` would be carried by
-the repo copy and by the install, and a bundle appearing because something copied
-it is exactly the result this is meant to disprove.
-"""
-
-TRANSPORT = '/usr/local/bin/shelf-transport'
-
-TRANSPORT_SOURCE = DOCKER_DIR / 'shelf-transport.sh'
-
-KEY = '/home/{user}/.ssh/id_ed25519'
+SERVICE_LOG = '/tmp/reference-bundle-service.log'
+SECRET = secrets.token_hex(32)
+"""The secret every machine in this session signs with, minted per session so none is in the repo."""
 
 BUILDER = Environment(
     name='builder',
@@ -61,16 +51,21 @@ BUILDER = Environment(
     user='testuser',
     home='/home/testuser',
     machine='wsl-work-workstation',
+    profile={'platform': 'wsl', **DESK},
     build_image=('bash', str(DOCKER_DIR / 'build-base.sh')),
 )
 """The machine with a network, building for the machine without one.
 
-Its machine is the *target's*, because that is what a bundle is built against —
-the builder never installs anything and its own coordinates are never consulted.
-Not firewalled, and that is the whole point of it: `bundle create` resolves every
-upstream version and downloads every asset, which is what the offline box cannot
-do for itself.
+Its machine and profile are the *target's*, without the local overlay, because a
+bundle is built against what the request names. The same profile lets the builder
+play the box's half against its own service, which `test_exchange.py` does in
+minutes. Not firewalled, and that is the whole point of it: `bundle create`
+resolves every upstream version and downloads every asset, which is what the
+offline box cannot do for itself.
 """
+
+REPO_CLI = 'cd "$HOME/dotfiles" && uv run dotfiles'
+"""How the builder runs dotfiles: from its repo copy, because it installs nothing."""
 
 
 def ensure_network() -> None:
@@ -118,108 +113,58 @@ def install_uv(builder: Machine) -> None:
     )
 
 
-def serve_shelf(builder: Machine) -> None:
-    """Start sshd on the builder and give it a shelf to serve.
+def serve_bundle_requests(builder: Machine) -> None:
+    """Start the reference bundle service in the builder, detached, and wait for it to answer.
 
-    The host key is generated per session rather than baked into the image. A key
-    in the image is a key in the repo, and `detect private key` is a pre-commit
-    hook here for good reason.
+    Its first `uv run` syncs the repo copy's environment, which is the slow part.
+    A kept builder already serving is left as it is.
     """
-    builder.exec('mkdir -p /run/sshd && ssh-keygen -A', user='root', check=True)
-    builder.exec('/usr/sbin/sshd', user='root', check=True)
-    builder.exec(
-        f'mkdir -p {SHELF_ROOT} && chown -R {builder.environment.user} {SHELF_ROOT}',
-        user='root',
-        check=True,
+    user, home = builder.environment.user, builder.environment.home
+    builder.exec(f'mkdir -p {SIGNERS} && chown {user} {SIGNERS}', user='root', check=True)
+    answering = f'curl -s -o /dev/null http://127.0.0.1:{SERVICE_PORT}/'
+    if builder.succeeds(answering):
+        return
+    command = (
+        f'cd {home}/dotfiles && uv run python tests/reference_bundle_service.py '
+        f'--listen 0.0.0.0:{SERVICE_PORT} --signers {SIGNERS} > {SERVICE_LOG} 2>&1'
     )
+    docker('exec', '-d', '--user', user, '--env', f'HOME={home}', builder.container, 'bash', '-c', exec_script(command, home), check=True)
+    deadline = time.monotonic() + 300
+    while not builder.succeeds(answering):
+        assert time.monotonic() < deadline, f'the reference bundle service never answered: {builder.read(f"tail -40 {SERVICE_LOG}")}'
+        time.sleep(2)
 
 
-def authorize(peer: Machine, builder: Machine) -> None:
-    """Let one machine reach the builder's shelf without a password.
+def service_url(builder: Machine) -> str:
+    return f'http://{builder.container}:{SERVICE_PORT}{BASE}'
 
-    Generated in the peer and appended to the builder, rather than a shared key
-    planted in both, so the builder authorizes each machine that talks to it and
-    a test can revoke one without touching the other.
+
+def service_table(builder: Machine, *, requesting: bool = False) -> str:
+    """The `[bundle_service]` table a box declares to ask the builder."""
+    return f'[bundle_service]\nurl = "{service_url(builder)}"\nrequest_bundle_when_blocked_items_are_behind = {str(requesting).lower()}\n'
+
+
+def trust(machine: Machine, builder: Machine, *, cli: str = 'dotfiles', secret: str = SECRET) -> None:
+    """The builder's service holds a signer file for the machine, and the machine holds `secret`.
+
+    A `secret` other than `SECRET` is a box whose every call the service refuses.
     """
-    user = peer.environment.user
-    home = peer.environment.home
-    peer.exec(f'mkdir -p {home}/.ssh && chmod 700 {home}/.ssh', check=True)
-    peer.exec(f"ssh-keygen -q -t ed25519 -N '' -f {KEY.format(user=user)} <<< y", check=True)
-    public = peer.read(f'cat {KEY.format(user=user)}.pub')
-    assert public, f'{peer.container} generated no public key'
-
-    builder_home = builder.environment.home
-    builder.exec(
-        f'mkdir -p {builder_home}/.ssh && chmod 700 {builder_home}/.ssh && '
-        f'printf %s\\\\n {shlex.quote(public)} >> {builder_home}/.ssh/authorized_keys && '
-        f'chmod 600 {builder_home}/.ssh/authorized_keys',
-        check=True,
-    )
+    builder.exec(f'printf %s {SECRET} > {SIGNERS}/{machine.environment.machine}', check=True)
+    ran(machine, f'{cli} bundle secret set <<< {shlex.quote(secret)}')
 
 
-def peer_address(peer: Machine) -> str:
-    """`user@container`, which is what the transport connects as.
-
-    The account is spelled out rather than left to ssh's default, because a
-    *converged* machine has this repo's `~/.ssh/config` deployed and that file
-    decides the user. So the offline box dialed the builder as `chris` and was
-    refused, while the builder — which installs nothing — defaulted correctly and
-    passed every test at the cheaper rung.
-    """
-    return f'{peer.environment.user}@{peer.container}'
-
-
-def declare_transport(machine: Machine, peer: Machine, *, extra: str = '') -> None:
-    """Install the transport script and the config that names it.
-
-    The config is written the way a person writes one, into
-    `~/.config/dotfiles/config.toml`, because the ordering trap it carries is
-    real: TOML sections are positional, so a key written after
-    `[remote.transport]` belongs to that table. A fixture that got this wrong is
-    what made the automatic-path tests pass against a machine that had turned
-    nothing on. `extra` is `[remote]` keys a test turns on.
+def declare_service(machine: Machine, builder: Machine, *, requesting: bool = False) -> None:
+    """Write a `config.toml` naming the builder's service, the way a person writes one.
 
     The deployed symlink is removed first. Written through, it would replace the
-    repo's trust copy, which carries the `[network]` table routing falls back to and which
-    the declaration check compares with the other trust variant.
+    repo's trust copy, which carries the `[network]` table routing falls back to and
+    which the declaration check compares with the other trust variant.
     """
     home = machine.environment.home
-    docker('cp', str(TRANSPORT_SOURCE), f'{machine.container}:{TRANSPORT}', check=True)
-    machine.exec(f'chmod 755 {TRANSPORT}', user='root', check=True)
-
-    config = CONFIG.format(root=SHELF_ROOT, program=TRANSPORT, extra=extra)
     machine.exec(f'mkdir -p {home}/.config/dotfiles && rm -f {home}/.config/dotfiles/config.toml', check=True)
-    machine.exec(f'printf %s {shlex.quote(config)} > {home}/.config/dotfiles/config.toml', check=True)
-
-    # Which peer to reach, in a file rather than the script, so one script serves
-    # both machines and the builder reaches its own shelf by the name the peer
-    # uses. Not an export: `Machine.exec` runs `bash -c`, which reads no profile.
-    machine.exec(f'printf %s {shlex.quote(peer_address(peer))} > /etc/shelf-host', user='root', check=True)
-
-
-CONFIG = """\
-[remote]
-root = "{root}"
-keep_bundles = 5
-fetch_bundle_when_none_is_staged = false
-publish_status_after_offline_apply = false
-{extra}
-[remote.transport]
-program  = "{program}"
-probe    = ["probe"]
-list     = ["list", "{{dir}}"]
-upload   = ["upload", "{{local}}", "{{dir}}"]
-download = ["download", "{{remote}}", "{{local}}"]
-mkdir    = ["mkdir", "{{dir}}"]
-delete   = ["delete", "{{remote}}"]
-"""
-"""What each machine declares.
-
-`[remote.transport]` last, and every automatic path off. The two flags are the
-machine's own opt-in and a test that wants one turns it on explicitly — a
-harness that shipped them enabled would be asserting against a machine nobody
-configured that way.
-"""
+    machine.exec(
+        f'printf %s {shlex.quote(service_table(builder, requesting=requesting))} > {home}/.config/dotfiles/config.toml', check=True
+    )
 
 
 def ran(machine: Machine, command: str) -> str:
@@ -241,8 +186,8 @@ def carry(source: Machine, destination: Machine, path: str) -> str:
     The host is a pipe here and nothing more — `docker cp` twice, through a
     temporary file. That is deliberate for the *first* bundle and only for it: a
     machine installing from a bundle has no dotfiles CLI yet, because the CLI is
-    what the bundle installs, so nothing on it could fetch over a transport. Every
-    later exchange goes through `remote.py`.
+    what the bundle installs, so nothing on it could ask a bundle service. Every
+    later bundle is asked for with `dotfiles bundle request`.
     """
     name = path.rsplit('/', 1)[-1]
     with tempfile.TemporaryDirectory() as workspace:
@@ -257,7 +202,7 @@ def carry(source: Machine, destination: Machine, path: str) -> str:
 def stage_full_bundle(builder: Machine, machine: Machine) -> str:
     """Build a full bundle on the networked machine and put it on the offline one.
 
-    Where `install.sh --offline` looks, which is the home directory. No transport,
+    Where `install.sh --offline` looks, which is the home directory. No request,
     per `carry` — this is the bundle that arrives before there is anything to run.
     """
     built = build_bundle_in(builder, machine.environment)

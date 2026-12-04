@@ -9,6 +9,7 @@ row with the wrong reason rather than passing it.
 from __future__ import annotations
 
 import base64
+import dataclasses as dc
 import hashlib
 import hmac
 import json
@@ -17,29 +18,22 @@ from typing import Any
 
 import jsonschema
 import pytest
-from referencing import Registry
-from referencing import Resource
+from reference_bundle_service import PUBLISHED
+from reference_bundle_service import SCHEMAS
+from reference_bundle_service import validator
 
 from dotfiles import bundle_request_signature_vectors as vectors
+from dotfiles import bundle_requests
 from dotfiles import bundle_service
 from dotfiles import coordinates as axes
 from dotfiles import offline_bundle
 from dotfiles import profile
+from dotfiles import publishing
 from dotfiles import status
 from dotfiles.providers import bundle
 from dotfiles.results import Lens
 
-REPO = Path(__file__).resolve().parents[2]
-SCHEMAS = REPO / 'schemas'
 PROTOCOL = ('bundle-request', 'bundle-request-state', 'bundle-record', 'bundle-request-signature-vector')
-PUBLISHED = {path.name: json.loads(path.read_text()) for path in SCHEMAS.glob('*.schema.json')}
-REGISTRY: Registry = Registry().with_resources((schema['$id'], Resource.from_contents(schema)) for schema in PUBLISHED.values())
-
-
-def validator(name: str) -> jsonschema.Draft202012Validator:
-    return jsonschema.Draft202012Validator(
-        PUBLISHED[f'{name}.schema.json'], registry=REGISTRY, format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER
-    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -85,13 +79,22 @@ def machine_patterns(node: Any) -> list[str]:
 
 def test_each_fact_the_hand_written_schemas_copy_is_what_the_python_owning_it_holds() -> None:
     request = PUBLISHED['bundle-request.schema.json']
+    record_file = PUBLISHED['bundle-record.schema.json']['properties']
     record = PUBLISHED['bundle-record.schema.json']['$defs']['BundleDescription']['properties']
+    state = PUBLISHED['bundle-request-state.schema.json']['properties']['state']
     status_document = request['$defs']['StatusDocument']['properties']
     patterns = {pattern for name in PROTOCOL for pattern in machine_patterns(PUBLISHED[f'{name}.schema.json'])}
     assert patterns == {profile.MACHINE_NAME.pattern}
     assert request['properties']['arch']['enum'] == [str(arch) for arch in axes.Arch]
+    assert set(request['required']) == {field.name for field in dc.fields(bundle_requests.Request)} | {'status', 'profile'}
+    assert request['$defs']['StatusDocument']['required'] == list(bundle_requests.STATUS_REQUIRED)
+    assert request['$defs']['Resource']['required'] == list(bundle_requests.RESOURCE_REQUIRED)
     assert status_document['version']['const'] == status.VERSION
     assert status_document['verb']['enum'] == [str(lens) for lens in Lens]
+    assert status_document['written_by']['pattern'] == publishing.DISCRIMINATOR.pattern
+    assert [branch['const'] for branch in state['oneOf']] == [str(member) for member in bundle_service.RequestState]
+    assert record_file['name']['pattern'] == bundle_requests.RECORD_NAME.pattern
+    assert record_file['sha256']['pattern'] == bundle_requests.SHA256.pattern
     assert record['version']['const'] == bundle.VERSION
     assert [branch['const'] for branch in record['completeness']['oneOf']] == [str(kind) for kind in bundle.Completeness]
 

@@ -32,6 +32,7 @@ from dotfiles.output import EVIDENCE_INDENT
 from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.output import emit_text
+from dotfiles.output import hint
 from dotfiles.output import section_line
 from dotfiles.output import success
 from dotfiles.resources import env
@@ -423,13 +424,19 @@ def init_profile(
     so a manifest from any commit converts.
 
     `--local-overlay-from` reads the commit through the dotfiles clone. It writes
-    the box's own dotfiles `config.toml`, its remote table included, and the
+    the box's own dotfiles `config.toml` without the retired remote table, and the
     required files base does not declare, then names that overlay last.
     """
     named_overlays = tuple(overlays or ())
     if local_overlay_from:
         written = local_overlay.write(paths.REPO_ROOT, local_overlay_from, force=force)
-        named_overlays = (*named_overlays, paths.under_home(written))
+        named_overlays = (*named_overlays, paths.under_home(written.overlay))
+        if written.dropped_remote:
+            hint(
+                f'{local_overlay.NONFLEET_CONFIG} at {local_overlay_from} named a remote table, which the overlay leaves out. '
+                f'This box needs bundle_service.url in {paths.under_home(written.overlay / local_overlay.DEPLOYED_CONFIG)}, '
+                'then: dotfiles bundle secret set'
+            )
     comments: dict[str, list[str]] = {}
     if from_manifest is not None:
         if platform:

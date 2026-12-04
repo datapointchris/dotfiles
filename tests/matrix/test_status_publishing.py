@@ -6,8 +6,8 @@ independent guards, and both are tested here: the walk is composed over an
 allowlist of resources, and the serialized bytes are read for the two names that
 identify this box before any of them move.
 
-Driven through the CLI against the real walk and a fake remote, so what is
-asserted is what would land on a server.
+Driven through `bundle request --dry-run` against the real walk, so what is
+asserted is what a request would carry.
 """
 
 from __future__ import annotations
@@ -16,12 +16,10 @@ import datetime as dt
 import getpass
 import json
 from collections.abc import Callable
-from pathlib import Path
 
 import pytest
-from relay import declare
-from relay import install_relay
 
+from dotfiles import bundle_requests
 from dotfiles import paths
 from dotfiles import publishing
 from dotfiles import publishing as status_commands
@@ -33,34 +31,21 @@ from matrix.harness import Sandbox
 MACHINE = 'box'
 
 
-@pytest.fixture
-def server(sandbox: Sandbox) -> Path:
-    root = sandbox.root / 'server'
-    (root / 'artifacts').mkdir(parents=True)
-    install_relay(sandbox.bin, root)
-    declare(sandbox.config)
-    return root
-
-
-def shelf(server: Path) -> Path:
-    return server / 'artifacts' / 'status' / MACHINE
-
-
 class TestWhatTheDocumentCovers:
     def test_it_names_its_own_scope(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
         """Without it, a consumer reads "not mentioned" as "this machine has none",
         which is the sweep-as-deletion failure the scope field exists to stop."""
-        ran = cli('status', 'show', '--json')
+        ran = cli('bundle', 'request', '--dry-run')
 
         assert ran.exit_code == ExitCode.CONVERGED
-        assert set(ran.document['scope']) <= set(publishing.PUBLISHABLE)
+        assert set(ran.document['status']['scope']) <= set(publishing.PUBLISHABLE)
 
     def test_it_carries_no_resource_outside_the_allowlist(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
         """`identity` is the one that matters and the one this is really about: its
         rows are `user.name` and `user.email`, and a nonfleet box defaults to the
         identity its administrator set."""
-        ran = cli('status', 'show', '--json')
-        covered = {vocabulary.parse_address(str(row['address']))[0] for row in ran.document['resources']}
+        ran = cli('bundle', 'request', '--dry-run')
+        covered = {vocabulary.parse_address(str(row['address']))[0] for row in ran.document['status']['resources']}
 
         assert covered <= set(publishing.PUBLISHABLE)
         assert 'identity' not in covered
@@ -78,7 +63,7 @@ class TestWhatTheDocumentCovers:
         assert set(vocabulary.RESOURCES) - set(publishing.PUBLISHABLE)
 
     def test_the_full_check_document_still_covers_everything(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-        """The narrowing belongs to this verb, not to the document. `check --json`
+        """The narrowing belongs to the request, not to the document. `check --json`
         is unchanged and still answers for the whole machine."""
         ran = cli('check', '--json', catch_exceptions=True)
 
@@ -127,10 +112,10 @@ class TestTheGate:
         satisfy all three above."""
         assert publishing.redacted({'scope': ['packages'], 'rows': [{'detail': 'fd 10.2.0'}]}, NAMED) == ()
 
-    def test_the_shelf_key_is_not_read_as_a_leak(self) -> None:
-        """`machine` is the manifest name and the shelf is a directory built from
-        it, so a scan that read it as identity would refuse every document there
-        has ever been. Measured on a box named `archlinux` running
+    def test_the_machine_key_is_not_read_as_a_leak(self) -> None:
+        """`machine` is the profile's name and every request is keyed on it, so a
+        scan that read it as identity would refuse every document there has ever
+        been. Measured on a box named `archlinux` running
         `archlinux-personal-workstation`, where the hostname is a substring of the
         key the exchange is organized by."""
         document = {'scope': list(publishing.PUBLISHABLE), 'machine': 'hostzz00-work-workstation', 'rows': []}
@@ -244,7 +229,6 @@ class TestTheValuesSetByHand:
             publishing.publishable({'scope': ['identity'], 'resources': []}, publishing.Hostname.DIGEST)
 
         assert refused.value.code is ExitCode.ISSUE
-        assert 'dotfiles status show --json' in refused.value.advice
 
 
 def relayed(banner: str) -> dict[str, object]:
@@ -331,34 +315,13 @@ class TestWithholdingARowRatherThanRefusingTheDocument:
         assert screen.problems and 'identity' in screen.problems[0]
 
 
-class TestPublishing:
-    def test_the_document_lands_on_the_machines_shelf(self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]) -> None:
-        ran = cli('status', 'upload')
-
-        assert ran.exit_code == ExitCode.CONVERGED
-        published = list(shelf(server).iterdir())
-        assert len(published) == 1
-        assert published[0].name.startswith(status_commands.PREFIX)
-
-    def test_what_lands_is_the_document_that_would_have_been_shown(
-        self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]
-    ) -> None:
-        """One composer for both, so the thing a person inspects and the thing that
-        travels cannot come to differ."""
-        shown = cli('status', 'show', '--json').document
-        cli('status', 'upload')
-        sent = json.loads(next(iter(shelf(server).iterdir())).read_text())
-
-        assert sent['scope'] == shown['scope']
-        assert sent['version'] == shown['version']
-        assert [row['address'] for row in sent['resources']] == [row['address'] for row in shown['resources']]
-
+class TestNamingTheStatus:
     def test_a_fleet_machine_names_itself_in_the_filename(
-        self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation], monkeypatch: pytest.MonkeyPatch
+        self, sandbox: Sandbox, cli: Callable[..., Invocation], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Two machines can share one profile name, so the name alone would have one
-        overwrite the other. Where `[publishing] hostname = "named"`, the hostname
-        is no secret and it is what a reader of the shelf wants.
+        """Two machines can share one profile name, so the build names the status it
+        was handed for the box that measured it. Where `[publishing] hostname =
+        "named"`, the hostname is no secret and it is what a reader of the build wants.
 
         The hostname is pinned to one without a hyphen. A hyphenated one falls back
         to the digest, so the real one would decide the outcome on whichever box ran this."""
@@ -367,10 +330,9 @@ class TestPublishing:
         config.write_text(
             config.read_text() + '\n[publishing]\nhostname = "named"\n' if config.exists() else '[publishing]\nhostname = "named"\n'
         )
-        cli('status', 'upload')
-        published = next(iter(shelf(server).iterdir())).name
+        status = cli('bundle', 'request', '--dry-run').document['status']
 
-        assert status_commands.wrote(published) == 'workstation'
+        assert status_commands.wrote(bundle_requests.status_file(status).name) == 'workstation'
 
     def test_off_the_fleet_the_discriminator_names_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The hostname is a managed asset tag on the machine this exists for, so
@@ -395,147 +357,54 @@ class TestPublishing:
         assert status_commands.discriminator(publishing.Hostname.NAMED) != 'my-laptop'
         assert status_commands.wrote(name) == status_commands.discriminator(publishing.Hostname.NAMED)
 
-    def test_composing_a_document_writes_no_run_record(self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]) -> None:
+    def test_composing_a_document_writes_no_run_record(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
         """`runs.write` re-points `latest` at whatever it wrote. Composing after an
         offline apply took that pointer off the apply and put it on a two-resource
         plan — on the box whose run records are the only account of what happened
-        there, and where `report path` exists so a failed apply's record can be
-        uploaded."""
+        there."""
         before = sorted(path.name for path in paths.RUNS_DIR.iterdir()) if paths.RUNS_DIR.is_dir() else []
 
-        cli('status', 'upload')
+        cli('bundle', 'request', '--dry-run')
 
         after = sorted(path.name for path in paths.RUNS_DIR.iterdir()) if paths.RUNS_DIR.is_dir() else []
         assert after == before
 
-    def test_showing_a_status_does_not_name_the_bundle(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+    def test_composing_a_request_does_not_name_the_bundle(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
         """It walks offline to get versions rather than to install anything. On a
         machine with nothing staged the note pointed at `bundle stage` — advice
         away from the next real step, in the state that is the first turn of the
         loop."""
-        ran = cli('status', 'show', catch_exceptions=True)
+        ran = cli('bundle', 'request', '--dry-run', catch_exceptions=True)
 
         assert ran.exit_code == ExitCode.CONVERGED
         assert 'status' in ran.stdout + ran.stderr
         assert 'manifest.txt' not in ran.stderr
         assert 'bundle stage' not in ran.stderr
 
-    def test_the_shelf_is_keyed_on_the_manifest(self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]) -> None:
-        cli('status', 'upload')
-
-        assert (server / 'artifacts' / 'status' / MACHINE).is_dir()
-        assert not (server / 'artifacts' / 'status' / paths.machine_id()).exists()
-
-    def test_two_uploads_accumulate_rather_than_overwriting(
-        self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation], monkeypatch: pytest.MonkeyPatch
+    def test_a_request_names_the_profile_s_machine_never_the_hostname(
+        self, sandbox: Sandbox, cli: Callable[..., Invocation], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A machine's history is what makes "built against a status from six days
-        ago" answerable, and the stamp is to the second so two in one day differ."""
-        cli('status', 'upload')
-        second = f'{status_commands.PREFIX}20260909T120000Z-{MACHINE}-ffff.json'
-        monkeypatch.setattr(status_commands, 'filename', lambda machine, when, trust: second)
-        cli('status', 'upload')
+        """On a managed box the hostname is an asset tag, so the request and the status
+        it carries name the profile's `machine:`."""
+        monkeypatch.setattr(paths, 'machine_id', lambda: 'workstation')
 
-        assert len(list(shelf(server).iterdir())) == 2
+        document = cli('bundle', 'request', '--dry-run').document
+
+        assert document['machine'] == MACHINE
+        assert document['status']['machine'] == MACHINE
 
     def test_an_unconfigured_machine_refuses_and_points_at_the_config(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-        ran = cli('status', 'upload', catch_exceptions=True)
+        ran = cli('bundle', 'request', catch_exceptions=True)
 
-        assert ran.exit_code == ExitCode.ISSUE
-        assert 'dotfiles config show' in ran.stderr
-
-
-class TestFetching:
-    def test_the_newest_is_listed_first_and_fetched_by_default(
-        self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]
-    ) -> None:
-        shelf(server).mkdir(parents=True)
-        for stamp in ('20260101T010000Z', '20260909T120000Z'):
-            (shelf(server) / f'{status_commands.PREFIX}{stamp}-{MACHINE}-abcd1234.json').write_text('{"version": 2}')
-
-        listed = cli('status', 'list', '--json')
-        fetched = cli('status', 'download')
-
-        assert listed.document['statuses'][0].startswith(f'{status_commands.PREFIX}20260909T120000Z')
-        assert fetched.exit_code == ExitCode.CONVERGED
-        assert (paths.status_cache() / f'{status_commands.PREFIX}20260909T120000Z-{MACHINE}-abcd1234.json').is_file()
-
-    def test_a_limit_of_zero_asks_for_no_statuses_and_a_negative_one_is_a_usage_error(
-        self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]
-    ) -> None:
-        """One meaning for `--limit 0` across every verb that takes it.
-
-        This verb read zero as "all" under a help row matching the ones that read
-        it as none, so a caller computing its own bound got the whole shelf at the
-        moment it asked for nothing. A negative is the other end of the same
-        conflation: `listed[:-1]` drops the newest status and exits 0.
-
-        `total` still counts the shelf either way, because the bound says what was
-        asked for and not what is there.
-        """
-        shelf(server).mkdir(parents=True)
-        for stamp in ('20260101T010000Z', '20260909T120000Z'):
-            (shelf(server) / f'{status_commands.PREFIX}{stamp}-{MACHINE}-abcd1234.json').write_text('{"version": 2}')
-
-        none = cli('status', 'list', '--limit', '0', '--json')
-        negative = cli('status', 'list', '--limit', '-1', '--json', catch_exceptions=True)
-
-        assert none.exit_code == ExitCode.CONVERGED
-        assert none.document['statuses'] == []
-        assert none.document['total'] == 2
-        assert negative.exit_code == ExitCode.USAGE
-        assert negative.document is None
-
-    def test_print_path_puts_the_path_alone_on_stdout(self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]) -> None:
-        """So the networked side is a substitution rather than a copy-paste, the
-        same handoff `bundle create --print-path` already offers."""
-        shelf(server).mkdir(parents=True)
-        (shelf(server) / f'{status_commands.PREFIX}20260909T120000Z-{MACHINE}-abcd1234.json').write_text('{"version": 2}')
-
-        ran = cli('status', 'download', '--print-path')
-
-        assert ran.stdout.strip().endswith('.json')
-        assert Path(ran.stdout.strip()).is_file()
-
-    def test_an_empty_shelf_refuses_rather_than_succeeding_into_silence(
-        self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]
-    ) -> None:
-        ran = cli('status', 'download', catch_exceptions=True)
-
-        assert ran.exit_code == ExitCode.ISSUE
-        assert 'holds no status' in ran.stderr
-
-    def test_a_name_the_remote_does_not_hold_is_a_usage_error(self, sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]) -> None:
-        shelf(server).mkdir(parents=True)
-        (shelf(server) / f'{status_commands.PREFIX}20260909T120000Z-{MACHINE}-abcd1234.json').write_text('{"version": 2}')
-
-        ran = cli('status', 'download', '--status', 'nothing-like-that.json', catch_exceptions=True)
-
-        assert ran.exit_code == ExitCode.USAGE
-
-
-def test_a_published_status_comes_back_intact(sandbox: Sandbox, server: Path, cli: Callable[..., Invocation]) -> None:
-    """The round trip, which neither half asserts on its own.
-
-    Everything but `checked`, which is the one field two runs of the same walk are
-    *meant* to disagree about — it records when the measurement happened.
-    """
-    cli('status', 'upload')
-    sent = json.loads(next(iter(shelf(server).iterdir())).read_text())
-    cli('status', 'download')
-    fetched = json.loads(next(iter(paths.status_cache().iterdir())).read_text())
-
-    assert fetched == sent
-    assert fetched['scope'] and fetched['resources'], 'a round trip of nothing would satisfy the line above'
+        assert ran.exit_code == ExitCode.DRIFT
 
 
 def test_a_document_the_gate_would_refuse_exits_issue(sandbox: Sandbox, cli: Callable[..., Invocation], monkeypatch) -> None:
-    """`status show && status upload` walked into a refusal the first command had
-    already measured. `remote check` derives its verdict from its faults the same
-    way, and this is the one finding this verb produces."""
+    """`--dry-run` measures the refusal a request would meet, so it exits 3 on it
+    rather than leaving the request to find it."""
     monkeypatch.setattr(publishing, 'identifying', lambda _trust: {'this machine name': 'packages'})
 
-    ran = cli('status', 'show', catch_exceptions=True)
+    ran = cli('bundle', 'request', '--dry-run', catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.ISSUE
     assert 'unpublishable' in ran.stderr

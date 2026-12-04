@@ -42,7 +42,6 @@ from dotfiles import output
 from dotfiles import profile as profiles
 from dotfiles import reconcile
 from dotfiles import registry
-from dotfiles import remote
 from dotfiles import resources
 from dotfiles import validate
 from dotfiles import vocabulary
@@ -132,10 +131,10 @@ So the rule is the verb, not the subject. A reader who learns `-v` on one
 flag."""
 
 
-STAGING = [(path, command) for path, command in LEAVES if path[0] in {'bundle', 'status', 'remote'}]
+STAGING = [(path, command) for path, command in LEAVES if path[0] == 'bundle']
 """Every leaf of the offline loop, which renders evidence rows to a terminal.
 
-Scoped to these three groups rather than to the whole tree, and the boundary is
+Scoped to this group rather than to the whole tree, and the boundary is
 measured rather than chosen: the read-only `show`/`list`/`path` leaves elsewhere
 do not take the pair either, and giving it to all of them is a change larger than
 the feature that surfaced the question. What this asserts is that the loop is
@@ -147,7 +146,7 @@ VERBOSE = sorted({*RECONCILING, *STAGING}, key=lambda entry: entry[0])
 """Every leaf that owes `-v` and `-q`, from both selectors, deduplicated.
 
 One list because there is one rule. `RECONCILING` selects by verb and `STAGING`
-by group, and `bundle check` and `remote check` are in both — asserted twice by
+by group, and `bundle check` is in both — asserted twice by
 two copies of one assertion, with nothing comparing the copies. A change to what
 the pair means would have to find both, and the second is the one whose selector
 is a literal.
@@ -164,7 +163,7 @@ def test_the_tree_is_not_empty() -> None:
     assert len(LEAVES) > 20
     assert len(GROUPS) == len(vocabulary.NOUNS)
     assert len(RECONCILING) > 15
-    assert len(STAGING) > 10
+    assert len(STAGING) > 5
     assert len(VERBOSE) >= len(RECONCILING)
 
 
@@ -297,12 +296,20 @@ def test_check_takes_offline_wherever_apply_does() -> None:
         assert '--offline' in examined, f'{"/".join(path)} takes --offline, which its check cannot express'
 
 
-def test_no_leaf_offers_dry_run() -> None:
+DRY_RUN = {('bundle', 'request')}
+"""The leaves whose `--dry-run` prints what they would send.
+
+`bundle request` has no read verb beside it. Its dry run prints the document from
+the one composer the request sends, so there is no second implementation to drift.
+"""
+
+
+def test_no_reconciling_leaf_offers_dry_run() -> None:
     """`check` is `apply` with the last step not run, so there is no code path a
     flag could switch off. A `--dry-run` would have to be a second implementation."""
     for path, command in LEAVES:
         names = set(chain.from_iterable(parameter.opts for parameter in command.params))
-        assert '--dry-run' not in names, f'{"/".join(path)} offers --dry-run'
+        assert ('--dry-run' in names) == (path in DRY_RUN), f'{"/".join(path)} offers --dry-run'
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -661,20 +668,6 @@ def test_one_function_composes_the_retention_rule() -> None:
     assert functions_naming('base_of', 'superseded') == {'retention'}
 
 
-NOT_A_REPORT_LINE = {'fetched_bundle'}
-"""Counted lines in the two modules that no report renders.
-
-`fetched_bundle` warns that the remote would not answer, and its count and its
-prose are one sentence — `could not reach the remote after 2 attempt(s), so
-nothing was fetched`. A comma follows the plural marker, which `counted_phrase`
-cannot put there, and the sentence appears on no report row.
-
-**Every name here is asserted producible by the walk that subtracts it.** A row
-naming a function the walk never reaches makes a narrow population read as an
-accounted-for one, and nothing else would say so.
-"""
-
-
 def test_one_builder_composes_every_report_line_that_carries_a_count() -> None:
     """`N noun(s) …` is one shape, so one function composes it.
 
@@ -688,8 +681,7 @@ def test_one_builder_composes_every_report_line_that_carries_a_count() -> None:
     for path in VOCABULARY:
         composed |= counted_builders(ast.parse(path.read_text()))
 
-    assert composed >= NOT_A_REPORT_LINE, f'exempted but unreachable: {sorted(NOT_A_REPORT_LINE - composed)}'
-    assert composed - NOT_A_REPORT_LINE == {'counted_phrase'}, f'a counted line is composed in {sorted(composed - NOT_A_REPORT_LINE)}'
+    assert composed == {'counted_phrase'}, f'a counted line is composed in {sorted(composed - {"counted_phrase"})}'
 
 
 def test_the_counted_line_guard_sees_a_function_that_composes_its_own() -> None:
@@ -1171,7 +1163,7 @@ def a_stack(machine: str) -> tuple[str, ...]:
 def test_no_sweep_removes_the_bundle_the_sparse_ones_fall_back_to(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The invariant composing the rule created, asserted as what a sweep removes.
 
-    `base_of` names a pin and `remote.superseded` counts a limit. Each is legitimate
+    `base_of` names a pin and `offline_bundle.superseded` counts a limit. Each is legitimate
     alone, and composing them is the rule: the count sorts by stamp and a full
     bundle is always the oldest, so it takes the base first. "The newest is never
     removed" is true and takes the only bundle a sparse stack can fall through to.
@@ -1197,7 +1189,7 @@ def test_no_sweep_removes_the_bundle_the_sparse_ones_fall_back_to(tmp_path: Path
     bases = (a_stack(mine)[0], a_stack(peer)[0])
 
     for base in bases:
-        assert base in remote.superseded(names, KEEP), 'the count no longer takes a base, so nothing below is asserting anything'
+        assert base in offline_bundle.superseded(names, KEEP), 'the count no longer takes a base, so nothing below is asserting anything'
 
     rule = offline_bundle.retention(a_stack(mine), KEEP)
     assert rule.superseded and bases[0] not in rule.superseded

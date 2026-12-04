@@ -3,7 +3,7 @@
 #
 # Base's copy names no host and no server, so a box that applies base alone
 # stays on its own. An overlay carries its own copy of this file, whole, to name
-# a remote, a schedule or another registry, and its copy replaces this one.
+# a bundle service, a schedule or another registry, and its copy replaces this one.
 #
 # A config file rather than a variable, because nothing exported from ~/.env
 # survives into a process that sources no profile.
@@ -27,7 +27,7 @@ enabled = false
 [network]
 blocked = []
 
-# What a status file published from this box is named after: `named` uses the
+# How a status this box sends in a bundle request names the box: `named` uses the
 # hostname, and `digest` a blake2b digest of it, so a hostname that identifies the
 # box never leaves it unasked.
 [publishing]

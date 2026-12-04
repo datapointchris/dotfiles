@@ -142,15 +142,33 @@ def valued_box(session: Session) -> tuple[generations.Box, generations.Stack]:
                 names.update(template.placeholders(built.overlay(placed.overlay).path / placed.source))
             except OSError:
                 continue
-    return dc.replace(unvalued, values=machine_values(session, names)), built
+    return dc.replace(unvalued, values=machine_values(session, names, deploying=deployed_config(built))), built
 
 
-def machine_values(session: Session, names: Iterable[str]) -> dict[str, str]:
-    """This machine's answer to each name, from `~/.env` the way `env`'s check reads it, and never from this process's environment."""
+CONFIG_TARGET = '.config/dotfiles/config.toml'
+
+
+def deployed_config(built: generations.Stack) -> Path | None:
+    """The `config.toml` this stack links into home, or None where no tree carries one."""
+    placed = built.deployed.get(CONFIG_TARGET)
+    return built.overlay(placed.overlay).path / placed.source if placed else None
+
+
+def machine_values(session: Session, names: Iterable[str], *, deploying: Path | None = None) -> dict[str, str]:
+    """This machine's answer to each name, from `~/.env` the way `env`'s check reads it, and never from this process's environment.
+
+    A shared path's config rung reads the deployed `config.toml` first, because it
+    is the machine's own. A fresh box has none until this stage links one. So on
+    its first apply this stage reads `deploying`, which is the copy it will link
+    there.
+    """
     wanted = set(names)
     on_file = envfile.read(session.env_file)
     shared = [name for name in wanted if name in settings.SHARED_PATHS]
-    resolved = settings.resolve_all(shared, settings.read_config()) if shared else settings.Resolved({})
+    resolved = settings.Resolved({})
+    if shared:
+        own = settings.config_file().is_file() or deploying is None
+        resolved = settings.resolve_all(shared, settings.read_config(None if own else deploying))
     return {name: settings.answer(name, on_file, resolved) for name in wanted}
 
 

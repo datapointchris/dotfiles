@@ -116,7 +116,7 @@ def test_no_archive_anywhere_is_not_an_error(tmp_path, home) -> None:
 
 
 def test_a_peer_s_archive_does_not_outrank_this_machine_s(tmp_path) -> None:
-    """`bundle download --machine X` writes a peer's archive into the same cache.
+    """`bundle create` for another box writes a peer's archive into the same cache.
     Unfiltered it sorts newest, wins here, and is refused by `stage` a line later
     — ending the run with this machine's own bundle in the same directory and
     nothing able to reach it."""
@@ -534,11 +534,9 @@ class TestCoverage:
 class TestRefusingAForeignBundle:
     """A bundle built for another machine is refused before anything is moved.
 
-    `bundle download --machine X` writes into the same cache `newest` ranks, so
-    fetching another box's bundle to look at it is one command away from
-    `apply --offline` staging it. That hazard did not exist while a bundle could
-    only be carried in by hand, and `bundle.json` is the first thing that knows
-    the target.
+    `bundle create` writes into the same cache `newest` ranks, so building another
+    box's bundle here is one command away from `apply --offline` staging it.
+    `bundle.json` is the first thing that knows the target.
     """
 
     def built_for(self, at: Path, machine: str, name: str = BUNDLE) -> Path:

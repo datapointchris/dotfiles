@@ -62,7 +62,7 @@ def kept[T](items: Sequence[T], limit: int | None, *, newest_at: Literal['start'
     **The end is a parameter because the two sequences here are ordered
     oppositely**, and nothing else in either module states it.
     `runs.list_event_logs` and `runs.list_runs` sort newest first; a run's stream
-    and a remote's shelf are written oldest first, one entry at a time. Written out
+    and a log file are written oldest first, one entry at a time. Written out
     at each site the two agree only by accident, and the accident is a sort order
     no test pins.
     """

@@ -65,9 +65,13 @@ class Config:
     problem: str = ''
 
 
-def read_config() -> Config:
-    """Parse config.toml, tolerating its absence — a machine may answer in `~/.env` alone."""
-    path = config_file()
+def read_config(path: Path | None = None) -> Config:
+    """Parse config.toml, tolerating its absence — a machine may answer in `~/.env` alone.
+
+    `path` names another copy to read. A first apply passes the copy that its
+    symlink stage will deploy.
+    """
+    path = path or config_file()
     if not path.is_file():
         return Config({})
     try:

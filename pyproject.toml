@@ -158,7 +158,7 @@ explicit_package_bases = true
 # pythonpath below.
 #
 # `tests` cannot be a third entry, which is why `matrix.harness`, `mutation`,
-# `relay`, `runlogs` and `shells` are still `Any` here. It maps tests/conftest.py
+# `spies`, `runlogs` and `shells` are still `Any` here. It maps tests/conftest.py
 # to `conftest`, where tests/e2e already maps tests/e2e/conftest.py, and mypy
 # aborts the whole crawl on a duplicate module.
 mypy_path = ["src", "tests/e2e"]

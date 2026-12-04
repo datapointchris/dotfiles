@@ -190,7 +190,7 @@ def bundle_name(machine: str, os_name: str, arch: str, when: dt.datetime, *, spa
     Three things read this stamp and a day is too coarse for all of them. Two
     builds for one machine in a day collide outright. `offline_bundle.newest`
     ranks archives by sorting their names, and a tie there is decided by whatever
-    order the filesystem listed them. And `bundle download` reports how long ago a
+    order the filesystem listed them. And `bundle prune` reports how long ago a
     bundle was built, which is the question a person asks first — "today" is not
     an answer when the loop runs twice in an afternoon.
 
@@ -628,7 +628,7 @@ def read_status(path: Path) -> dict[str, Any]:
         raise BundleError(f'{path} is not a version {status.VERSION} status document, so its rows cannot be trusted')
 
     # A membership test rather than a set intersection: the document is untrusted
-    # — `--against` takes any path and `status download` pulls one off a shelf —
+    # — `--against` takes any path and a request carries one from another box —
     # and an unhashable element makes `set()` raise `TypeError` past the refusal
     # contract every other malformed shape in this function honors.
     scope = document.get('scope')
@@ -637,7 +637,7 @@ def read_status(path: Path) -> dict[str, Any]:
         raise BundleError(
             f'{path} covers {", ".join(str(one) for one in scope) or "nothing"}, and a bundle is planned against '
             f'{" or ".join(publishing.PUBLISHABLE)}\n'
-            'publish one from that machine with: dotfiles status upload'
+            'print one from that machine with: dotfiles bundle request --dry-run'
         )
     return document
 
@@ -1603,8 +1603,8 @@ def build(
     cache = DownloadCache(enabled=use_cache)
     # Into the cache the rest of the lifecycle reads, not the checkout. `newest`
     # searches ARCHIVE_DIR, the cwd and home, and `prune` sweeps ARCHIVE_DIR — so
-    # a bundle in the repo root was found by a bare `bundle upload` only from
-    # inside the checkout, and never swept at all while `prune` printed a count.
+    # a bundle written into the repo root would never be swept while `prune`
+    # printed a count.
     paths.archive_dir().mkdir(parents=True, exist_ok=True)
     tarball_path = paths.archive_dir() / f'{name}.tar.gz'
 

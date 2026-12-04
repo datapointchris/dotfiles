@@ -6,19 +6,17 @@ no profile, no gh login, and a clone whose remote this network never reaches. Th
 `.zshenv` such a box deployed exports `DOTFILES_DIR=~/dotfiles` in every shell, so
 every command here exports it too, after the clone is gone as well as before.
 
-Two boxes, because the switch consumes the clone. The first asks the builder for
-its bundle over the shelf, and its clean clone is removed. The second stages a
+Two boxes, because the switch consumes the clone. The first asks the builder's
+bundle service for its bundle, and its clean clone is removed. The second stages a
 bundle carried across by hand, and its dirty clone moves aside.
 """
 
 from __future__ import annotations
 
-import concurrent.futures
 import re
 import shlex
 import subprocess
 import tempfile
-import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -157,30 +155,15 @@ def test_work_box_switches_from_its_bundle_with_no_git(builder: Machine, work_bo
     box, home = work_box, work_box.environment.home
     write_the_profile(box)
 
-    # The box's own answers keep their schedule and network tables, and the shelf replaces its file server.
-    exchange.authorize(box, builder)
-    exchange.declare_transport(box, builder)
+    # The box's own answers keep their schedule and network tables, and it names the
+    # builder's bundle service where the step left the commented lines for one.
+    exchange.trust(box, builder, cli=SHELL + 'dotfiles')
     overlay_config = f'{home}/.config/dotfiles/local-overlay/configs/common/.config/dotfiles/config.toml'
-    shelf = f'{home}/.config/dotfiles/config.toml'
-    exchange.ran(box, f"{{ sed '/^\\[remote\\]/,$d' {overlay_config}; cat {shelf}; }} > {overlay_config}.new")
-    exchange.ran(box, f'mv {overlay_config}.new {overlay_config} && rm {shelf}')
+    assert box.succeeds(f'grep -q "^# \\[bundle_service\\]" {overlay_config}'), box.read(f'cat {overlay_config}')
+    exchange.ran(box, f'printf "\\n%s" {shlex.quote(exchange.service_table(builder))} >> {overlay_config}')
     exchange.ran(box, SHELL + 'dotfiles symlinks apply')
 
-    requests = f'{exchange.SHELF_ROOT}/requests/{WORK_BOX.machine}'
-
-    def listed() -> set[str]:
-        return set(builder.read(f'{exchange.TRANSPORT} list {requests} 2>/dev/null').split())
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        requested = pool.submit(box.exec, SHELL + f'dotfiles bundle request --entry {ENTRY}')
-        deadline = time.monotonic() + 300
-        while not listed():
-            assert not requested.done(), requested.result().stderr[-3000:]
-            assert time.monotonic() < deadline, f'no request reached {requests}'
-            time.sleep(2)
-        served = builder.exec(f'cd {builder.environment.home}/dotfiles && uv run dotfiles bundle serve --once')
-        answered = requested.result(timeout=900)
-    assert served.returncode == 0, served.stderr[-3000:]
+    answered = box.exec(SHELL + f'dotfiles bundle request --entry {ENTRY}')
     assert answered.returncode == 0, answered.stderr[-3000:]
 
     switch(box)

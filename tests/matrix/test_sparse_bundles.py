@@ -45,7 +45,7 @@ INSTALLED = '0.45.0'
 
 
 def status_for(machine: str = 'box', **installed: str) -> dict[str, object]:
-    """A status document shaped the way `status show --json` shapes one."""
+    """A status document shaped the way a bundle request carries one."""
     return {
         'version': status_document.VERSION,
         'verb': 'plan',

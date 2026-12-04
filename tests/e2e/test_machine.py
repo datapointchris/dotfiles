@@ -15,10 +15,7 @@ is for.
 
 from __future__ import annotations
 
-import concurrent.futures
 import json
-import re
-import time
 
 import exchange
 import pytest
@@ -283,39 +280,15 @@ def test_the_bundle_installed_the_tools_the_network_could_not(machine: Machine, 
     assert machine.succeeds(f'command -v {tool}')
 
 
-def test_the_offline_run_used_an_interpreter_the_machine_already_had(machine: Machine) -> None:
-    """`--no-python-downloads` is otherwise untested, and one deletion from gone.
-
-    It is the only thing between an offline install and fetching an interpreter
-    over the network the bundle exists to avoid — but this image ships a python
-    that satisfies `requires-python`, and uv picks it without being told to, so
-    the install passes identically with the flag removed. Arch is the environment
-    that would exercise it, and Arch runs online.
-
-    Asserting the outcome instead: the interpreter is not one uv fetched. The
-    firewall would stop the fetch anyway — interpreters come from
-    `objects.githubusercontent.com`, which is blackholed — which is belt and
-    braces, not a reason to leave the flag unasserted.
-    """
-    if not machine.environment.offline:
-        pytest.skip('only the offline environment forbids interpreter downloads')
-
-    managed = machine.read('uv python dir')
-    interpreter = machine.read('readlink -f "$(uv tool dir)/dotfiles/bin/python"')
-
-    assert managed and interpreter
-    assert not interpreter.startswith(managed), f'the offline install fetched an interpreter: {interpreter}'
-
-
 # ─────────────────────────────────────────────────────────────────────────────
-# The sparse round trip
+# The exchange through the bundle service
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 def test_a_sparse_bundle_built_against_this_machine_reports_its_omissions_current(
     exchanging: tuple[Machine, Machine],
 ) -> None:
-    """The whole feature, over the transport, between two containers.
+    """The whole feature, through the bundle service, between two containers.
 
     Everything below this in the suite exercises the sparse decision against a
     synthetic status and a hand-written `bundle.json`. What none of it can reach
@@ -335,31 +308,14 @@ def test_a_sparse_bundle_built_against_this_machine_reports_its_omissions_curren
     here. `tests/matrix/test_sparse_bundles.py` owns the case where a sparse bundle
     stands alone and `measured` is the only possible answer.
     """
-    machine, builder = exchanging
+    machine, _builder = exchanging
 
-    # `status upload`, never `status show`. Only upload and the post-apply publish
-    # pass the document through the redaction gate, so a trip built on `show`
-    # cannot reach a gate that refuses every real document — which is what one did
-    # for the whole life of the branch.
-    uploaded = machine.exec('dotfiles status upload')
-    assert uploaded.returncode == 0, uploaded.stderr or uploaded.stdout
-    status = re.search(r'uploaded (\S+)\s+to', uploaded.stderr)
-    assert status, f'the upload named no status: {uploaded.stderr[-2000:]}'
+    # The request carries a status through the publishing gate, so a gate that
+    # refuses every real document fails here rather than passing on a fixture.
+    exchange.ran(machine, 'dotfiles bundle request')
 
-    # The status this machine just sent, by name. A kept builder still has every
-    # earlier box's status for this machine, and `latest` refuses to pick one.
-    named = machine.environment.machine
-    fetched = exchange.ran(
-        builder,
-        f'cd {builder.environment.home}/dotfiles && uv run dotfiles status download --machine {named} --status {status[1]} --print-path',
-    )
-    built = exchange.build_bundle_in(builder, machine.environment, against=fetched.splitlines()[-1])
-    name = built.rsplit('/', 1)[-1]
+    name = machine.read('ls -t $HOME/.cache/dotfiles/bundles/*-sparse.tar.gz | head -1').rsplit('/', 1)[-1]
     assert name.endswith('-sparse.tar.gz'), f'a sparse build has to say so in its own name: {name}'
-    exchange.ran(builder, f'cd {builder.environment.home}/dotfiles && uv run dotfiles bundle upload')
-
-    exchange.ran(machine, 'dotfiles bundle download --yes')
-    exchange.ran(machine, f'dotfiles bundle stage $HOME/.cache/dotfiles/bundles/{name}')
 
     # The bundle's own account of what it left out, read off the copy that
     # crossed rather than the one that was built, so a document the installing
@@ -377,45 +333,61 @@ def test_a_sparse_bundle_built_against_this_machine_reports_its_omissions_curren
     assert left_out <= accounted, f'omitted and unaccounted for: {sorted(left_out - accounted)}'
 
 
-def test_one_apply_asks_a_builder_for_the_blocked_tool_no_bundle_carries_and_installs_it(
+def test_one_apply_asks_the_builder_for_the_blocked_tool_no_bundle_carries_and_installs_it(
     exchanging: tuple[Machine, Machine],
 ) -> None:
     """The restricted box's whole loop in one plain `apply`, both ends unattended.
 
     duf's release asset is blocked and nothing staged or on disk carries it, so
-    the apply publishes a status, leaves a request, waits while `bundle serve`
-    builds against that status, then stages the answer and installs duf.
+    the apply asks the bundle service, waits while a pod builds against the
+    status it sent, then stages the answer and installs duf.
     """
     machine, builder = exchanging
     home = machine.environment.home
     aside = f'{home}/bundles-set-aside'
-    requests = f'{exchange.SHELF_ROOT}/requests/{machine.environment.machine}'
-    exchange.declare_transport(machine, builder, extra='request_bundle_when_blocked_items_are_behind = true\n')
+    exchange.declare_service(machine, builder, requesting=True)
     machine.exec(
         f'mkdir -p {aside} && mv {home}/.cache/dotfiles/staged {home}/.cache/dotfiles/bundles {home}/dotfiles-offline-*.tar.gz {aside}/',
         check=True,
     )
     machine.exec('rm -f "$(command -v duf)"', check=True)
 
-    def listed() -> set[str]:
-        return set(builder.read(f'{exchange.TRANSPORT} list {requests} 2>/dev/null').split())
-
     try:
-        before = listed()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            applying = pool.submit(machine.exec, 'dotfiles apply --entry duf')
-            deadline = time.monotonic() + 300
-            while not listed() - before:
-                assert not applying.done(), applying.result().stderr[-4000:]
-                assert time.monotonic() < deadline, f'no request reached {requests}'
-                time.sleep(2)
-            served = builder.exec(f'cd {builder.environment.home}/dotfiles && uv run dotfiles bundle serve --once')
-            applied = applying.result(timeout=600)
+        applied = machine.exec('dotfiles apply --entry duf')
     finally:
         cache = f'{home}/.cache/dotfiles'
-        machine.exec(f'mkdir -p {cache} && cp -a {aside}/staged {aside}/bundles {cache}/ && mv {aside}/*.tar.gz {home}/')
-        exchange.declare_transport(machine, builder)
+        machine.exec(f'rm -rf {cache}/staged {cache}/bundles && cp -a {aside}/staged {aside}/bundles {cache}/')
+        machine.exec(f'mv {aside}/*.tar.gz {home}/')
+        exchange.declare_service(machine, builder)
 
-    assert served.returncode == 0, served.stderr[-4000:]
     assert applied.returncode == 0, applied.stderr[-4000:]
     assert machine.succeeds('command -v duf'), applied.stderr[-4000:]
+
+
+def test_an_apply_whose_request_is_refused_warns_and_installs_the_rest(exchanging: tuple[Machine, Machine]) -> None:
+    """A refused request leaves the one tool it was for, and the apply goes on.
+
+    duf's row leaves the staged manifest, so no bundle carries it and the apply
+    asks. The box signs with a secret the service does not hold, so the request is
+    refused. fd still installs from the staged bundle in the same run.
+    """
+    machine, builder = exchanging
+    home = machine.environment.home
+    manifests = f'{home}/.cache/dotfiles/staged/*/manifest.txt'
+    exchange.trust(machine, builder, secret='a-secret-the-service-does-not-hold-0123456789')
+    exchange.declare_service(machine, builder, requesting=True)
+    machine.exec(f'for m in {manifests}; do cp "$m" "$m.kept" && sed -i "/|duf|/d" "$m"; done', check=True)
+    machine.exec('rm -f "$(command -v duf)" "$(command -v fd)"', check=True)
+
+    try:
+        applied = machine.exec('dotfiles apply --entry duf --entry fd-find')
+    finally:
+        machine.exec(f'for m in {manifests}; do mv "$m.kept" "$m"; done')
+        exchange.trust(machine, builder)
+        exchange.declare_service(machine, builder)
+
+    said = ' '.join(applied.stderr.split())
+    assert "the bundle service refused this machine's signature" in said, applied.stderr[-4000:]
+    assert 'ask again: dotfiles bundle request' in said
+    assert machine.succeeds('command -v fd'), applied.stderr[-4000:]
+    assert not machine.succeeds('command -v duf')

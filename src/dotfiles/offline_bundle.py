@@ -32,20 +32,15 @@ from dotfiles import paths
 from dotfiles import plan as planning
 from dotfiles import providers
 from dotfiles import publishing
-from dotfiles import remote as transport
 from dotfiles.providers import bundle
 from dotfiles.refusal import Refusal
 from dotfiles.session import Session
 
 ARCHIVE_SUFFIX = '.tar.gz'
-"""What a bundle archive ends in, and the only thing that makes a listed name one.
+"""What a bundle archive ends in, and the only thing that makes a name one."""
 
-Named because two readers of a remote shelf have to agree on it, and a shelf
-holds more than bundles. A `.part` from an interrupted upload or a `.DS_Store`
-from browsing the share sorts before `dotfiles-`, so a reader that took
-everything-but-the-records would name one as the oldest bundle while the sweep it
-points at declined to touch it.
-"""
+DEFAULT_KEEP = 5
+"""How many bundles `bundle prune` keeps per machine where `--keep` says nothing."""
 
 ARCHIVES = f'dotfiles-offline-*{ARCHIVE_SUFFIX}'
 """What `bundle create` names its output, which is how one is recognized."""
@@ -182,8 +177,8 @@ class Staging:
 
         What the sparse bundles above it read through, and what retention pins.
         Read off the descriptions this already holds rather than off the names,
-        because they are here — the sweeps use the name rule because a remote
-        listing has nothing else.
+        because they are here. The sweeps hold names alone, so they use the name
+        rule.
         """
         paired = zip(self.bundles, self.descriptions, strict=True)
         return next((path for path, described in paired if not described.sparse), None)
@@ -273,22 +268,15 @@ def describe(extracted: Path | None = None) -> Staging:
 
 
 SIDECAR_SUFFIX = '.json'
-"""What a bundle's record on the remote is called: the archive's name plus this.
-
-Derived from the archive rather than kept in an index file. An index is one object
-several machines write, and having every machine write its own file is what makes
-that collision unreachable — and it goes stale against the directory listing that
-is the actual truth.
-"""
+"""What a downloaded bundle's record is called beside it in the archive cache: the archive's name plus this."""
 
 
 @dc.dataclass(frozen=True, slots=True)
 class Record:
-    """What a remote holds about one archive, without holding the archive.
+    """One archive as the build that made it measured it, as `schemas/bundle-record.schema.json` names it.
 
-    Fetched before the bundle itself, because it is a few hundred bytes and
-    answers everything a person needs to decide whether to spend the download:
-    when it was built, for which machine, whether it is sparse, and how big it is.
+    A ready request carries it before the archive, so the box knows the size and
+    digest to verify against before it spends the download.
     """
 
     name: str
@@ -331,63 +319,8 @@ def peek(archive: Path) -> bundle.Description:
 
 
 def described_record(archive: Path) -> Record:
-    """The record to upload beside an archive, measured from the archive itself."""
+    """An archive's record, measured from the archive itself."""
     return Record(archive.name, archive.stat().st_size, github_release.sha256_of(archive), peek(archive))
-
-
-def on_remote(where: transport.Remote, machine: str) -> tuple[str, ...]:
-    """Every bundle archive on a machine's shelf, newest first, records excluded.
-
-    Here rather than in the command, because two callers resolve the same set: the
-    verb a person types, and the automatic fetch inside `apply --offline`. Two
-    listings would be two places the naming convention is known.
-    """
-    directory = transport.bundles_for(where, machine)
-    listed = transport.listed(where, directory)
-    if listed is None:
-        return ()
-    return tuple(sorted((name for name in listed if name.endswith(ARCHIVE_SUFFIX)), reverse=True))
-
-
-def record_on_remote(where: transport.Remote, directory: str, name: str) -> Record:
-    """The record beside an archive, or an empty one where the remote has none.
-
-    Empty rather than refused: a bundle uploaded before records existed, or one
-    whose record upload failed, is still installable. What that costs is the
-    digest, and `verified` says so rather than passing silently.
-    """
-    sidecar = f'{name}{SIDECAR_SUFFIX}'
-    with tempfile.TemporaryDirectory() as workspace:
-        local = Path(workspace) / sidecar
-        try:
-            transport.pull(where, f'{directory}/{sidecar}', local, timeout=transport.SMALL_OPERATION_SECONDS)
-            return record_from(json.loads(local.read_text()))
-        except (transport.RemoteError, OSError, ValueError):
-            return Record(name, 0, '')
-
-
-def publish(where: transport.Remote, archive: Path) -> Record:
-    """Upload an archive and its record to the shelf of the machine it was built for.
-
-    The record carries size, digest and what the bundle says it is, which `download`
-    reads to describe a bundle before spending the transfer on it. The archive goes
-    first, because a record arriving before its bytes is a row `bundle list` shows
-    and `bundle download` then fails to fetch.
-    """
-    record = described_record(archive)
-    machine = record.description.machine
-    if not machine:
-        raise StagingError(
-            f'{archive.name} does not say which machine it is for, so there is no shelf to put it on',
-            advice='rebuild it: dotfiles bundle create --profile PROFILE --arch ARCH',
-        )
-    directory = transport.bundles_for(where, machine)
-    with tempfile.TemporaryDirectory() as workspace:
-        sidecar = Path(workspace) / f'{archive.name}{SIDECAR_SUFFIX}'
-        sidecar.write_text(json.dumps(record.as_dict(), indent=2) + '\n')
-        transport.push(where, archive, directory)
-        transport.push(where, sidecar, directory)
-    return record
 
 
 def verified(archive: Path, record: Record) -> bool:
@@ -408,30 +341,6 @@ def verified(archive: Path, record: Record) -> bool:
         return True
     archive.unlink(missing_ok=True)
     return False
-
-
-def fetch(where: transport.Remote, machine: str, name: str, record: Record) -> Path:
-    """Pull one bundle into the archive cache and verify it, or refuse.
-
-    The record is a parameter and has no default. Every caller already reads one —
-    the typed verb to describe the bundle before asking, the automatic path to
-    verify it — and a default would have this fetch it a second time, which is a
-    second round trip on the one network where round trips are the cost.
-    """
-    directory = transport.bundles_for(where, machine)
-    destination = transport.pull(where, f'{directory}/{name}', paths.archive_dir() / name)
-    if not verified(destination, record):
-        raise StagingError(
-            f'{name} does not match the digest its record publishes, so it did not arrive whole',
-            advice='run it again: dotfiles bundle download',
-        )
-    # Kept beside the archive, which is what `paths.archive_dir` describes and
-    # what `prune_local` removes. It is the record of what arrived — size, digest
-    # and what the bundle says it is — for an archive that outlives the listing it
-    # came from. Nothing re-checks the digest at stage time today; `verified` runs
-    # here, against this record, at the moment the bytes land.
-    (paths.archive_dir() / f'{name}{SIDECAR_SUFFIX}').write_text(json.dumps(record.as_dict(), indent=2) + '\n')
-    return destination
 
 
 def target() -> str:
@@ -489,9 +398,8 @@ hyphens — `wsl-work-workstation` — and the OS and arch do not.
 def manifest_of(name: str) -> str:
     """Which machine a bundle was built for, from its own name.
 
-    From the name because the callers have a listing rather than an archive: a
-    remote sweep holds strings, and opening every local one to read `bundle.json`
-    costs a stat and an unpack per row to answer what the name already says.
+    From the name, because opening every archive to read `bundle.json` costs a
+    stat and an unpack per row to answer what the name already says.
 
     Empty where the name is not one of ours, which groups every stranger together
     and is the conservative answer — a sweep then counts them among themselves
@@ -508,8 +416,8 @@ SPARSE_SUFFIX = '-sparse'
 def carries_everything(name: str, described: bundle.Description | None = None) -> bool:
     """Whether a bundle holds the whole declaration rather than a difference.
 
-    From the name unless a caller already has the document, because a remote
-    listing is names alone and reading a sidecar per row is a transfer per bundle.
+    From the name unless a caller already has the document, because a sweep holds
+    names alone.
     The two cannot disagree on a bundle this tool built: one condition sets both
     the name's suffix and `built_from`.
 
@@ -541,11 +449,10 @@ def base_of(names: tuple[str, ...]) -> str | None:
 def by_machine(names: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
     """The same names, grouped by the machine each was built for.
 
-    Retention counts per machine and not across the cache. `bundle download
-    --machine X` writes another box's archive into the same directory this
-    machine's live in, so five downloads for a peer can age out the only bundle
-    on a box that cannot re-fetch it — while `prune` promises the newest is never
-    removed. `stage` already refuses a foreign bundle on the same reasoning; this
+    Retention counts per machine and not across the cache. `bundle create` writes
+    another box's archive into the same directory this machine's live in, so five
+    builds for a peer can age out the only bundle on a box that cannot fetch
+    another — while `prune` promises the newest is never removed. `stage` already refuses a foreign bundle on the same reasoning; this
     is the eviction half of it.
     """
     grouped: dict[str, list[str]] = {}
@@ -574,24 +481,31 @@ def retention(names: tuple[str, ...], keep: int) -> Sweep:
     Composed at each site they drift invisibly — a nudge counting against a
     different limit from the sweep it points at reads as a correct number.
 
-    **The floor is not enforced here, deliberately.** `remote.read` and `bundle
-    prune` both refuse a value below one, and a third clamp would silently hand a
-    caller passing zero a one with no sentence saying the flag was not honored.
-
-    Pure and taking names, so both remote sweeps and the cache sweep answer by the
-    identical rule without holding a transport.
+    **The floor is not enforced here, deliberately.** `bundle prune` refuses a
+    value below one, and a second clamp would silently hand a caller passing zero a
+    one with no sentence saying the flag was not honored.
     """
-    past = transport.superseded(names, keep)
+    past = superseded(names, keep)
     base = base_of(names)
     return Sweep(tuple(name for name in past if name != base), tuple(name for name in past if name == base))
+
+
+def superseded(names: tuple[str, ...], keep: int) -> tuple[str, ...]:
+    """The names retention would remove, oldest first.
+
+    Sorted as text, which orders these names by time because every bundle name
+    carries a compact UTC stamp — the reason `create_bundle.bundle_name` stamps one
+    to the second rather than to the day.
+    """
+    ordered = sorted(names)
+    return tuple(ordered[: max(0, len(ordered) - keep)])
 
 
 def swept(grouped: dict[str, tuple[str, ...]], keep: int) -> Sweep:
     """Retention across several machines' bundles, counted per machine and merged.
 
-    The local cache holds more than one machine's archives — `bundle download
-    --machine X` writes a peer's beside this one's — and the limit counts per
-    machine. A remote shelf holds one machine's, so it asks `retention` directly.
+    The local cache holds more than one machine's archives, because `bundle
+    create` writes a peer's beside this one's, and the limit counts per machine.
     """
     superseded: list[str] = []
     pinned: list[str] = []
@@ -650,9 +564,9 @@ def stage(archive: Path, machine: str, box: str) -> Path:
 
     Re-staging the same archive replaces its own directory and touches no other.
 
-    **A bundle built for another machine is refused.** `bundle download --machine X`
-    writes into the same cache `newest` ranks, so fetching another box's bundle to
-    look at it is one command away from `apply --offline` staging it.
+    **A bundle built for another machine is refused.** `bundle create` writes into
+    the same cache `newest` ranks, so building another box's bundle here is one
+    command away from `apply --offline` staging it.
 
     **`box` is the second identity and is injected, never resolved here**: the
     manifest cannot say which of two machines sharing it a sparse bundle was
@@ -685,7 +599,7 @@ def stage(archive: Path, machine: str, box: str) -> Path:
         if machine and built_for and built_for != machine:
             raise StagingError(
                 f'{archive.name} was built for {built_for} and this machine is {machine}',
-                advice=f'fetch this one instead: dotfiles bundle download --machine {machine}',
+                advice='ask for one built for this machine: dotfiles bundle request',
             )
         # The manifest cannot answer this one. Two boxes share it, so a sparse
         # bundle planned against the twin's report omits every tool the twin has
@@ -695,10 +609,7 @@ def stage(archive: Path, machine: str, box: str) -> Path:
         if box and described.built_for and described.built_for != box:
             raise StagingError(
                 f'{archive.name} was planned against what {described.built_for} had installed, and this box is {box}',
-                advice=(
-                    'build one against this box: dotfiles status upload, '
-                    'then bundle create --profile <a copy of its profile.yml> --against latest'
-                ),
+                advice='ask for one built against this box: dotfiles bundle request',
             )
 
         if staged.exists():

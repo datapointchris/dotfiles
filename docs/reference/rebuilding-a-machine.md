@@ -93,8 +93,8 @@ the direction of carrying tools that were never actually blocked.
 Rebuild by registering the new Ubuntu rootfs as the distro. Get the bundle onto
 the new WSL filesystem and install from there rather than across a mounted drive;
 `--offline` unpacks it into the cache itself, so nothing needs unpacking by hand.
-Where a remote is configured, `dotfiles bundle download` fetches it onto the new
-filesystem in one command and there is nothing to carry at all.
+Until the bootstrap runs, the fresh box has no CLI that could ask a bundle
+service. So its first bundle always arrives by hand.
 
 ```bash
 ./install.sh --offline
@@ -106,13 +106,13 @@ The bootstrap needs `--offline`, because uv and the wheels come from the bundle,
 and it prints the apply line with the flag. The config this box deploys names
 the hosts its network blocks. So the first plan and apply take those items from
 the staged bundle and measure and install the rest from the network. `--offline`
-keeps them off the remote, which this box has no login to yet.
+asks no bundle service. This box holds no secret for one yet.
 
 The `plan` in between matters most on this box, where a run started without one
 has sat on a blocked cargo download having never said what it meant to fetch.
 
 Every run after the first is a plain `dotfiles apply`. It routes the same way,
-and asks a builder for any blocked item no staged bundle carries.
+and asks the bundle service for any blocked item no staged bundle carries.
 
 None of these lines needs the bootstrap again. A bundle that arrives
 later — a newer one carried over to a machine already built — is unpacked by the

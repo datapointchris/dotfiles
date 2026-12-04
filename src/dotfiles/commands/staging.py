@@ -12,16 +12,18 @@ stages them beside the wheels and the release assets.
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses as dc
 import datetime as dt
+import getpass
 import shutil
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 import typer
 
 from dotfiles import bundle_requests
+from dotfiles import bundle_service
 from dotfiles import coordinates as axes
 from dotfiles import create_bundle
 from dotfiles import offline_bundle
@@ -30,31 +32,22 @@ from dotfiles import profile as profiles
 from dotfiles import providers
 from dotfiles import publishing
 from dotfiles import reconcile
-from dotfiles import remote as transport
-from dotfiles import status as status_document
 from dotfiles.commands import ProfileOption
 from dotfiles.commands import QuietOption
 from dotfiles.commands import VerboseOption
-from dotfiles.commands import kept
-from dotfiles.commands import limit_option
 from dotfiles.commands import resources
 from dotfiles.commands import verbosity
 from dotfiles.output import VERDICT_COLORS
-from dotfiles.output import VERDICT_MARKS
 from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.output import err_console
 from dotfiles.output import error
 from dotfiles.output import hint
-from dotfiles.output import render_note
 from dotfiles.output import render_row
-from dotfiles.output import section_line
 from dotfiles.output import success
-from dotfiles.output import warn
 from dotfiles.questions import asking
 from dotfiles.questions import confirmed
 from dotfiles.refusal import Refusal
-from dotfiles.results import ResourceVerdict
 from dotfiles.session import Session
 from dotfiles.vocabulary import ExitCode
 
@@ -64,15 +57,18 @@ bundle_app = typer.Typer(
     epilog=(
         'Examples:\n\n'
         'dotfiles bundle request — on the blocked box: ask, wait, then stage\n\n'
-        'dotfiles bundle download — on the blocked box: fetch the newest\n\n'
+        'dotfiles bundle secret set — on the blocked box: place its signing secret\n\n'
         'dotfiles bundle create --profile box.yml --arch x86_64 — build one by hand\n\n'
         'dotfiles bundle check — what the staged bundle can and cannot install'
     ),
 )
 
-
-class BundleTransferError(Refusal):
-    """A bundle that could not be moved, carrying the reason a person needs."""
+secret_app = typer.Typer(
+    no_args_is_help=True,
+    help="This machine's secret, which signs every call to the bundle service",
+    epilog='Examples:\n\ndotfiles bundle secret set — paste it at a prompt that does not echo',
+)
+bundle_app.add_typer(secret_app, name='secret')
 
 
 JsonOption = typer.Option(False, '--json', help='Emit machine-readable output on stdout')
@@ -80,12 +76,15 @@ JsonOption = typer.Option(False, '--json', help='Emit machine-readable output on
 KeepOption = typer.Option(
     None,
     '--keep',
-    help=f'How many to retain per machine (default: remote.keep_bundles in config, or {transport.DEFAULT_KEEP})',
+    help=f'How many to retain per machine (default: {offline_bundle.DEFAULT_KEEP})',
 )
 """Interpolated rather than typed, so changing the default cannot leave the help wrong.
 
 Never write a sentence a later release will make false — a copied constant is a
 sentence with nothing checking it."""
+
+AgainstOption = typer.Option(None, '--against', dir_okay=False, help='Build sparsely against this status document')
+BearerTokenFileOption = typer.Option(None, '--bearer-token-file', dir_okay=False, help='The file holding the token that reads the request')
 
 ArchOption = typer.Option(None, '--arch', help='CPU of the machine that will install this bundle')
 """Module scope because the annotation is an enum.
@@ -156,7 +155,7 @@ BundleProfileOption = typer.Option(
         'Examples:\n\n'
         'dotfiles bundle create --profile box.yml — pick the CPU from a list\n\n'
         'dotfiles bundle create --profile box.yml --arch x86_64 — everything it installs\n\n'
-        'dotfiles bundle create --profile box.yml --arch x86_64 --against latest — sparse\n\n'
+        'dotfiles bundle create --profile box.yml --arch x86_64 --against status.json — sparse\n\n'
         'dotfiles bundle create --profile box.yml --arch arm64 --entry uv — one entry'
     ),
 )
@@ -167,7 +166,7 @@ def create(
     # with exit 2 from the enum alone, and importing click to say the same thing
     # is a direct dependency on a package typer 0.26 stopped having.
     arch: axes.Arch = ArchOption,
-    against: str = typer.Option(None, '--against', help="Build sparsely against a status document, or 'latest' to fetch one"),
+    against: Path | None = AgainstOption,
     entry: list[str] = BundleEntryOption,
     print_path: bool = typer.Option(False, '--print-path', help='Print the archive path on stdout, for a pipeline'),
     no_cache: bool = typer.Option(False, '--no-cache', help='Re-download every asset, ignoring the download cache'),
@@ -203,10 +202,6 @@ def create(
     measured, so the machine reading the bundle can tell that omission from a
     failure to carry it.
 
-    `latest` fetches the newest status the remote holds for that machine, which is
-    a read of the input rather than a second effect — the same act as opening the
-    file a path names.
-
     `--entry` carries only the named entries, plus uv and the wheelhouse, which the
     bootstrap needs whatever was asked for. The rest of the plan is recorded in
     `bundle.json` as `left_out`, and the archive is named and described as sparse.
@@ -218,88 +213,23 @@ def create(
     offered = [str(value) for value in axes.Arch]
     chosen_arch = pointed_at(str(arch) if arch else None, '--arch', offered, "That machine's CPU", no_input=no_input)
 
-    built = create_bundle.build(
-        declared, chosen_arch, use_cache=not no_cache, against=status_for(against, declared.machine), entries=tuple(entry or ())
-    )
+    built = create_bundle.build(declared, chosen_arch, use_cache=not no_cache, against=status_for(against), entries=tuple(entry or ()))
 
     if print_path:
         print(built)
     raise typer.Exit(ExitCode.CONVERGED)
 
 
-LATEST = 'latest'
-
-
-def status_for(named: str | None, machine: str) -> Path | None:
+def status_for(named: Path | None) -> Path | None:
     """The status document a sparse build is planned against, or None for a full one.
 
-    `latest` reaches the remote and everything else is a path. Resolved here rather
-    than inside the builder, so the builder takes a file and nothing else — a
-    module that reached a network to read its own input would have no way to be
-    tested without one.
-
-    **A remote holding no status for that machine builds a full bundle, and says
-    so.** `latest` means "whatever the remote has", and nothing is a legitimate
-    answer to that — it is the state of every machine before its first status is
-    published, which is exactly when somebody is running this for the first time.
-    Refusing there costs them a second command to learn that the loop has to be
-    primed.
-
-    What makes the fallback safe is that it is announced *and* the artifact says
-    it for itself: the archive is not named `-sparse` and its `bundle.json` reads
-    `completeness: full`. The failure this feature exists to avoid is a bundle
-    that carries everything while reporting itself sparse, and nothing about this
-    path can produce one.
-
-    **A transport that will not answer still refuses**, and `reachable` is what
-    tells the two apart. Falling back there would build a full bundle on a run
-    where a perfectly good status was sitting on a server nobody could reach —
-    quietly turning a network blip into half an hour of downloads. The probe is
-    retried before that conclusion is drawn, because one dropped packet is not an
-    outage.
-
-    Past this point the distinction stops being worth drawing. The shelf directory
-    missing and the shelf being empty both mean "nothing has been published for
-    this machine", and both build a full bundle — which is what every build did
-    before any of this existed.
+    A path and nothing else, so the builder takes a file it can be tested with. The
+    document a box sends is the `status` of its request, which `bundle request
+    --dry-run` prints there.
     """
-    if named is None:
-        return None
-    if named != LATEST:
-        found = Path(named)
-        if not found.is_file():
-            raise typer.BadParameter(f'--against: {found} is not a file. Fetch one with: dotfiles status download --machine {machine}')
-        return found
-
-    where = transport.reachable()
-    listed = status_document.on_remote(where, machine)
-    if not listed:
-        warn(f'the remote holds no status for {machine}, so this builds a full bundle')
-        hint(f'publish one from that machine to make the next build sparse: dotfiles status upload --machine {machine}')
-        return None
-    # Which box wrote it, not just which manifest. Two machines legitimately share
-    # one — `macos-personal-workstation` is declared by both — and that is exactly
-    # why a status filename carries a digest of the hostname. Nothing here can tell
-    # which of them a bundle is for, so picking the most recent would diff one
-    # box's plan against the other's installed set and report the result as
-    # measured.
-    published = {publishing.wrote(name) for name in listed}
-    if len(published) > 1:
-        # Every candidate with the box that wrote it, rather than the newest
-        # pre-filled. Pasting one made the refusal's own remedy the route into the
-        # ambiguity it had just declined to resolve. An example says what it is
-        # for, not just what to type.
-        newest_per_box = {publishing.wrote(name): name for name in reversed(listed)}
-        offered = '\n'.join(f'  {box or "an unrecognized box"}: --status {name}' for box, name in sorted(newest_per_box.items()))
-        raise typer.BadParameter(
-            f'--against latest: {len(published)} machines share the {machine} manifest and have published, '
-            f'so "latest" does not name one. Fetch the one you mean:\n'
-            f'  dotfiles status download --machine {machine} --status NAME --print-path\n{offered}'
-        )
-
-    destination = paths.status_cache() / listed[0]
-    transport.pull(where, f'{transport.statuses_for(where, machine)}/{listed[0]}', destination)
-    return destination
+    if named is not None and not named.is_file():
+        raise typer.BadParameter(f'{named} is not a file. A box prints its status as the status of: dotfiles bundle request --dry-run')
+    return named
 
 
 @bundle_app.command(
@@ -328,12 +258,12 @@ def stage(
     found = Path(archive) if archive else offline_bundle.newest(machine=offline_bundle.target())
     if found is None:
         error(f'no bundle archive in {paths.archive_dir()}, {Path.cwd()} or {Path.home()}, and none named')
-        hint('fetch one with: dotfiles bundle download')
+        hint('ask for one with: dotfiles bundle request')
         raise typer.Exit(ExitCode.ISSUE)
 
     # A named path that is not there is the caller's mistake, which is USAGE. It
     # reached `stage` and came back as ISSUE, so a typo read to a caller as a
-    # machine fault. `upload` above answers the same question the same way.
+    # machine fault.
     if archive and not found.is_file():
         raise typer.BadParameter(f'{found} is not a file', param_hint='ARCHIVE')
 
@@ -346,182 +276,133 @@ def stage(
 
 
 @bundle_app.command(
-    'upload',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles bundle upload — send the newest archive built here\n\n'
-        'dotfiles bundle upload bundle.tar.gz — send one archive by path'
-    ),
-)
-def upload(
-    archive: str = typer.Argument(None, help='Path to a bundle archive (default: the newest one found)'),
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Send a bundle to the remote, so the machine it is for can fetch it.
-
-    Its own verb rather than a flag on `create`, because a flag never decides
-    whether the command writes — a push is a second effect
-    rather than a parameter of the build, and a flag whose help has to explain
-    what the command *becomes* is a verb. Nothing is lost to the split: this finds
-    the newest archive itself, so the loop is `bundle create && bundle upload`
-    rather than a substitution.
-
-    A record is written beside the archive by `offline_bundle.publish`.
-    """
-    verbosity(verbose, quiet)
-    where = transport.reachable()
-    found = Path(archive) if archive else offline_bundle.newest()
-    if found is None:
-        error(f'no bundle archive in {paths.archive_dir()}, {Path.cwd()} or {Path.home()}, and none named')
-        hint('build one with: dotfiles bundle create --profile PROFILE --arch ARCH')
-        raise typer.Exit(ExitCode.ISSUE)
-
-    # Before `described_record`, which stats it. A named path that is not there is
-    # the caller's mistake and exits USAGE; an unhandled `FileNotFoundError` here
-    # would land on 1, and 1 is DRIFT — a verdict rather than a failure.
-    if not found.is_file():
-        raise typer.BadParameter(f'{found} is not a file', param_hint='ARCHIVE')
-
-    record = offline_bundle.publish(where, found)
-    machine = record.description.machine
-
-    success(f'uploaded {found.name} to {transport.bundles_for(where, machine)}')
-    report_retention(where, machine)
-    raise typer.Exit(ExitCode.CONVERGED)
-
-
-def report_retention(where: transport.Remote, machine: str) -> None:
-    """Say what has accumulated, and never remove it.
-
-    Reported rather than swept, so nothing this tool does as a side effect of an
-    upload deletes bytes from a server. `bundle prune` is where that happens, and
-    it is typed.
-
-    **Nothing here may change the verb's exit code.** The archive and its record
-    have already landed by the time this runs and `success` has already printed, so
-    a `RemoteError` from the listing reported a completed upload as a failure and
-    invited a caller to send it again.
-
-    **Caught and said, never caught and swallowed.** A box whose shelf listing has
-    been failing for months would otherwise upload cleanly every time and never
-    learn the nudge stopped running. Failing fast rather than defaulting allows
-    degrading, and not degrading silently.
-
-    Counted through `on_remote` and `retention`, which is what `prune --remote`
-    will use, so the number named here is the number that command acts on.
-    """
-    try:
-        sweep = offline_bundle.retention(offline_bundle.on_remote(where, machine), where.keep_bundles)
-    except transport.RemoteError as unlisted:
-        warn(f'the upload landed, and what has accumulated could not be counted: {unlisted}')
-        return
-    if sweep.superseded:
-        render_note(f'{len(sweep.superseded)} bundle(s) past the {where.keep_bundles} kept: oldest is {sweep.superseded[0]}')
-        hint('remove them with: dotfiles bundle prune --remote')
-
-
-@bundle_app.command(
     'request',
     epilog=(
         'Examples:\n\n'
         'dotfiles bundle request — a bundle for everything this box is behind on\n\n'
-        'dotfiles bundle request --entry uv — only the entry that is blocked'
+        'dotfiles bundle request --entry uv — only the entry that is blocked\n\n'
+        'dotfiles bundle request --dry-run — the request document, sending nothing'
     ),
 )
 def request(
     profile: Path | None = ProfileOption,
     entry: list[str] = RequestEntryOption,
+    dry_run: bool = typer.Option(False, '--dry-run', help='Print the request document this would send, and send nothing'),
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
 ) -> None:
-    """Ask the builder for a bundle, wait for it, then download, verify and stage it.
+    """Ask the bundle service for a bundle, wait for it, then download, verify and stage it.
 
-    Publishes this machine's status, leaves a request beside it on the remote, and
-    polls until a bundle naming the request is listed. Stops waiting when no
-    builder acknowledges the request, naming the builder's unit, or when the build
-    outruns its deadline. `bundle_requests` holds the exchange.
+    Sends this box's status and profile in one signed request to the service its
+    `[bundle_service]` names, and rides the request's states to ready. Each ending
+    without a bundle says why, then says to ask again, and exits 1.
+
+    `--dry-run` prints the document on stdout, its status screened by the
+    publishing gate, and sends nothing. A row the gate withholds is named on stderr.
+    A name the gate refuses exits 3, because the document would not be sent.
     """
     verbosity(verbose, quiet)
-    bundle_requests.refuse_unbundled(profile, tuple(entry or ()))
-    staged = bundle_requests.obtain_bundle(profile, tuple(entry or ()))
+    entries = tuple(sorted(set(entry or ())))
+    bundle_requests.refuse_unbundled(profile, entries)
+    if dry_run:
+        found = bundle_requests.composed(profile, entries)
+        emit_json(found.document)
+        for name in found.screen.withheld:
+            render_row('withheld', name, 'it carries a name that identifies this machine, so the row stays here')
+        for problem in found.screen.problems:
+            render_row('issue', 'unpublishable', problem, VERDICT_COLORS['issue'])
+        raise typer.Exit(ExitCode.ISSUE if found.screen.problems else ExitCode.CONVERGED)
+    staged = bundle_requests.obtain_bundle(profile, entries)
     if staged is None:
-        raise typer.Exit(ExitCode.ISSUE)
+        # 1, as the bundle service protocol gives every request that ended without a bundle.
+        raise typer.Exit(ExitCode.DRIFT)
     success(f'staged {staged.name}; apply installs from it whatever this network blocks')
     raise typer.Exit(ExitCode.CONVERGED)
 
 
 @bundle_app.command(
     'serve',
-    epilog='Examples:\n\ndotfiles bundle serve --once — answer every waiting request, then exit',
-)
-def serve(
-    once: bool = typer.Option(False, '--once', help='Answer what is waiting, then exit. Required, since nothing waits between requests'),
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Build the bundles restricted machines request, in one pass.
-
-    Reads the remote's requests and answers each box's newest one: acknowledge,
-    build against the status it names, upload, then delete the request. A failed build leaves a failed marker with its log tail. Each
-    build writes a run record that `dotfiles report list` shows.
-    """
-    verbosity(verbose, quiet)
-    if not once:
-        raise Refusal(
-            'bundle serve answers one pass and exits, and nothing waits between requests; run: dotfiles bundle serve --once',
-            code=ExitCode.USAGE,
-        )
-    raise typer.Exit(ExitCode.CONVERGED if bundle_requests.serve() else ExitCode.ISSUE)
-
-
-@bundle_app.command(
-    'list',
     epilog=(
         'Examples:\n\n'
-        'dotfiles bundle list — what the remote holds for this machine\n\n'
-        'dotfiles bundle list --machine NAME -n 3 — the newest three for another'
+        'dotfiles bundle serve --request-url URL --bearer-token-file TOKEN --listen :8080 --collect-within 30m'
+        ' — build one request and serve it until the box collects it'
     ),
 )
-def list_bundles(
-    machine: str = typer.Option(None, '--machine', help='Whose shelf to read (default: this machine)'),
-    limit: int | None = limit_option('bundles'),
-    as_json: bool = JsonOption,
+def serve(
+    request_url: str = typer.Option(None, '--request-url', help='Where the request document is read, under the bearer token'),
+    bearer_token_file: Path | None = BearerTokenFileOption,
+    listen: str = typer.Option(None, '--listen', help='The address the record and archive are served on, such as :8080'),
+    collect_within: str = typer.Option('30m', '--collect-within', help='How long the box has to collect the bundle, such as 30m'),
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
 ) -> None:
-    """List the bundles the remote holds for a machine, newest first.
+    """Build the bundle one request asks for, and serve it until the box confirms it arrived.
 
-    Names only, because the name carries everything the ordering needs: a UTC
-    stamp to the second, the manifest, the platform, and whether it is sparse.
-    Reading the record for every row would be one transfer per bundle to answer
-    a question the listing already answers.
+    Reads `{id, machine, document}` from `--request-url`, checks the whole request
+    document, and builds against the status it carries. Then it answers `GET
+    /record` with the bundle's record, `GET /archive` with the archive, resumable
+    with `Range`, and exits 0 on `POST /received`. A failed build answers `/record`
+    with 409, its error and its log tail, and exits 1 once that has been read.
+
+    At `--collect-within` it exits 0 where one transfer sent the archive's last
+    byte, and 1 where none did. Each build writes a run record that `dotfiles report
+    list` shows.
     """
     verbosity(verbose, quiet)
-    where = transport.reachable()
-    named = machine or Session.resolve(None).machine_name
-    listed = offline_bundle.on_remote(where, named)
-    # `on_remote` sorts newest first, so the newest bundles are at the front.
-    shown = kept(listed, limit, newest_at='start')
+    if request_url is None or bearer_token_file is None or listen is None:
+        missing = [
+            flag
+            for value, flag in ((request_url, '--request-url'), (bearer_token_file, '--bearer-token-file'), (listen, '--listen'))
+            if value is None
+        ]
+        raise typer.BadParameter(f'{", ".join(missing)} required: the run that starts this passes each')
+    try:
+        window = bundle_requests.duration_seconds(collect_within)
+        address = bundle_requests.listen_address(listen)
+    except ValueError as unreadable:
+        raise typer.BadParameter(str(unreadable)) from unreadable
+    try:
+        token = bearer_token_file.read_text().strip()
+    except OSError as unreadable:
+        raise Refusal(f'the bearer token at {bearer_token_file} cannot be read: {unreadable}', code=ExitCode.USAGE) from unreadable
+    collected = bundle_requests.serve(request_url, token, address, window)
+    # 1, as the bundle service protocol gives a build that no box collected.
+    raise typer.Exit(ExitCode.CONVERGED if collected else ExitCode.DRIFT)
 
-    if as_json:
-        emit_json({'machine': named, 'directory': transport.bundles_for(where, named), 'bundles': list(shown), 'total': len(listed)})
-        raise typer.Exit(ExitCode.CONVERGED)
 
-    word = str(ResourceVerdict.CONVERGED)
-    console.print(section_line(VERDICT_MARKS[word], 'bundles', f'{len(listed)} for {named}', VERDICT_COLORS[word]))
-    for name in shown:
-        render_row(publishing.age_column(name), name, '')
-    if limit is not None and len(listed) > limit:
-        hint(f'see the rest with: dotfiles bundle list --machine {named}')
+@secret_app.command(
+    'set',
+    epilog=(
+        'Examples:\n\n'
+        'dotfiles bundle secret set — paste it at a prompt that does not echo\n\n'
+        'printenv SECRET | dotfiles bundle secret set — piped, unprompted'
+    ),
+)
+def set_secret(verbose: int = VerboseOption, quiet: bool = QuietOption) -> None:
+    """Store this machine's signing secret from piped input, or from a prompt that does not echo.
+
+    It takes no value as an argument, which would put the secret in the shell's
+    history and the process list. The file is written at 0600 by rename, so no
+    reader meets a wider or partial one. Every call to the bundle service is signed
+    with it, keyed as the profile's `machine:`.
+    """
+    verbosity(verbose, quiet)
+    value = (getpass.getpass('bundle service secret: ') if sys.stdin.isatty() else sys.stdin.read()).strip()
+    if not value:
+        raise Refusal('no secret arrived, so nothing was written', code=ExitCode.USAGE)
+    if len(value.encode()) < bundle_service.MINIMUM_SECRET_BYTES:
+        raise Refusal(
+            f'the secret is {len(value.encode())} bytes, and the bundle service refuses one under {bundle_service.MINIMUM_SECRET_BYTES}',
+            code=ExitCode.USAGE,
+        )
+    success(f'stored at {paths.under_home(bundle_service.store_secret(value))}, readable only by you')
     raise typer.Exit(ExitCode.CONVERGED)
 
 
 def age_of(name: str) -> str:
     """How long ago a bundle was built, as the sentence a nudge carries.
 
-    The stamp is read by `publishing.age_of`, which `bundle list` renders the other
-    way; this is one of its two renderings rather than a second parse.
+    The stamp is read by `publishing.age_of`, so the name is parsed in one place.
     """
     since = publishing.age_of(name)
     return f'built {elapsed(since)} ago' if since is not None else 'built at an unrecorded time'
@@ -538,102 +419,13 @@ def elapsed(since: dt.timedelta) -> str:
     minutes in the future is `days=-1, seconds=86100` and reads as 23 hours ago.
     The builder stamps the name and the offline box renders this, so a few minutes
     of skew between two machines is ordinary — and freshness is the whole content
-    of the `bundle download` confirmation, misreported in the direction that
-    argues against downloading.
+    of a prune's rows, misreported in the direction that argues for removing one.
     """
     since = max(since, dt.timedelta(0))
     if since.days >= 1:
         return f'{since.days} day(s)'
     hours = since.seconds // 3600
     return f'{hours} hour(s)' if hours else f'{max(since.seconds // 60, 0)} minute(s)'
-
-
-@bundle_app.command(
-    'download',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles bundle download — fetch the newest, after confirming\n\n'
-        'dotfiles bundle download --yes — the same, without asking\n\n'
-        'dotfiles bundle download --bundle NAME — one bundle bundle list named'
-    ),
-)
-def download(
-    machine: str = typer.Option(None, '--machine', help='Whose shelf to read (default: this machine)'),
-    bundle_name: str = typer.Option(None, '--bundle', help='Fetch this one rather than the newest'),
-    yes: bool = typer.Option(False, '--yes', help='Skip the confirmation'),
-    no_input: bool = typer.Option(False, '--no-input', help='Never prompt; fail naming the flag that would have answered'),
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Fetch a bundle from the remote into the local cache, and verify it.
-
-    The newest by default, described and confirmed before the transfer rather
-    than after: a bundle is hundreds of megabytes over a restricted network, and
-    the thing worth knowing first is whether it was built for this machine and how
-    long ago.
-
-    The record beside it is fetched first — a few hundred bytes — and the digest
-    it carries is checked against the archive that arrives. A truncated transfer
-    otherwise surfaces as a corrupt tarball part way into an apply, which reads as
-    a broken bundle rather than a failed download.
-
-    Nothing is staged here, so a download can be repeated without touching what is
-    already unpacked. The next `apply --offline` stages what this leaves in the
-    cache, which is why there is no staging step between the two.
-    """
-    verbosity(verbose, quiet)
-    where = transport.reachable()
-    named = machine or Session.resolve(None).machine_name
-    listed = offline_bundle.on_remote(where, named)
-    if not listed:
-        error(f'the remote holds no bundle for {named} at {transport.bundles_for(where, named)}')
-        # This runs on the machine that will install, so its own CPU is the
-        # target's. `ARCH` here exits USAGE on the very flag it is teaching.
-        hint(
-            'build and send one where the network reaches: '
-            f"dotfiles bundle create --profile <a copy of {named}'s profile.yml> --arch {axes.detect_arch()}"
-        )
-        raise typer.Exit(ExitCode.ISSUE)
-
-    wanted = bundle_name or listed[0]
-    if wanted not in listed:
-        raise typer.BadParameter(f'--bundle: {wanted} is not on the remote. Newest is {listed[0]}')
-
-    directory = transport.bundles_for(where, named)
-    record = offline_bundle.record_on_remote(where, directory, wanted)
-    describe(wanted, record, len(listed))
-    if not confirmed('Download this bundle?', f'fetched {wanted}', yes=yes, no_input=no_input):
-        error('nothing was downloaded')
-        raise typer.Exit(ExitCode.ISSUE)
-
-    destination = offline_bundle.fetch(where, named, wanted, record)
-    if record.sha256:
-        render_note('digest matches the record on the remote')
-
-    success(f'downloaded {wanted} to {paths.under_home(destination)}')
-    hint('install from it with: dotfiles apply --offline')
-    raise typer.Exit(ExitCode.CONVERGED)
-
-
-def describe(name: str, record: offline_bundle.Record, held: int) -> None:
-    """The block a person decides from: what this is, when, and how big.
-
-    Nudge density rather than browse density — identity, urgency and the command.
-    A nudge is a different density from a browse view.
-    """
-    described = record.description
-    err_console.print(f'[bold]{name}[/]')
-    render_note(age_of(name))
-    if described.platform or described.machine:
-        render_note(f'{described.platform or "platform unrecorded"} · for {described.machine or "an unrecorded machine"}')
-    if described.sparse:
-        measured = f', {len(described.current)} entry(s) measured current' if described.current else ''
-        render_note(f'sparse, built against {described.built_from or "an unnamed status"}{measured}')
-    if record.size:
-        render_note(f'{record.size / (1024 * 1024):.1f} MB')
-    if not record.sha256:
-        render_note('no digest published for it, so nothing here can verify what arrives')
-    render_note(f'{held} bundle(s) on the remote for this machine')
 
 
 @bundle_app.command(
@@ -760,15 +552,12 @@ def show(as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool =
         'Examples:\n\n'
         'dotfiles bundle prune — remove local bundles past the limit, after asking\n\n'
         'dotfiles bundle prune --keep 2 --yes — keep two per machine, unasked\n\n'
-        "dotfiles bundle prune --remote — the remote's shelf as well"
+        "dotfiles bundle prune --machine laptop — only that machine's bundles"
     ),
 )
 def prune(
     keep: int | None = KeepOption,
-    remote_too: bool = typer.Option(False, '--remote', help="Also remove what is past the limit on the remote's shelf"),
-    machine: str = typer.Option(
-        None, '--machine', help='Whose bundles to sweep (default: every machine locally, this machine on the remote)'
-    ),
+    machine: str = typer.Option(None, '--machine', help='Whose bundles to sweep (default: every machine in the cache)'),
     yes: bool = typer.Option(False, '--yes', help='Skip the confirmation'),
     no_input: bool = typer.Option(False, '--no-input', help='Never prompt; fail naming the flag that would have answered'),
     as_json: bool = JsonOption,
@@ -776,10 +565,6 @@ def prune(
     quiet: bool = QuietOption,
 ) -> None:
     """Remove archives and staged bundles past the retention limit, oldest first.
-
-    Local by default. `--remote` is separate and confirmed, because deleting from
-    a server is the one thing here another machine can observe — and the machine
-    running this is not always the one a bundle was built for.
 
     Archives and staged directories are swept together and to the same depth: a
     staged bundle whose archive is gone can still be installed from, and an
@@ -795,10 +580,10 @@ def prune(
     sparse builds rather than only at `--keep 1`. A newer full build unpins the
     older, which bounds the stack at the limit plus one.
 
-    **The limit counts per machine, not across the cache.** `bundle download
-    --machine X` writes another box's archive beside this one's, so a sweep that
-    counted them together would let five downloads for a peer age out the only
-    bundle on a box that cannot re-fetch it.
+    **The limit counts per machine, not across the cache.** `bundle create` writes
+    a bundle built for another box beside this one's, so a sweep that counted them
+    together would let five builds for a peer age out the only bundle on a box that
+    cannot fetch another.
 
     **The newest is never removed, whatever the limit.** A machine with nothing
     staged cannot converge offline at all, so a `--keep 0` that emptied the
@@ -813,9 +598,7 @@ def prune(
             f'--keep {keep}: a machine with nothing staged cannot converge offline at all, so the floor is 1',
             param_hint='--keep',
         )
-    # Neither value needs a floor: `remote.read` refuses a declared limit below
-    # one, and the flag is refused above. One place decides, and it says so.
-    retained = keep if keep is not None else configured_keep()
+    retained = keep if keep is not None else offline_bundle.DEFAULT_KEEP
     sweep = superseded_locally(retained, machine)
     superseded = sweep.superseded
 
@@ -836,16 +619,12 @@ def prune(
     for name in swept:
         render_row('removed', name, 'past the retention limit', 'yellow')
 
-    remotely = prune_remote(machine, retained, yes=yes, no_input=no_input) if remote_too else ()
-
     if as_json:
         emit_json(
             {
-                'machine': machine or '',
                 'kept': retained,
                 'removed': list(swept),
                 'pinned': list(sweep.pinned),
-                'removed_remotely': list(remotely),
             }
         )
         raise typer.Exit(ExitCode.CONVERGED)
@@ -853,12 +632,6 @@ def prune(
     held = f', plus {len(sweep.pinned)} pinned as a full base' if sweep.pinned else ''
     console.print(f'{len(swept)} removed locally, {retained} kept per machine{held}')
     raise typer.Exit(ExitCode.CONVERGED)
-
-
-def configured_keep() -> int:
-    """The machine's own limit, or this tool's default where it declares none."""
-    found = transport.read()
-    return found.remote.keep_bundles if found.remote else transport.DEFAULT_KEEP
 
 
 def superseded_locally(keep: int, machine: str | None) -> offline_bundle.Sweep:
@@ -898,46 +671,3 @@ def prune_local(superseded: tuple[str, ...]) -> tuple[str, ...]:
             shutil.rmtree(staged, ignore_errors=True)
             removed.append(stem)
     return tuple(removed)
-
-
-def prune_remote(machine: str | None, keep: int, *, yes: bool, no_input: bool) -> tuple[str, ...]:
-    """Remove what is past the limit on a machine's shelf, having said what first.
-
-    Answers what it removed, so the caller's `--json` reports the remote half
-    rather than describing a run that was only half measured.
-
-    A shelf holds one machine's bundles, so this names one where the local sweep
-    covers every machine in the cache. That asymmetry is the shelf's, not the
-    flag's.
-    """
-    where = transport.reachable()
-    named = machine or Session.resolve(None).machine_name
-    directory = transport.bundles_for(where, named)
-    sweep = offline_bundle.retention(offline_bundle.on_remote(where, named), keep)
-    superseded = sweep.superseded
-    # Rendered before the guard below, or a sweep whose only candidate was the
-    # base returns saying nothing is past the limit — which is false. Something
-    # was, and it was deliberately held back.
-    for name in sweep.pinned:
-        render_row('pinned', name, 'the newest full bundle, which the sparse bundles above it read through')
-
-    if not superseded:
-        render_note(f'nothing on the remote for {named} is past the {keep} kept')
-        return ()
-
-    for name in superseded:
-        render_row('superseded', name, age_of(name), 'yellow')
-    question = f'Remove {len(superseded)} bundle(s) from {directory}?'
-    if not confirmed(question, f'removed {len(superseded)} from {directory}', yes=yes, no_input=no_input):
-        error(f'nothing was removed from {directory}')
-        raise typer.Exit(ExitCode.ISSUE)
-
-    for name in superseded:
-        transport.remove(where, f'{directory}/{name}')
-        # Best effort, and the asymmetry is deliberate: a record whose archive is
-        # gone is a row `download` fails on, while an archive whose record is gone
-        # is merely unverifiable. Refusing here would leave the first state behind.
-        with contextlib.suppress(transport.RemoteError):
-            transport.remove(where, f'{directory}/{name}{offline_bundle.SIDECAR_SUFFIX}')
-    success(f'removed {len(superseded)} from {directory}')
-    return superseded

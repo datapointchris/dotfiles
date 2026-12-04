@@ -20,14 +20,12 @@ from __future__ import annotations
 import dataclasses as dc
 import datetime as dt
 import json
-import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
 from dotfiles import paths
 from dotfiles import publishing
 from dotfiles import reconcile
-from dotfiles import remote as transport
 from dotfiles import vocabulary
 from dotfiles.output import hint
 from dotfiles.output import warn
@@ -93,52 +91,6 @@ def composed(profile: Path | None) -> Composed:
     hostname = publishing.configured_hostname()
     composition = document(walked.results, named, began, verb='plan', written_by=publishing.discriminator(hostname))
     return Composed(publishing.rooted(composition, str(Path.home())), tuple(walked.results), named, hostname)
-
-
-@dc.dataclass(frozen=True, slots=True)
-class Published:
-    """A status that reached the remote, under the exact name a builder is told to read."""
-
-    name: str
-    directory: str
-    composition: Composed
-    withheld: tuple[str, ...]
-
-
-def publish(where: transport.Remote, profile: Path | None) -> Published:
-    """Compose, screen and upload this machine's status.
-
-    The gate runs before anything moves, so a refusal leaves nothing on the server.
-    """
-    found = composed(profile)
-    screen = publishing.publishable(found.document, found.hostname)
-    name = publishing.filename(found.machine, dt.datetime.now(dt.UTC), found.hostname)
-    directory = transport.statuses_for(where, found.machine)
-    with tempfile.TemporaryDirectory() as workspace:
-        local = Path(workspace) / name
-        local.write_text(json.dumps(screen.document, indent=2) + '\n')
-        transport.push(where, local, directory)
-    return Published(name, directory, found, tuple(screen.withheld))
-
-
-def on_remote(where: transport.Remote, machine: str) -> tuple[str, ...]:
-    """Every status on a machine's shelf, newest first.
-
-    Here rather than in the command that lists them, because three callers resolve
-    the same set and one of them is `bundle create --against latest`. A second
-    listing written there would be a second place this naming convention is known.
-
-    Mirrors `offline_bundle.on_remote`, which answers the same question about the
-    other shelf. Both return nothing where the shelf has never been created, and
-    both let a transport failure travel — `remote.listed` is where that split is
-    decided and why it is not a boolean.
-    """
-    directory = transport.statuses_for(where, machine)
-    listed = transport.listed(where, directory)
-    if listed is None:
-        return ()
-    named = (name for name in listed if name.startswith(publishing.PREFIX) and name.endswith(publishing.SUFFIX))
-    return tuple(sorted(named, reverse=True))
 
 
 def record(results: Sequence[ResourceResult], machine: str, when: dt.datetime) -> bool:

@@ -413,16 +413,13 @@ def row_in(root: Path, name: str, *categories: str) -> Staged | None:
     return next((row for row in parse(text(root)) if row.name == name and row.category in wanted), None)
 
 
-REBUILD = 'dotfiles bundle download, then dotfiles apply --offline'
+REBUILD = 'dotfiles bundle request, then dotfiles apply --offline'
 """What a machine holding a bundle too old to repair a row can run itself.
 
-Two commands and not three: the apply stages the archive the download leaves in
-the cache, so naming a staging step here sends the reader through a verb the
-sequence does not need.
-
-Building and uploading the newer bundle happens on a machine with a network, and
-naming that here would be an instruction the reader cannot follow where they are
-standing.
+Two commands and not three: the request stages the bundle it receives, so naming
+a staging step here sends the reader through a verb the sequence does not need.
+The build runs where a network is, and the request reaches it through the bundle
+service.
 """
 
 
