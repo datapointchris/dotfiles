@@ -1,0 +1,575 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/datapointchris/dotfiles/schemas/bundle-request-signature-vector.schema.json",
+  "title": "dotfiles bundle request signature vector",
+  "description": "One row of the bundle service signature decision table. A signer passes it when signing `call` as `keyid` with `secret` at `created`, covering `covered`, gives `headers` byte for byte. A verifier passes it when, handed `call` with `received_body` in place of its body where one is given, `headers`, a signers directory holding `signers` and the clock `now`, it accepts the call as `accepts_as` or refuses it for `refuses_with`. Where a call carries a body, the verifier then parses it as a request document and requires its `machine` to be the keyid. The key is the signer file bytes without surrounding ASCII whitespace.",
+  "type": "object",
+  "required": [
+    "name",
+    "secret",
+    "keyid",
+    "created",
+    "covered",
+    "call",
+    "headers",
+    "signers",
+    "now"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "description": "The decision-table row this vector covers.",
+      "type": "string",
+      "minLength": 1
+    },
+    "secret": {
+      "description": "The secret the signer signed with, as its file holds it, whitespace included.",
+      "type": "string"
+    },
+    "keyid": {
+      "description": "The keyid the signer named.",
+      "type": "string"
+    },
+    "created": {
+      "description": "The created parameter the signer wrote, in Unix seconds.",
+      "type": "integer"
+    },
+    "covered": {
+      "description": "The components the signature covers, in order.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "call": {
+      "description": "The call as the signer sent it.",
+      "type": "object",
+      "required": [
+        "method",
+        "path",
+        "body"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "description": "The HTTP method.",
+          "type": "string",
+          "enum": [
+            "GET",
+            "POST"
+          ]
+        },
+        "path": {
+          "description": "The path the call names, without a query.",
+          "type": "string",
+          "pattern": "^/"
+        },
+        "body": {
+          "description": "The body as UTF-8 text, empty where the call sends none.",
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "description": "The headers the signer adds, each named for its header in lower case with underscores.",
+      "type": "object",
+      "required": [
+        "signature_input",
+        "signature"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "content_digest": {
+          "description": "Content-Digest, present on a POST.",
+          "type": "string"
+        },
+        "signature_input": {
+          "description": "Signature-Input.",
+          "type": "string"
+        },
+        "signature": {
+          "description": "Signature.",
+          "type": "string"
+        }
+      }
+    },
+    "received_body": {
+      "description": "The body the verifier is handed in place of the signed one, as a proxy that rewrote it would deliver.",
+      "type": "string"
+    },
+    "signers": {
+      "description": "The verifier's signers directory, each file name a machine and its content that machine's secret.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "now": {
+      "description": "The verifier clock, in Unix seconds.",
+      "type": "integer"
+    },
+    "accepts_as": {
+      "description": "The machine the verifier accepts the call from.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "refuses_with": {
+      "description": "The first check the call fails, in the order the reasons are listed, and the status the service answers.",
+      "type": "object",
+      "required": [
+        "reason",
+        "status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "oneOf": [
+            {
+              "const": "malformed-signature",
+              "description": "Signature-Input or Signature is missing or does not parse, carries other than one signature, names a covered component twice, lacks a keyid string or a created integer, or names an alg other than hmac-sha256."
+            },
+            {
+              "const": "uncovered-component",
+              "description": "The signature leaves out @method or @path, or a POST leaves out content-digest."
+            },
+            {
+              "const": "keyid-not-a-machine-name",
+              "description": "The keyid fails the profile's machine-name pattern, so no signer file is read for it."
+            },
+            {
+              "const": "created-stale",
+              "description": "created is more than 300 s before the verifier clock."
+            },
+            {
+              "const": "created-future",
+              "description": "created is more than 300 s after the verifier clock."
+            },
+            {
+              "const": "unknown-keyid",
+              "description": "No signer file is named for the keyid."
+            },
+            {
+              "const": "secret-too-short",
+              "description": "The keyid's signer file holds under 32 bytes without surrounding whitespace, an empty file included."
+            },
+            {
+              "const": "signature-mismatch",
+              "description": "The signature is not the HMAC of the signature base under the keyid's secret."
+            },
+            {
+              "const": "digest-mismatch",
+              "description": "The body is not the one the signed Content-Digest's sha-256 names."
+            },
+            {
+              "const": "machine-mismatch",
+              "description": "The signature verifies, and the request document in the body names another machine than its keyid."
+            }
+          ]
+        },
+        "status": {
+          "description": "401 where no machine is proven, 403 for a document of another machine.",
+          "enum": [
+            401,
+            403
+          ]
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "accepts_as"
+      ]
+    },
+    {
+      "required": [
+        "refuses_with"
+      ]
+    }
+  ],
+  "examples": [
+    {
+      "name": "a good signature on the request POST",
+      "secret": "example-signer-secret-of-forty-eight-bytes-or-so\n",
+      "keyid": "example-workstation",
+      "created": 1764790000,
+      "covered": [
+        "@method",
+        "@path",
+        "content-digest"
+      ],
+      "call": {
+        "method": "POST",
+        "path": "/api/v1/bundle-requests",
+        "body": "{\"schema_version\":1,\"machine\":\"example-workstation\"}"
+      },
+      "headers": {
+        "content_digest": "sha-256=:ODLu8JdNZ59nxAHnmm3yQ+0hYwJnZRwQiRTEZ3hRSH0=:",
+        "signature_input": "req=(\"@method\" \"@path\" \"content-digest\");created=1764790000;keyid=\"example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:ExByXqB4qp1471m1vzy229gL8c7axreX+OWHc6j4PO4=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "accepts_as": "example-workstation"
+    },
+    {
+      "name": "a good signature on a held poll, signed exactly 300 s before the verifier clock",
+      "secret": "example-signer-secret-of-forty-eight-bytes-or-so\n",
+      "keyid": "example-workstation",
+      "created": 1764789700,
+      "covered": [
+        "@method",
+        "@path"
+      ],
+      "call": {
+        "method": "GET",
+        "path": "/api/v1/bundle-requests/019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+        "body": ""
+      },
+      "headers": {
+        "signature_input": "req=(\"@method\" \"@path\");created=1764789700;keyid=\"example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:ZFfhv8pkswYSzRO4CvvfIuSCQmGC9FxO89RZ81jjytY=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "accepts_as": "example-workstation"
+    },
+    {
+      "name": "a good signature on the confirm, whose empty body still has its digest covered",
+      "secret": "example-signer-secret-of-forty-eight-bytes-or-so\n",
+      "keyid": "example-workstation",
+      "created": 1764790000,
+      "covered": [
+        "@method",
+        "@path",
+        "content-digest"
+      ],
+      "call": {
+        "method": "POST",
+        "path": "/api/v1/bundle-requests/019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17/received",
+        "body": ""
+      },
+      "headers": {
+        "content_digest": "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:",
+        "signature_input": "req=(\"@method\" \"@path\" \"content-digest\");created=1764790000;keyid=\"example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:ZklZGBiCHFkuu/o73TPXKQs/NWBRqAVs34KtktXY7nk=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "accepts_as": "example-workstation"
+    },
+    {
+      "name": "a stale created, 301 s before the verifier clock",
+      "secret": "example-signer-secret-of-forty-eight-bytes-or-so\n",
+      "keyid": "example-workstation",
+      "created": 1764789699,
+      "covered": [
+        "@method",
+        "@path"
+      ],
+      "call": {
+        "method": "GET",
+        "path": "/api/v1/bundle-requests/019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+        "body": ""
+      },
+      "headers": {
+        "signature_input": "req=(\"@method\" \"@path\");created=1764789699;keyid=\"example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:f15dr6FZ1gyrSuAsgDEjsBQ7g7rIM+Uop3ei6bzm2NI=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "refuses_with": {
+        "reason": "created-stale",
+        "status": 401
+      }
+    },
+    {
+      "name": "a created in the future, 301 s after the verifier clock",
+      "secret": "example-signer-secret-of-forty-eight-bytes-or-so\n",
+      "keyid": "example-workstation",
+      "created": 1764790301,
+      "covered": [
+        "@method",
+        "@path"
+      ],
+      "call": {
+        "method": "GET",
+        "path": "/api/v1/bundle-requests/019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+        "body": ""
+      },
+      "headers": {
+        "signature_input": "req=(\"@method\" \"@path\");created=1764790301;keyid=\"example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:/HDknrsaXsNzSmVVtGCz5FoyEOydY+H6ieBct4Y3D5Q=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "refuses_with": {
+        "reason": "created-future",
+        "status": 401
+      }
+    },
+    {
+      "name": "an unknown keyid",
+      "secret": "a-secret-for-a-machine-the-verifier-does-not-list",
+      "keyid": "unlisted-workstation",
+      "created": 1764790000,
+      "covered": [
+        "@method",
+        "@path"
+      ],
+      "call": {
+        "method": "GET",
+        "path": "/api/v1/bundle-requests/019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+        "body": ""
+      },
+      "headers": {
+        "signature_input": "req=(\"@method\" \"@path\");created=1764790000;keyid=\"unlisted-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:Va3jWXX1N6j5TWF0pIMzfhebK5zhOEgIeAZNAbcYIvM=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "refuses_with": {
+        "reason": "unknown-keyid",
+        "status": 401
+      }
+    },
+    {
+      "name": "a keyid that climbs out of the signers directory, signed under the empty key that /dev/null would give",
+      "secret": "",
+      "keyid": "../../../../dev/null",
+      "created": 1764790000,
+      "covered": [
+        "@method",
+        "@path"
+      ],
+      "call": {
+        "method": "GET",
+        "path": "/api/v1/bundle-requests/019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+        "body": ""
+      },
+      "headers": {
+        "signature_input": "req=(\"@method\" \"@path\");created=1764790000;keyid=\"../../../../dev/null\";alg=\"hmac-sha256\"",
+        "signature": "req=:NzxKnxDXttnRhe4pTRIjzClEbPzuHusXYvCD12jHRLg=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "refuses_with": {
+        "reason": "keyid-not-a-machine-name",
+        "status": 401
+      }
+    },
+    {
+      "name": "a keyid holding a slash",
+      "secret": "example-signer-secret-of-forty-eight-bytes-or-so\n",
+      "keyid": "signers/example-workstation",
+      "created": 1764790000,
+      "covered": [
+        "@method",
+        "@path"
+      ],
+      "call": {
+        "method": "GET",
+        "path": "/api/v1/bundle-requests/019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+        "body": ""
+      },
+      "headers": {
+        "signature_input": "req=(\"@method\" \"@path\");created=1764790000;keyid=\"signers/example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:7a7Y1c0ilRSG+DyMRO2frkB8QV3xUNPLVj67WE5YiIc=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "refuses_with": {
+        "reason": "keyid-not-a-machine-name",
+        "status": 401
+      }
+    },
+    {
+      "name": "an empty signer file",
+      "secret": "",
+      "keyid": "example-workstation",
+      "created": 1764790000,
+      "covered": [
+        "@method",
+        "@path"
+      ],
+      "call": {
+        "method": "GET",
+        "path": "/api/v1/bundle-requests/019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+        "body": ""
+      },
+      "headers": {
+        "signature_input": "req=(\"@method\" \"@path\");created=1764790000;keyid=\"example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:XSZ1r9+qn0ZGRNU4EsSyzvw6VaeB/r6SSiS10KPscrM=:"
+      },
+      "signers": {
+        "example-workstation": ""
+      },
+      "now": 1764790000,
+      "refuses_with": {
+        "reason": "secret-too-short",
+        "status": 401
+      }
+    },
+    {
+      "name": "a signer file of 31 bytes",
+      "secret": "thirty-one-bytes-of-signer-text\n",
+      "keyid": "example-workstation",
+      "created": 1764790000,
+      "covered": [
+        "@method",
+        "@path"
+      ],
+      "call": {
+        "method": "GET",
+        "path": "/api/v1/bundle-requests/019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+        "body": ""
+      },
+      "headers": {
+        "signature_input": "req=(\"@method\" \"@path\");created=1764790000;keyid=\"example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:cSMh2uvXDZVoQLJ9rLt4aWqLt6QHoFn9/mGUXHTimdI=:"
+      },
+      "signers": {
+        "example-workstation": "thirty-one-bytes-of-signer-text\n"
+      },
+      "now": 1764790000,
+      "refuses_with": {
+        "reason": "secret-too-short",
+        "status": 401
+      }
+    },
+    {
+      "name": "a body that does not match its digest",
+      "secret": "example-signer-secret-of-forty-eight-bytes-or-so\n",
+      "keyid": "example-workstation",
+      "created": 1764790000,
+      "covered": [
+        "@method",
+        "@path",
+        "content-digest"
+      ],
+      "call": {
+        "method": "POST",
+        "path": "/api/v1/bundle-requests",
+        "body": "{\"schema_version\":1,\"machine\":\"example-workstation\"}"
+      },
+      "headers": {
+        "content_digest": "sha-256=:ODLu8JdNZ59nxAHnmm3yQ+0hYwJnZRwQiRTEZ3hRSH0=:",
+        "signature_input": "req=(\"@method\" \"@path\" \"content-digest\");created=1764790000;keyid=\"example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:ExByXqB4qp1471m1vzy229gL8c7axreX+OWHc6j4PO4=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "received_body": "{\"schema_version\":1,\"machine\":\"example-workstation\",\"entries\":[\"rewritten\"]}",
+      "refuses_with": {
+        "reason": "digest-mismatch",
+        "status": 401
+      }
+    },
+    {
+      "name": "a keyid that differs from the document's machine",
+      "secret": "example-signer-secret-of-forty-eight-bytes-or-so\n",
+      "keyid": "example-workstation",
+      "created": 1764790000,
+      "covered": [
+        "@method",
+        "@path",
+        "content-digest"
+      ],
+      "call": {
+        "method": "POST",
+        "path": "/api/v1/bundle-requests",
+        "body": "{\"schema_version\":1,\"machine\":\"other-workstation\"}"
+      },
+      "headers": {
+        "content_digest": "sha-256=:TcF17qXNEjS4ApgH7HfR1PQG2r20B4jAFdst8bjmW7c=:",
+        "signature_input": "req=(\"@method\" \"@path\" \"content-digest\");created=1764790000;keyid=\"example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:c3M/JMwJe946VOpFczG8Obe+L2kMOESRqPBaq11xukg=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "refuses_with": {
+        "reason": "machine-mismatch",
+        "status": 403
+      }
+    },
+    {
+      "name": "a signature made under another secret",
+      "secret": "another-secret-that-the-verifier-does-not-hold-for-this-box",
+      "keyid": "example-workstation",
+      "created": 1764790000,
+      "covered": [
+        "@method",
+        "@path"
+      ],
+      "call": {
+        "method": "GET",
+        "path": "/api/v1/bundle-requests/019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+        "body": ""
+      },
+      "headers": {
+        "signature_input": "req=(\"@method\" \"@path\");created=1764790000;keyid=\"example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:kjf+foLXhn9b/Pc9SFAFxbUHDukD8TDEHCFPUbLiSFE=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "refuses_with": {
+        "reason": "signature-mismatch",
+        "status": 401
+      }
+    },
+    {
+      "name": "a POST whose signature leaves its digest uncovered",
+      "secret": "example-signer-secret-of-forty-eight-bytes-or-so\n",
+      "keyid": "example-workstation",
+      "created": 1764790000,
+      "covered": [
+        "@method",
+        "@path"
+      ],
+      "call": {
+        "method": "POST",
+        "path": "/api/v1/bundle-requests",
+        "body": "{\"schema_version\":1,\"machine\":\"example-workstation\"}"
+      },
+      "headers": {
+        "content_digest": "sha-256=:ODLu8JdNZ59nxAHnmm3yQ+0hYwJnZRwQiRTEZ3hRSH0=:",
+        "signature_input": "req=(\"@method\" \"@path\");created=1764790000;keyid=\"example-workstation\";alg=\"hmac-sha256\"",
+        "signature": "req=:ZvfWKh+BttJACDhuy/xo3dUfnKvH5+oX1B4hdIE+wpA=:"
+      },
+      "signers": {
+        "example-workstation": "example-signer-secret-of-forty-eight-bytes-or-so\n"
+      },
+      "now": 1764790000,
+      "refuses_with": {
+        "reason": "uncovered-component",
+        "status": 401
+      }
+    }
+  ]
+}

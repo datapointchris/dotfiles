@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/datapointchris/dotfiles/schemas/bundle-record.schema.json",
+  "title": "dotfiles bundle record",
+  "description": "One built bundle archive, as the build that made it measured it: the archive's file name, size and sha256, and under `bundle` the bundle.json the archive carries. The box verifies the archive it downloads against `size` and `sha256`, and refuses one whose `bundle.machine` is not its profile's.",
+  "type": "object",
+  "required": [
+    "name",
+    "size",
+    "sha256",
+    "bundle"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "description": "The archive's file name, which the box saves it under, so it is one filename and never a path.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.tar\\.gz$"
+    },
+    "size": {
+      "description": "The archive's size in bytes.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "sha256": {
+      "description": "The archive's sha256, in lower-case hex.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "bundle": {
+      "$ref": "#/$defs/BundleDescription"
+    }
+  },
+  "$defs": {
+    "BundleDescription": {
+      "description": "bundle.json, which says what the bundle is as against what it carries.",
+      "type": "object",
+      "required": [
+        "version",
+        "created",
+        "machine",
+        "platform",
+        "completeness",
+        "built_from",
+        "built_for",
+        "current",
+        "requested",
+        "left_out",
+        "request",
+        "unstaged"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "description": "The version of bundle.json's format.",
+          "const": 1
+        },
+        "created": {
+          "description": "When the bundle was built, in UTC.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "machine": {
+          "description": "The profile's `machine:` the bundle was built for.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "platform": {
+          "description": "The operating system and CPU the bundle carries binaries for, as `os/arch`.",
+          "type": "string",
+          "pattern": "^[^/]+/[^/]+$"
+        },
+        "completeness": {
+          "oneOf": [
+            {
+              "const": "full",
+              "description": "The bundle carries the whole plan, so an entry absent from its manifest is a gap."
+            },
+            {
+              "const": "sparse",
+              "description": "The bundle was planned against a status or scoped to named entries, so an absent entry may be one `current` names or one `left_out` names."
+            }
+          ]
+        },
+        "built_from": {
+          "description": "The name of the status document the build was planned against, empty where none was.",
+          "type": "string"
+        },
+        "built_for": {
+          "description": "Which box wrote that status, from its `written_by`, so a box sharing the machine name can refuse a sparse bundle measured on another. Empty where no status was read.",
+          "type": "string"
+        },
+        "current": {
+          "description": "Entries the build measured as already current on the box and left out, keyed `category/name`, each with the version it found upstream.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "requested": {
+          "description": "The entry names the build was scoped to. Empty carries the whole plan.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "left_out": {
+          "description": "Plan entries outside `requested`, keyed `section/name`, which nothing measured.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "request": {
+          "description": "The id of the request the bundle answers, empty where no request asked for it.",
+          "type": "string",
+          "pattern": "^$|^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "unstaged": {
+          "description": "Entry names the build could not stage, each with why, such as an asset upstream did not publish.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "name": "dotfiles-offline-v20251203T192712Z-example-workstation-linux-x86_64-sparse.tar.gz",
+      "size": 48213504,
+      "sha256": "9c1185a5c5e9fc54612808977ee8f548b2258d31b3a3c8b1c0e5f0a7d8e6b4c2",
+      "bundle": {
+        "version": 1,
+        "created": "2025-12-03T19:27:12Z",
+        "machine": "example-workstation",
+        "platform": "linux/x86_64",
+        "completeness": "sparse",
+        "built_from": "dotfiles-status-v20251203T192640Z-example-workstation-5d41402a.json",
+        "built_for": "5d41402a",
+        "current": {
+          "binary/fd": "10.2.0"
+        },
+        "requested": [],
+        "left_out": [],
+        "request": "019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+        "unstaged": {}
+      }
+    }
+  ]
+}

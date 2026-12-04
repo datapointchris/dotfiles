@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/datapointchris/dotfiles/schemas/bundle-request-state.schema.json",
+  "title": "dotfiles bundle request state",
+  "description": "What the bundle service answers about one request: its id, the machine that asked, and where the request stands. A state moves one way, queued to building to ready to collected, and any state before collected may end in failed or superseded. `record` and `archive` come with ready, and `error` and `log_tail` with failed.",
+  "type": "object",
+  "required": [
+    "id",
+    "machine",
+    "state"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "description": "The request's id, a UUIDv7 the service mints. The request document carries none.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "machine": {
+      "description": "The profile's `machine:` that signed the request.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "state": {
+      "oneOf": [
+        {
+          "const": "queued",
+          "description": "The service took the request, and no build has started."
+        },
+        {
+          "const": "building",
+          "description": "A build has started, and its bundle is not ready."
+        },
+        {
+          "const": "ready",
+          "description": "The bundle is built and waits to be downloaded."
+        },
+        {
+          "const": "collected",
+          "description": "The box confirmed it verified the archive, and the build's run ended."
+        },
+        {
+          "const": "failed",
+          "description": "No bundle will come of the request. `error` says why."
+        },
+        {
+          "const": "superseded",
+          "description": "A newer request from the same machine took this one's place."
+        }
+      ]
+    },
+    "record": {
+      "$ref": "bundle-record.schema.json"
+    },
+    "archive": {
+      "description": "The path the box downloads the archive from, which is the request's archive call under the service's base path.",
+      "type": "string",
+      "pattern": "^/"
+    },
+    "error": {
+      "description": "Why the request failed, as one line.",
+      "type": "string",
+      "minLength": 1
+    },
+    "log_tail": {
+      "description": "The last lines the build logged, empty where no build ran or none was read.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "ready"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "record",
+          "archive"
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "record"
+              ]
+            },
+            {
+              "required": [
+                "archive"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "failed"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "error",
+          "log_tail"
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "error"
+              ]
+            },
+            {
+              "required": [
+                "log_tail"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "id": "019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+      "machine": "example-workstation",
+      "state": "queued"
+    },
+    {
+      "id": "019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+      "machine": "example-workstation",
+      "state": "building"
+    },
+    {
+      "id": "019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+      "machine": "example-workstation",
+      "state": "ready",
+      "record": {
+        "name": "dotfiles-offline-v20251203T192712Z-example-workstation-linux-x86_64-sparse.tar.gz",
+        "size": 48213504,
+        "sha256": "9c1185a5c5e9fc54612808977ee8f548b2258d31b3a3c8b1c0e5f0a7d8e6b4c2",
+        "bundle": {
+          "version": 1,
+          "created": "2025-12-03T19:27:12Z",
+          "machine": "example-workstation",
+          "platform": "linux/x86_64",
+          "completeness": "sparse",
+          "built_from": "dotfiles-status-v20251203T192640Z-example-workstation-5d41402a.json",
+          "built_for": "5d41402a",
+          "current": {
+            "binary/fd": "10.2.0"
+          },
+          "requested": [],
+          "left_out": [],
+          "request": "019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+          "unstaged": {}
+        }
+      },
+      "archive": "/api/v1/bundle-requests/019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17/archive"
+    },
+    {
+      "id": "019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+      "machine": "example-workstation",
+      "state": "collected"
+    },
+    {
+      "id": "019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+      "machine": "example-workstation",
+      "state": "failed",
+      "error": "ripgrep: the release names no asset for linux/x86_64",
+      "log_tail": [
+        "create-bundle: staging ripgrep 14.1.1",
+        "create-bundle: ripgrep: the release names no asset for linux/x86_64"
+      ]
+    },
+    {
+      "id": "019ae5ae-5980-7c3a-9f1e-2b6d4a8c0e17",
+      "machine": "example-workstation",
+      "state": "superseded"
+    }
+  ]
+}

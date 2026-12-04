@@ -176,9 +176,10 @@ tasks:
       - uv run --all-extras mypy . --install-types --non-interactive
 
   schemas:write:
-    desc: Regenerate schemas/profile.schema.json from the profile's dataclass
+    desc: Regenerate the schemas made by code, the profile's from its dataclass and the signature vectors from the signer
     cmds:
       - uv run python -c "import pathlib; from dotfiles import profile; pathlib.Path('schemas/profile.schema.json').write_text(profile.schema_text())"
+      - uv run python -c "import pathlib; from dotfiles import bundle_request_signature_vectors as vectors; pathlib.Path('schemas/bundle-request-signature-vector.schema.json').write_text(vectors.schema_text())"
 
   # ================================================================
   # DOCUMENTATION
