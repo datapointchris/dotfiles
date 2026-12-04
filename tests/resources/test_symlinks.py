@@ -272,6 +272,21 @@ def test_a_shared_path_renders_as_its_config_names_it_rather_than_as_the_shell_e
     assert (home / '.config/app/app.toml').read_text() == 'repos_registry: "~/repos.json"\n'
 
 
+def test_a_first_apply_fills_a_shared_path_from_the_config_it_is_about_to_link(
+    session: Session, repo: Path, home: Path, no_ambient_answer: Path
+) -> None:
+    """A fresh box has no deployed `config.toml` until this stage links one. Read
+    only from home, the registry was unset, and the whole stage refused on the
+    template, so the config that names the registry never landed either."""
+    declare(repo, APP_TEMPLATE, 'repos_registry: "${REPOS_REGISTRY}"\n')
+    declare(repo, f'configs/common/{symlinks.CONFIG_TARGET}', 'repos_registry = "~/repos.json"\n')
+
+    apply(session)
+
+    assert (home / '.config/app/app.toml').read_text() == 'repos_registry: "~/repos.json"\n'
+    assert (home / symlinks.CONFIG_TARGET).is_file()
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Unlinking: what the generation placed goes, and nothing else
 # ─────────────────────────────────────────────────────────────────────────────
