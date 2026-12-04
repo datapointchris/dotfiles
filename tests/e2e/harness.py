@@ -138,6 +138,8 @@ LOCAL_OVERLAY = '~/.config/dotfiles/local-overlay'
 """Where a box keeps the overlay only it carries, as a profile names it."""
 
 RESTRICTED_CONFIG = """\
+repos_registry = "~/.config/repos.json"
+
 [schedule]
 enabled = false
 
@@ -146,7 +148,11 @@ blocked = [
 {blocked}
 ]
 """.format(blocked='\n'.join(f'  "{host}",' for host in BLOCKED_HOSTS))
-"""The restricted boxes' `dotfiles` config: no timer, and the hosts the network refuses."""
+"""The restricted boxes' `dotfiles` config: the registry, no timer, and the hosts the network refuses.
+
+It replaces base's copy whole, so it restates `repos_registry`. Without it nothing
+sets `REPOS_REGISTRY`, and the symlink stage refuses to render prs's config.
+"""
 
 DESK: dict[str, Any] = {'system_packages': True, 'tool_sets': ['software-development']}
 """A workstation's profile: every system package, and base's development tool set."""
