@@ -19,7 +19,7 @@
 # `--window-name NAME` labels where the worker lands, once, at the open: a
 # window the adapter opens takes NAME, and a worker joining one appends
 # " · NAME". A reviewer leaves the label alone, and nothing renames it after.
-# `coordinator claim SUBJECT` names the calling pane's window SUBJECT-coordinator
+# `coordinator claim SUBJECT` names the calling pane's window SUBJECT
 # and leaves the pane where it stands, with a monitor beside it where it is alone.
 #
 # It execs rather than running the adapter and relaying. The port's meaning is

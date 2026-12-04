@@ -245,7 +245,7 @@ def test_one_predicate_decides_readable_on_both_axes(tmuxctl):
 
 def coordinator_window(build):
     """A coordinator as `coordinator claim` leaves it: alone with its monitor, in a window it claimed."""
-    return build('@1', [[('%1', 'coordinator')], [('%9', 'monitor')]], dedicated=True, name='billing-coordinator')
+    return build('@1', [[('%1', 'coordinator')], [('%9', 'monitor')]], dedicated=True, name='billing')
 
 
 def seated(build, columns, window_id='@2', arrivals=None, capacity=2, opener='%1', **kwargs):
@@ -504,9 +504,9 @@ def test_a_claim_names_the_window_it_stands_in_and_starts_a_monitor_only_where_a
     beside = tmuxctl.claim([shared], '%1', 'billing')
     kept = tmuxctl.claim([alone], '%1', 'billing')
 
-    assert (beside.window, beside.window_name) == ('@1', 'billing-coordinator')
+    assert (beside.window, beside.window_name) == ('@1', 'billing')
     assert beside.monitor == ''
-    assert (kept.window, kept.window_name) == ('@1', 'billing-coordinator')
+    assert (kept.window, kept.window_name) == ('@1', 'billing')
     assert kept.monitor == tmuxctl.MONITOR_COMMAND
 
 
@@ -848,29 +848,20 @@ def test_a_joined_window_is_renamed_and_seated_only_once_the_command_is_running(
 
     verbs = [call[1] for call in calls]
     assert calls[verbs.index('rename-window')][2:] == ['-t', '@2', 'alpha · beta']
-    assert verbs.index('respawn-pane') < verbs.index('rename-window')
+    assert verbs.index('split-window') < verbs.index('rename-window')
 
     arrivals = next(call for call in calls if f'@{tmuxctl.WINDOW_ARRIVALS}' in call)
     assert arrivals[-1] == '%2 %99', 'the pane tmux just made is added to the window it joined'
-    assert verbs.index('respawn-pane') < calls.index(arrivals)
+    assert verbs.index('split-window') < calls.index(arrivals)
 
 
-def test_the_command_reaches_the_pane_as_one_quoted_argument(tmuxctl, build, worker_request, recorded):
-    calls = recorded(tmuxctl.place([coordinator_window(build)], worker_request()), command=('claude', 'read the brief'))
-
-    respawn = next(call for call in calls if 'respawn-pane' in call)
-    assert respawn[-1] == "claude 'read the brief'"
-    assert respawn[respawn.index('-c') + 1] == '/tmp/work'
-
-
-def test_the_command_starts_only_once_the_pane_keeps_its_corpse(tmuxctl, build, worker_request, recorded):
+def test_the_command_reaches_the_pane_as_its_own_arguments_under_the_shell_wrapper(tmuxctl, build, worker_request, recorded):
     calls = recorded(tmuxctl.place([coordinator_window(build)], worker_request()), command=('claude', 'read the brief'))
 
     opened = next(call for call in calls if 'new-window' in call)
-    keep = next(call for call in calls if 'remain-on-exit' in call)
-    respawn = next(call for call in calls if 'respawn-pane' in call)
-    assert opened[-1] == tmuxctl.PLACEHOLDER_COMMAND
-    assert calls.index(keep) < calls.index(respawn)
+    assert opened[-6:] == ['sh', '-c', tmuxctl.SHELL_AFTER_EXIT, 'sh', 'claude', 'read the brief']
+    assert opened[opened.index('-c') + 1] == '/tmp/work'
+    assert not any('remain-on-exit' in call for call in calls)
 
 
 def test_the_pane_is_read_back_and_compared_against_what_was_announced(tmuxctl, build, worker_request, monkeypatch):
@@ -1268,13 +1259,13 @@ def test_a_real_claim_stays_names_and_watches_and_a_second_claim_adds_nothing(tm
     window, monitor = tmuxctl.perform_claim(tmuxctl.claim(tmuxctl.read_workspace(), caller, 'billing', 'sleep 300'))
     home = next(found for found in tmuxctl.read_workspace() if found.holds(caller))
     assert home.window_id == window == before
-    assert home.name == 'billing-coordinator'
+    assert home.name == 'billing'
     assert home.dedicated
     assert {pane.pane_id: pane.role for pane in home.panes} == {caller: tmuxctl.Role.COORDINATOR, monitor: tmuxctl.Role.MONITOR}
 
     tmuxctl.perform_claim(tmuxctl.claim(tmuxctl.read_workspace(), caller, 'invoices', 'sleep 300'))
     again = next(found for found in tmuxctl.read_workspace() if found.holds(caller))
-    assert again.name == 'invoices-coordinator'
+    assert again.name == 'invoices'
     assert len(again.panes) == 2, 'a second claim started a second monitor'
 
     worker = dispatch(tmuxctl.Role.WORKER, 'alpha')
@@ -1326,10 +1317,10 @@ def test_the_command_functions_run_end_to_end_against_a_real_server(tmuxctl, ser
     # No monitor binary: the degraded path still gives the coordinator its window.
     claimed = parser.parse_args(['coordinator', 'claim', 'billing', '--monitor', 'nosuchmonitor-xyz'])
     assert tmuxctl.COORDINATOR_VERBS['claim'](claimed) == 0
-    assert capsys.readouterr().out.strip() == 'billing-coordinator'
+    assert capsys.readouterr().out.strip() == 'billing'
     home = next(found for found in tmuxctl.read_workspace() if found.holds(caller))
     assert home.dedicated
-    assert home.name == 'billing-coordinator'
+    assert home.name == 'billing'
 
 
 @needs_tmux
@@ -1481,7 +1472,8 @@ def test_status_tells_running_from_dead_from_gone(tmuxctl, server):
         if state is tmuxctl.PaneState.DEAD:
             break
         time.sleep(0.1)
-    assert (state, code) == (tmuxctl.PaneState.DEAD, 3), 'remain-on-exit did not keep the corpse or its status'
+    assert (state, code) == (tmuxctl.PaneState.DEAD, 3), 'the wrapper did not record the exit status'
+    assert server.run('display-message', '-p', '-t', doomed.pane, '#{pane_dead}') == '0', 'the pane did not fall back to a shell'
 
     # A pane that was never there is an answer, not a refusal, and it is read
     # without a traceback -- `display-message` exits 0 for one, so the size read
@@ -1490,29 +1482,11 @@ def test_status_tells_running_from_dead_from_gone(tmuxctl, server):
     assert tmuxctl.pane_size('%9999') == (0, 0)
 
 
-@needs_tmux
-def test_a_pane_is_not_dead_until_its_exit_status_can_be_read(tmuxctl, server):
-    # tmux before 3.7 sets `pane_dead` when the pane's terminal closes, and records
-    # the status only when it reaps the command. A read between the two saw a dead
-    # pane with nothing to report. This command holds that gap open for a second by
-    # closing its terminal and then outliving it. It ignores SIGHUP because tmux
-    # hangs up a command once it has closed that terminal's other end.
-    request = tmuxctl.Request(role=tmuxctl.Role.WORKER, caller=tmuxctl.caller_pane())
-    lingering = ('bash', '-c', 'trap "" HUP; exec </dev/null >/dev/null 2>&1; sleep 1; exit 3')
-    landed = tmuxctl.execute(tmuxctl.place(tmuxctl.read_workspace(), request), lingering, '')
-    for _ in range(60):
-        state, code = tmuxctl.pane_state(landed.pane)
-        if state is not tmuxctl.PaneState.RUNNING:
-            break
-        time.sleep(0.1)
-    assert (state, code) == (tmuxctl.PaneState.DEAD, 3)
-
-
 def test_a_live_sibling_is_not_read_in_place_of_the_pane_asked_about(tmuxctl, monkeypatch):
     # `list-panes` answers for a whole window, so the row has to be found by id. A
     # caller's own healthy pane sits in the same answer as the dead one being asked
     # about, and reading the first row would report whichever tmux listed first.
-    monkeypatch.setattr(tmuxctl, 'tmux_read', lambda *_args: '%0\t0\t\t\t4242\n%1\t1\t127\t\t4242\n')
+    monkeypatch.setattr(tmuxctl, 'tmux_read', lambda *_args: '%0\t0\t\t\t4242\t\n%1\t1\t127\t\t4242\t\n')
 
     assert tmuxctl.pane_state('%1') == (tmuxctl.PaneState.DEAD, 127)
     assert tmuxctl.pane_state('%0') == (tmuxctl.PaneState.RUNNING, None)
@@ -1521,7 +1495,7 @@ def test_a_live_sibling_is_not_read_in_place_of_the_pane_asked_about(tmuxctl, mo
 def test_a_pane_killed_by_a_signal_is_dead_with_no_exit_status(tmuxctl, monkeypatch):
     # A signal leaves no exit status to report, and not having one is not a reason
     # to call a dead pane healthy. tmux prints the signal by number on Linux.
-    monkeypatch.setattr(tmuxctl, 'tmux_read', lambda *_args: '%1\t1\t\t1\t4242\n')
+    monkeypatch.setattr(tmuxctl, 'tmux_read', lambda *_args: '%1\t1\t\t1\t4242\t\n')
 
     assert tmuxctl.pane_state('%1') == (tmuxctl.PaneState.DEAD, None)
 
@@ -1530,7 +1504,7 @@ def test_a_pane_tmux_has_not_reaped_is_still_running(tmuxctl, monkeypatch):
     # What tmux before 3.7 prints between closing a pane's terminal and reaping its
     # command. The live test reproduces it only on such a tmux, so this pins the
     # reading on every machine.
-    monkeypatch.setattr(tmuxctl, 'tmux_read', lambda *_args: '%1\t1\t\t\t4242\n')
+    monkeypatch.setattr(tmuxctl, 'tmux_read', lambda *_args: '%1\t1\t\t\t4242\t\n')
     monkeypatch.setattr(tmuxctl.os, 'kill', lambda *_args: None)
 
     assert tmuxctl.pane_state('%1') == (tmuxctl.PaneState.RUNNING, None)
@@ -1541,7 +1515,7 @@ def test_a_pane_tmux_has_not_reaped_sends_the_server_the_sigchld_it_may_have_los
     # exits while the pane's utmp record is removed, and then reaps it only when
     # another of its children exits. A caller polling a launch would wait forever.
     sent = []
-    monkeypatch.setattr(tmuxctl, 'tmux_read', lambda *_args: '%1\t1\t\t\t4242\n')
+    monkeypatch.setattr(tmuxctl, 'tmux_read', lambda *_args: '%1\t1\t\t\t4242\t\n')
     monkeypatch.setattr(tmuxctl.os, 'kill', lambda pid, sig: sent.append((pid, sig)))
 
     tmuxctl.pane_state('%1')
@@ -1551,7 +1525,7 @@ def test_a_pane_tmux_has_not_reaped_sends_the_server_the_sigchld_it_may_have_los
 
 def test_a_pane_with_a_status_sends_the_server_nothing(tmuxctl, monkeypatch):
     sent = []
-    monkeypatch.setattr(tmuxctl, 'tmux_read', lambda *_args: '%0\t0\t\t\t4242\n%1\t1\t3\t\t4242\n')
+    monkeypatch.setattr(tmuxctl, 'tmux_read', lambda *_args: '%0\t0\t\t\t4242\t\n%1\t1\t3\t\t4242\t\n')
     monkeypatch.setattr(tmuxctl.os, 'kill', lambda pid, sig: sent.append((pid, sig)))
 
     tmuxctl.pane_state('%0')

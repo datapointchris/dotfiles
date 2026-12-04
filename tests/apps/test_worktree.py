@@ -344,9 +344,9 @@ exists: nothing is reported as running until the pane has really started somethi
 is the ordering the poll in `await_registration` is written against. A stub that reported
 the session immediately would pass whatever the poll did.
 
-`$$` is its own pid, and it is the pid tmux reports for the pane because a pane command
-is exec'd through `sh -c` rather than forked. Writing it here is what makes the registry's
-`pid` field agree with `#{pane_pid}`, which is the machine this test rig has to reproduce.
+`$$` is its own pid. The multiplexer runs it as the direct child of the pane's process, a
+shell that outlives it, so the registry's `pid` field is a child of `#{pane_pid}`. That is
+the machine this test rig has to reproduce.
 """
 
 REGISTRY_STUB = r"""
@@ -2060,8 +2060,8 @@ class TestSpawnRegistration:
         assert 'could not start' in plain(result.stderr)
 
     def test_a_dead_pane_is_not_left_standing_in_the_window(self, fleet, spawn, bin_dir, rig, tmp_path):
-        """`remain-on-exit` keeps the corpse so its status can be read; nothing else would
-        remove it afterwards, and a window collecting dead panes is worse than a timeout."""
+        """A failed launch leaves a shell in its pane once its status is read. Nothing else
+        would remove it, and a window collecting them is worse than a timeout."""
         stub_failing_claude(bin_dir, 17, 'could not start')
 
         spawn(fleet['primary'], 'alpha', '--brief', str(brief_at(tmp_path / 'b.md')), '--timeout', '20')

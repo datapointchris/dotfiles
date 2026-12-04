@@ -12,7 +12,7 @@
     tmuxctl pane release                  drop the marks this tool wrote
     tmuxctl pane focus %89                show that pane on this client
     tmuxctl pane paste ph3 < answer.txt   type the text into ph3 as one paste, then Enter
-    tmuxctl coordinator claim billing     name this pane's window billing-coordinator
+    tmuxctl coordinator claim billing     name this pane's window billing
 
 This is the tmux adapter for the port `muxctl` routes to. Callers name `muxctl`
 and speak the port's verbs; `muxctl` resolves the multiplexer from the
@@ -139,18 +139,47 @@ is what makes a recorded id safe to compare.
 WINDOW_MARKS = (WINDOW_ROLE, WINDOW_OPENER, WINDOW_CAPACITY, WINDOW_ARRIVALS)
 """Every per-window mark, in the order `WINDOW_FIELDS` reads them and `release` clears them."""
 
+EXIT_STATUS = 'place_exit_status'
+"""How a placed command exited, as the status its shell saw.
+
+`SHELL_AFTER_EXIT` writes it as the command exits, and `pane_state` reads it.
+It is a fact about the pane rather than a placement, so `release` leaves it.
+"""
+
+SHELL_AFTER_EXIT = f'trap : INT; "$@"; status=$?; tmux set-option -p -t "$TMUX_PANE" @{EXIT_STATUS} "$status"; exec "${{SHELL:-sh}}"'
+"""What `sh -c` runs around a placed command, so the pane turns into a shell once it exits.
+
+A person who quits a program in a pane they opened lands in a shell. A pane
+whose only process is the program closes with it instead, or stays dead under
+`remain-on-exit`. So the command runs as this shell's child, with its argv as
+`"$@"`, and nothing in it is quoted twice.
+
+- The exit status goes on the pane as `@place_exit_status`. That is how
+  `pane_state` tells a finished command from the shell that replaced it.
+- `exec` makes the user's shell the pane's process, so exiting it closes the
+  pane as it would close one opened by hand.
+- `trap : INT` keeps the wrapper alive when Ctrl-C kills the command. A handler
+  rather than an ignore, because an ignored signal stays ignored in the child.
+
+What the command printed stays on screen above the new prompt, so a launch that
+failed still shows its error to `pane read`.
+"""
+
+
+def returning_to_shell(command: Sequence[str]) -> list[str]:
+    """The argv that runs `command` and then leaves the user's shell in its pane.
+
+    tmux execs a command given as several arguments directly, without a shell
+    parsing it, so `command` reaches `"$@"` exactly as the caller split it.
+    """
+    return ['sh', '-c', SHELL_AFTER_EXIT, 'sh', *command]
+
+
 MONITOR_COMMAND = 'abtop'
 """What goes beside a coordinator in the window it claims.
 
 A machine without it gets the window anyway and is told so. Losing a dashboard is
 not a reason to leave a coordinator sharing a window with its work.
-"""
-
-COORDINATOR_SUFFIX = '-coordinator'
-"""What a claimed window's name adds to its subject, so `billing` becomes `billing-coordinator`.
-
-It is what tells the coordinator apart while cycling through windows, beside the
-monitor next to it.
 """
 
 PER_WINDOW = 2
@@ -160,9 +189,6 @@ Two at most fit readably beside each other on a narrow client, and a third pair
 is a window of its own rather than a column too thin to follow. The readability
 ceiling still applies on top: a client that holds one readable column seats one.
 """
-
-PLACEHOLDER_COMMAND = 'tail -f /dev/null'
-"""What a pane runs until it holds `remain-on-exit`. It cannot exit on its own."""
 
 ENTER_DELAY = 0.5
 """Seconds between a paste and the Enter that submits it.
@@ -827,7 +853,7 @@ def claim(windows: Sequence[Window], caller: str, subject: str, monitor: str = M
     return Claim(
         pane=caller,
         window=window.window_id,
-        window_name=f'{subject}{COORDINATOR_SUFFIX}',
+        window_name=subject,
         monitor=monitor if wanted and not cramped else '',
         width=width,
         readable=readable(width, window.height),
@@ -935,11 +961,11 @@ def tmux_read(*args: str) -> str | None:
 class PaneState(StrEnum):
     """What the port says about a pane, and why DEAD and GONE stay apart.
 
-    They are the same event seen with and without a corpse. A pane this tool
-    opened carries `remain-on-exit`, so a command that failed to start leaves its
-    exit status to be read. One somebody closed by hand has nothing left to
-    say, and a caller waiting on a launch needs to tell "it failed, here is
-    why" from "it is not there".
+    DEAD means the command placed in the pane has exited. The pane lives on as
+    a shell, with the exit status `SHELL_AFTER_EXIT` recorded on it, so a
+    command that failed to start leaves its status to be read. A pane somebody
+    closed by hand has nothing left to say, and a caller waiting on a launch
+    needs to tell "it failed, here is why" from "it is not there".
     """
 
     RUNNING = 'running'
@@ -948,7 +974,11 @@ class PaneState(StrEnum):
 
 
 def pane_state(pane_id: str) -> tuple[PaneState, int | None]:
-    """Whether a pane is running, dead with a status to read, or gone.
+    """Whether a pane's command is running, has exited with a status to read, or the pane is gone.
+
+    A recorded `@place_exit_status` answers first, because the shell that
+    replaced the command is running while the command is not. The rest reads a
+    pane this tool did not wrap, such as one kept by `remain-on-exit`.
 
     `display-message` cannot answer this: it exits 0 and prints an empty line for
     a pane that no longer exists, so a check built on it reads every dead pane as
@@ -972,14 +1002,16 @@ def pane_state(pane_id: str) -> tuple[PaneState, int | None]:
     SIGCHLD after removing the record, and `nudge_reaper` sends the same one from
     here, so the next read has the status.
     """
-    fields = '#{pane_id}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{pid}'
+    fields = f'#{{pane_id}}\t#{{pane_dead}}\t#{{pane_dead_status}}\t#{{pane_dead_signal}}\t#{{pid}}\t#{{@{EXIT_STATUS}}}'
     listed = tmux_read('list-panes', '-t', pane_id, '-F', fields)
     if listed is None:
         return PaneState.GONE, None
     for row in listed.splitlines():
-        found, dead, status, killed_by, server = row.split('\t')
+        found, dead, status, killed_by, server, exited = row.split('\t')
         if found != pane_id:
             continue
+        if exited:
+            return PaneState.DEAD, int(exited) if exited.isdigit() else None
         if dead != '1':
             return PaneState.RUNNING, None
         if not (status or killed_by):
@@ -1021,10 +1053,10 @@ def pane_size(pane_id: str) -> tuple[int, int]:
 def pane_process(pane_id: str) -> int | None:
     """The pid of the process tmux started in the pane, where it can be read.
 
-    For a pane this tool made, that is the command itself: tmux runs a pane
-    command through `sh -c`, and a simple command is exec'd rather than forked,
-    so the pid survives the shell. For a pane somebody typed into, it is the
-    shell and whatever they started is its child.
+    For a pane this tool made, that is the `SHELL_AFTER_EXIT` wrapper, and the
+    command is its child. The pid holds for the pane's life, because the wrapper
+    execs the user's shell in its own place. For a pane somebody typed into, it
+    is their shell, and whatever they started is its child.
     """
     found = tmux_read('display-message', '-p', '-t', pane_id, '#{pane_pid}')
     process = (found or '').strip()
@@ -1242,7 +1274,7 @@ def perform_claim(decided: Claim) -> tuple[str, str]:
         return window, ''
     try:
         split = ('split-window', '-d', '-h', '-l', str(MIN_COLUMNS), '-P', '-F', '#{pane_id}')
-        made = tmux(*split, '-t', decided.pane, decided.monitor).strip()
+        made = tmux(*split, '-t', decided.pane, *returning_to_shell(['sh', '-c', decided.monitor])).strip()
     except TmuxFailed as failed:
         err(f'the coordinator has its window, and the monitor did not start beside it: {failed}')
         return window, ''
@@ -1343,9 +1375,7 @@ def execute(placement: Placement, command: Sequence[str], cwd: str, handle: str 
     refused.
     """
     run = ['-c', cwd] if cwd else []
-    # A command opens on the placeholder and is respawned into once `remain-on-exit`
-    # holds, so a command that dies at once still leaves its corpse and exit status.
-    opening = [PLACEHOLDER_COMMAND] if command else []
+    opening = returning_to_shell(command) if command else []
 
     if placement.opens_window:
         after = ['-a', '-t', placement.near] if placement.near else []
@@ -1359,17 +1389,6 @@ def execute(placement: Placement, command: Sequence[str], cwd: str, handle: str 
         made = tmux('split-window', '-d', *axis, *size, '-P', '-F', '#{pane_id}', '-t', placement.target, *run, *opening).strip()
 
     mark(made, placement.role, placement.pair, handle)
-
-    # What makes a failed launch diagnosable. Without it a command that cannot
-    # start destroys its pane in milliseconds, leaving no error text, no exit
-    # status and no pane, so the caller waiting on the launch is told nothing.
-    try:
-        tmux('set-option', '-p', '-t', made, 'remain-on-exit', 'on')
-        if command:
-            tmux('respawn-pane', '-k', '-t', made, *run, shlex.join(command))
-    except TmuxFailed:
-        tmux_soft('kill-pane', '-t', made)
-        raise
 
     # Soft, because a working agent is not worth losing over its window's label.
     joined = not placement.opens_window
@@ -1779,7 +1798,7 @@ EXAMPLES = """examples:
   tmuxctl pane close ph3                     kill ph3 and its marks; a pane already gone is a success
   tmuxctl pane current                       the pane this runs in: its handle, or its %id
   tmuxctl pane release ph3                   stop treating ph3 as a pane this tool placed
-  tmuxctl coordinator claim billing          make this pane the coordinator, in billing-coordinator
+  tmuxctl coordinator claim billing          make this pane the coordinator, in a window named billing
 
 Anywhere a pane is named, its handle or its %id will do. A handle is yours to
 choose and it rides the pane through every move -- break it out, join it back,
@@ -1949,8 +1968,8 @@ def add_coordinator_verbs(coordinator: argparse.ArgumentParser) -> None:
         'claim',
         help='make this pane the coordinator, naming the window it stands in',
         description=(
-            f'Make the calling pane the coordinator for SUBJECT. The pane stays where it stands. Its window is named '
-            f'SUBJECT{COORDINATOR_SUFFIX} and marked so no worker is ever placed in it, and a pane alone there gets a '
+            'Make the calling pane the coordinator for SUBJECT. The pane stays where it stands. Its window is named '
+            'SUBJECT and marked so no worker is ever placed in it, and a pane alone there gets a '
             'monitor beside it. Claiming again renames the window and starts no second monitor. `pane release` clears '
             'what this marks.'
         ),

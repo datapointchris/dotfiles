@@ -1632,7 +1632,10 @@ def session_in_pane(sessions: Sequence[Session], pane: str, pane_pid: int | None
 
     The pid separates them wherever tmux will give one up, and it is compared rather than
     used as a tiebreak — a claimant that registers before the real session would otherwise
-    be answered with, and the caller's next act is to send that name an instruction.
+    be answered with, and the caller's next act is to send that name an instruction. The
+    multiplexer starts `claude` under a shell that outlives it, so the session is the pane's
+    process or that process's direct child. A `claude` started from inside another session
+    is a grandchild at the nearest, so neither test admits it.
 
     Where `pane_pid` could not be read the pane alone decides, which is the fallback and
     not the rule. It is reached when tmux will not report a pid for the pane, which almost
@@ -1642,7 +1645,15 @@ def session_in_pane(sessions: Sequence[Session], pane: str, pane_pid: int | None
     for session in claimants(sessions, pane):
         if pane_pid is None or session.pid == pane_pid:
             return session.name
+        if session.pid is not None and parent_of(session.pid) == pane_pid:
+            return session.name
     return None
+
+
+def parent_of(pid: int) -> int | None:
+    """A process's parent, or None where `ps` cannot read one."""
+    listed = run(['ps', '-o', 'ppid=', '-p', str(pid)]).stdout.strip()
+    return int(listed) if listed.isdigit() else None
 
 
 def await_registration(pane: str, timeout: float) -> Arrival:
@@ -1653,8 +1664,8 @@ def await_registration(pane: str, timeout: float) -> Arrival:
 
     The pane is watched alongside, because a launch that failed to start leaves no
     session to wait for — and without this the whole timeout is spent to report nothing
-    but that the timeout elapsed. The corpse is read for its exit status and then killed,
-    since `remain-on-exit` would otherwise leave a dead pane in the window forever.
+    but that the timeout elapsed. The pane is read for its exit status and output and then
+    closed, since what is left in it is a shell that nothing will use.
 
     The command echo is off for the loop. It is one `claude-sessions` per second, and a
     reader watching for a name does not need sixty copies of the same line.
@@ -1689,9 +1700,8 @@ def await_registration(pane: str, timeout: float) -> Arrival:
             if state is Pane.RUNNING:
                 continue
             output = last_words(pane) if state is Pane.DEAD else ''
-            # Closed rather than left standing. A dead pane holds its corpse open so
-            # its exit status can be read, and once it has been the pane is a hole in
-            # the layout that nothing else will collect.
+            # Closed rather than left standing. The failed command's pane holds a
+            # shell once it exits, and nothing else will collect it.
             ctl('pane', 'close', pane)
             return Arrival(Registration.PANE_DIED, status=report.get('exit_code'), output=output)
     finally:
