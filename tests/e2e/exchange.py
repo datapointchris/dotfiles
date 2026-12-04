@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 import yaml
+from harness import DESK
 from harness import DOCKER_DIR
 from harness import Environment
 from harness import Machine
@@ -50,15 +51,17 @@ BUILDER = Environment(
     user='testuser',
     home='/home/testuser',
     machine='wsl-work-workstation',
+    profile={'platform': 'wsl', **DESK},
     build_image=('bash', str(DOCKER_DIR / 'build-base.sh')),
 )
 """The machine with a network, building for the machine without one.
 
-Its machine is the *target's*, because that is what a bundle is built against —
-the builder never installs anything and its own coordinates are never consulted.
-Not firewalled, and that is the whole point of it: `bundle create` resolves every
-upstream version and downloads every asset, which is what the offline box cannot
-do for itself.
+Its machine and profile are the *target's*, without the local overlay, because a
+bundle is built against what the request names. The same profile lets the builder
+play the box's half against its own service, which `test_exchange.py` does in
+minutes. Not firewalled, and that is the whole point of it: `bundle create`
+resolves every upstream version and downloads every asset, which is what the
+offline box cannot do for itself.
 """
 
 REPO_CLI = 'cd "$HOME/dotfiles" && uv run dotfiles'

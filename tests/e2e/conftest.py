@@ -360,6 +360,7 @@ def builder(request: pytest.FixtureRequest) -> Iterator[Machine]:
         exchange.serve_bundle_requests(subject)
         # Its own service by the name the peer uses, so one config serves both
         # machines rather than the builder getting a special case.
+        declare_box(subject)
         exchange.trust(subject, subject, cli=exchange.REPO_CLI)
         exchange.declare_service(subject, subject)
         yield subject
