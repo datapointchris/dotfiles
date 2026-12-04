@@ -24,19 +24,36 @@ MACHINE = 'example-workstation'
 SECRET = 'example-signer-secret-of-forty-eight-bytes-or-so\n'
 """A trailing newline, as `openssl rand -base64 48 > file` leaves one, which the key leaves out."""
 
-REQUEST_BODY = json.dumps({'schema_version': 1, 'machine': MACHINE}, separators=(',', ':')).encode()
+SKEW = bundle_service.CREATED_SKEW_SECONDS
+SHORTEST = bundle_service.MINIMUM_SECRET_BYTES
+ANOTHER_SECRET = 'another-secret-that-the-verifier-does-not-hold-for-this-box'
+SHORT_SECRET = ('signer-text-' * 3)[: SHORTEST - 1] + '\n'
+UNLISTED_SECRET = 'a-secret-for-a-machine-the-verifier-does-not-list'
+
+
+def body(**document: Any) -> bytes:
+    return json.dumps({'schema_version': 1, 'machine': MACHINE} | document, separators=(',', ':')).encode()
+
+
+REQUEST_BODY = body()
+REWRITTEN_BODY = body(entries=['rewritten'])
+OTHER_MACHINE_BODY = body(machine='other-workstation')
 
 REFUSAL_MEANINGS: Mapping[CallRefusal, str] = {
     CallRefusal.MALFORMED_SIGNATURE: (
         'Signature-Input or Signature is missing or does not parse, carries other than one signature, names a covered component '
-        'twice, lacks a keyid string or a created integer, or names an alg other than hmac-sha256.'
+        'twice, lacks a keyid string or a created integer, or names an alg other than hmac-sha256. Also a signature that '
+        'covers a derived component other than @method and @path, covers a header the call does not carry, or covers a value '
+        'that is not ASCII.'
     ),
     CallRefusal.UNCOVERED_COMPONENT: 'The signature leaves out @method or @path, or a POST leaves out content-digest.',
     CallRefusal.KEYID_NOT_A_MACHINE_NAME: "The keyid fails the profile's machine-name pattern, so no signer file is read for it.",
-    CallRefusal.CREATED_STALE: 'created is more than 300 s before the verifier clock.',
-    CallRefusal.CREATED_FUTURE: 'created is more than 300 s after the verifier clock.',
+    CallRefusal.CREATED_STALE: f'created is more than {SKEW} s before the verifier clock.',
+    CallRefusal.CREATED_FUTURE: f'created is more than {SKEW} s after the verifier clock.',
     CallRefusal.UNKNOWN_KEYID: 'No signer file is named for the keyid.',
-    CallRefusal.SECRET_TOO_SHORT: "The keyid's signer file holds under 32 bytes without surrounding whitespace, an empty file included.",
+    CallRefusal.SECRET_TOO_SHORT: (
+        f"The keyid's signer file holds under {SHORTEST} bytes without surrounding whitespace, an empty file included."
+    ),
     CallRefusal.SIGNATURE_MISMATCH: "The signature is not the HMAC of the signature base under the keyid's secret.",
     CallRefusal.DIGEST_MISMATCH: "The body is not the one the signed Content-Digest's sha-256 names.",
     CallRefusal.MACHINE_MISMATCH: 'The signature verifies, and the request document in the body names another machine than its keyid.',
@@ -56,24 +73,26 @@ class Row:
     covered: tuple[str, ...] | None = None
     received_body: bytes | None = None
     refusal: CallRefusal | None = None
+    also_fails: CallRefusal | None = None
+    """A later check the call fails too, which `refusal` has to win over, so the row pins the verifier's order."""
 
 
 POST_REQUEST = Call('POST', BASE, REQUEST_BODY)
 HELD_POLL = Call('GET', f'{BASE}/{REQUEST_ID}')
+UNCOVERED_DIGEST = (bundle_service.METHOD, bundle_service.PATH)
 
 ROWS = (
     Row('a good signature on the request POST', POST_REQUEST),
-    Row('a good signature on a held poll, signed exactly 300 s before the verifier clock', HELD_POLL, created=NOW - 300),
+    Row(f'a good signature on a held poll, signed exactly {SKEW} s before the verifier clock', HELD_POLL, created=NOW - SKEW),
     Row('a good signature on the confirm, whose empty body still has its digest covered', Call('POST', f'{BASE}/{REQUEST_ID}/received')),
-    Row('a stale created, 301 s before the verifier clock', HELD_POLL, created=NOW - 301, refusal=CallRefusal.CREATED_STALE),
-    Row('a created in the future, 301 s after the verifier clock', HELD_POLL, created=NOW + 301, refusal=CallRefusal.CREATED_FUTURE),
+    Row(f'a stale created, {SKEW + 1} s before the verifier clock', HELD_POLL, created=NOW - SKEW - 1, refusal=CallRefusal.CREATED_STALE),
     Row(
-        'an unknown keyid',
+        f'a created in the future, {SKEW + 1} s after the verifier clock',
         HELD_POLL,
-        keyid='unlisted-workstation',
-        secret='a-secret-for-a-machine-the-verifier-does-not-list',
-        refusal=CallRefusal.UNKNOWN_KEYID,
+        created=NOW + SKEW + 1,
+        refusal=CallRefusal.CREATED_FUTURE,
     ),
+    Row('an unknown keyid', HELD_POLL, keyid='unlisted-workstation', secret=UNLISTED_SECRET, refusal=CallRefusal.UNKNOWN_KEYID),
     Row(
         'a keyid that climbs out of the signers directory, signed under the empty key that /dev/null would give',
         HELD_POLL,
@@ -89,34 +108,77 @@ ROWS = (
     ),
     Row('an empty signer file', HELD_POLL, secret='', signers={MACHINE: ''}, refusal=CallRefusal.SECRET_TOO_SHORT),
     Row(
-        'a signer file of 31 bytes',
+        f'a signer file of {SHORTEST - 1} bytes',
         HELD_POLL,
-        secret='thirty-one-bytes-of-signer-text\n',
-        signers={MACHINE: 'thirty-one-bytes-of-signer-text\n'},
+        secret=SHORT_SECRET,
+        signers={MACHINE: SHORT_SECRET},
         refusal=CallRefusal.SECRET_TOO_SHORT,
     ),
-    Row(
-        'a body that does not match its digest',
-        POST_REQUEST,
-        received_body=json.dumps({'schema_version': 1, 'machine': MACHINE, 'entries': ['rewritten']}, separators=(',', ':')).encode(),
-        refusal=CallRefusal.DIGEST_MISMATCH,
-    ),
-    Row(
-        "a keyid that differs from the document's machine",
-        Call('POST', BASE, json.dumps({'schema_version': 1, 'machine': 'other-workstation'}, separators=(',', ':')).encode()),
-        refusal=CallRefusal.MACHINE_MISMATCH,
-    ),
-    Row(
-        'a signature made under another secret',
-        HELD_POLL,
-        secret='another-secret-that-the-verifier-does-not-hold-for-this-box',
-        refusal=CallRefusal.SIGNATURE_MISMATCH,
-    ),
+    Row('a body that does not match its digest', POST_REQUEST, received_body=REWRITTEN_BODY, refusal=CallRefusal.DIGEST_MISMATCH),
+    Row("a keyid that differs from the document's machine", Call('POST', BASE, OTHER_MACHINE_BODY), refusal=CallRefusal.MACHINE_MISMATCH),
+    Row('a signature made under another secret', HELD_POLL, secret=ANOTHER_SECRET, refusal=CallRefusal.SIGNATURE_MISMATCH),
     Row(
         'a POST whose signature leaves its digest uncovered',
         POST_REQUEST,
-        covered=(bundle_service.METHOD, bundle_service.PATH),
+        covered=UNCOVERED_DIGEST,
         refusal=CallRefusal.UNCOVERED_COMPONENT,
+    ),
+    Row(
+        'a POST that leaves its digest uncovered, from a keyid holding a slash',
+        POST_REQUEST,
+        keyid=f'signers/{MACHINE}',
+        covered=UNCOVERED_DIGEST,
+        refusal=CallRefusal.UNCOVERED_COMPONENT,
+        also_fails=CallRefusal.KEYID_NOT_A_MACHINE_NAME,
+    ),
+    Row(
+        f'a keyid holding a slash, signed {SKEW + 1} s before the verifier clock',
+        HELD_POLL,
+        keyid=f'signers/{MACHINE}',
+        created=NOW - SKEW - 1,
+        refusal=CallRefusal.KEYID_NOT_A_MACHINE_NAME,
+        also_fails=CallRefusal.CREATED_STALE,
+    ),
+    Row(
+        'a stale created from an unknown keyid',
+        HELD_POLL,
+        keyid='unlisted-workstation',
+        secret=UNLISTED_SECRET,
+        created=NOW - SKEW - 1,
+        refusal=CallRefusal.CREATED_STALE,
+        also_fails=CallRefusal.UNKNOWN_KEYID,
+    ),
+    Row(
+        'a stale created on an empty signer file',
+        HELD_POLL,
+        secret='',
+        signers={MACHINE: ''},
+        created=NOW - SKEW - 1,
+        refusal=CallRefusal.CREATED_STALE,
+        also_fails=CallRefusal.SECRET_TOO_SHORT,
+    ),
+    Row(
+        'an empty signer file, and a signature made under another secret',
+        HELD_POLL,
+        secret=ANOTHER_SECRET,
+        signers={MACHINE: ''},
+        refusal=CallRefusal.SECRET_TOO_SHORT,
+        also_fails=CallRefusal.SIGNATURE_MISMATCH,
+    ),
+    Row(
+        'a signature made under another secret, on a body that does not match its digest',
+        POST_REQUEST,
+        secret=ANOTHER_SECRET,
+        received_body=REWRITTEN_BODY,
+        refusal=CallRefusal.SIGNATURE_MISMATCH,
+        also_fails=CallRefusal.DIGEST_MISMATCH,
+    ),
+    Row(
+        'a body that does not match its digest, rewritten to name another machine than the keyid',
+        POST_REQUEST,
+        received_body=OTHER_MACHINE_BODY,
+        refusal=CallRefusal.DIGEST_MISMATCH,
+        also_fails=CallRefusal.MACHINE_MISMATCH,
     ),
 )
 

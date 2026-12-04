@@ -160,7 +160,7 @@ def verified_signer(call: Call, headers: Mapping[str, str], signers: SignerDirec
     """The machine whose secret signed `call`, or `CallRefused` for the first check it fails, in `CallRefusal`'s order."""
     fields = {name.lower(): value for name, value in headers.items()}
     received = signature_of(fields)
-    values = component_values(call, received.covered, fields)
+    base = signature_base(component_values(call, received.covered, fields), received.parameters)
     uncovered = [name for name in covered_by_default(call.method) if name not in received.covered]
     if uncovered:
         raise CallRefused(CallRefusal.UNCOVERED_COMPONENT, f'a {call.method} has to cover {", ".join(uncovered)}, and this one does not')
@@ -183,7 +183,7 @@ def verified_signer(call: Call, headers: Mapping[str, str], signers: SignerDirec
         raise CallRefused(
             CallRefusal.SECRET_TOO_SHORT, f'the signer file for {keyid} holds {len(key)} bytes, under the {MINIMUM_SECRET_BYTES} required'
         )
-    if not hmac.compare_digest(hmac.new(key, signature_base(values, received.parameters), hashlib.sha256).digest(), received.value):
+    if not hmac.compare_digest(hmac.new(key, base, hashlib.sha256).digest(), received.value):
         raise CallRefused(CallRefusal.SIGNATURE_MISMATCH, f'the signature does not match the secret for {keyid}')
     if CONTENT_DIGEST in received.covered and not digest_matches(fields[CONTENT_DIGEST], call.body):
         raise CallRefused(CallRefusal.DIGEST_MISMATCH, 'the body does not match the sha-256 digest its Content-Digest names')

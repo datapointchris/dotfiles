@@ -22,8 +22,12 @@ from referencing import Resource
 
 from dotfiles import bundle_request_signature_vectors as vectors
 from dotfiles import bundle_service
+from dotfiles import coordinates as axes
 from dotfiles import offline_bundle
+from dotfiles import profile
+from dotfiles import status
 from dotfiles.providers import bundle
+from dotfiles.results import Lens
 
 REPO = Path(__file__).resolve().parents[2]
 SCHEMAS = REPO / 'schemas'
@@ -53,9 +57,43 @@ def test_each_protocol_schema_passes_its_metaschema_and_holds_examples_it_accept
         validator(name).validate(example)
 
 
-def test_the_state_schema_holds_an_example_of_every_state() -> None:
-    states = [branch['const'] for branch in PUBLISHED['bundle-request-state.schema.json']['properties']['state']['oneOf']]
-    assert [example['state'] for example in PUBLISHED['bundle-request-state.schema.json']['examples']] == states
+@pytest.mark.parametrize(
+    'answer',
+    [
+        {'state': 'queued', 'archive': f'/api/v1/bundle-requests/{vectors.REQUEST_ID}/archive'},
+        {'state': 'ready', 'archive': f'/api/v1/bundle-requests/{vectors.REQUEST_ID}/archive'},
+        {'state': 'failed', 'log_tail': []},
+        {'state': 'collected', 'error': 'the run was dropped', 'log_tail': []},
+    ],
+    ids=['queued with an archive', 'ready with no record', 'failed with no error', 'collected with an error'],
+)
+def test_the_state_schema_refuses_an_answer_whose_fields_belong_to_another_state(answer: dict[str, Any]) -> None:
+    with pytest.raises(jsonschema.ValidationError):
+        validator('bundle-request-state').validate({'id': vectors.REQUEST_ID, 'machine': vectors.MACHINE} | answer)
+
+
+def machine_patterns(node: Any) -> list[str]:
+    """The pattern of every property named `machine`, anywhere in a schema."""
+    if isinstance(node, list):
+        return [pattern for child in node for pattern in machine_patterns(child)]
+    if not isinstance(node, dict):
+        return []
+    named = node.get('properties', {}).get('machine', {})
+    found = [named['pattern']] if isinstance(named, dict) and 'pattern' in named else []
+    return found + [pattern for child in node.values() for pattern in machine_patterns(child)]
+
+
+def test_each_fact_the_hand_written_schemas_copy_is_what_the_python_owning_it_holds() -> None:
+    request = PUBLISHED['bundle-request.schema.json']
+    record = PUBLISHED['bundle-record.schema.json']['$defs']['BundleDescription']['properties']
+    status_document = request['$defs']['StatusDocument']['properties']
+    patterns = {pattern for name in PROTOCOL for pattern in machine_patterns(PUBLISHED[f'{name}.schema.json'])}
+    assert patterns == {profile.MACHINE_NAME.pattern}
+    assert request['properties']['arch']['enum'] == [str(arch) for arch in axes.Arch]
+    assert status_document['version']['const'] == status.VERSION
+    assert status_document['verb']['enum'] == [str(lens) for lens in Lens]
+    assert record['version']['const'] == bundle.VERSION
+    assert [branch['const'] for branch in record['completeness']['oneOf']] == [str(kind) for kind in bundle.Completeness]
 
 
 def test_the_record_publishing_writes_is_one_the_record_schema_accepts() -> None:
@@ -126,6 +164,23 @@ def test_the_signer_reproduces_each_vector_and_the_verifier_reaches_its_verdict(
         assert {'reason': str(refused.reason), 'status': refused.reason.status} == vector.get('refuses_with')
     else:
         assert signer == vector.get('accepts_as')
+
+
+def test_each_row_failing_two_checks_expects_the_refusal_listed_first() -> None:
+    order = list(bundle_service.CallRefusal)
+    pinned = [(row.refusal, row.also_fails) for row in vectors.ROWS if row.refusal and row.also_fails]
+    assert pinned
+    assert all(order.index(earlier) < order.index(later) for earlier, later in pinned)
+
+
+def test_a_covered_header_that_is_not_ascii_is_malformed_before_a_stale_unknown_keyid_is_looked_at(tmp_path: Path) -> None:
+    covered = '("@method" "@path" "x-note");created=1;keyid="unlisted-workstation";alg="hmac-sha256"'
+    headers = {'Signature-Input': f'req={covered}', 'Signature': 'req=:AAAA:', 'X-Note': 'café'}
+    with pytest.raises(bundle_service.CallRefused) as refused:
+        bundle_service.verified_signer(
+            bundle_service.Call('GET', vectors.BASE), headers, bundle_service.SignerDirectory(tmp_path), now=vectors.NOW
+        )
+    assert refused.value.reason is bundle_service.CallRefusal.MALFORMED_SIGNATURE
 
 
 def test_the_vectors_cover_every_refusal() -> None:

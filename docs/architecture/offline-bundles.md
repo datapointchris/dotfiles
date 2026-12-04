@@ -271,9 +271,9 @@ once it is uploaded, because a builder's cache outlives the pass.
 ## The bundle service protocol signs each call per machine under RFC 9421
 
 A bundle service takes a box's request over HTTP, builds one bundle for it, and
-serves that bundle until the box confirms it arrived. The box makes five calls,
-and the build makes one. dotfiles publishes the protocol as four JSON Schemas
-under `schemas/`, and any server that answers them is a bundle service.
+serves that bundle until the box confirms it arrived. dotfiles publishes the
+protocol as the JSON Schemas below, under `schemas/`. Any server that answers the
+calls below with those documents is a bundle service.
 
 | Document | Schema | Written by | Read by |
 | --- | --- | --- | --- |
@@ -345,7 +345,7 @@ The vectors name each refusal as this table does.
 
 | Refusal | Status | The call |
 | --- | --- | --- |
-| `malformed-signature` | 401 | lacks a parseable `Signature-Input` and `Signature` holding one signature with a `keyid` and `created`, covers a component twice, or names an `alg` other than `hmac-sha256` |
+| `malformed-signature` | 401 | cannot be read as one signature, in any of the cases listed below the table |
 | `uncovered-component` | 401 | leaves `@method` or `@path` uncovered, or is a POST leaving `content-digest` uncovered |
 | `keyid-not-a-machine-name` | 401 | names a `keyid` that fails the profile's machine-name pattern |
 | `created-stale` | 401 | was signed more than 300 s before the service's clock |
@@ -356,7 +356,19 @@ The vectors name each refusal as this table does.
 | `digest-mismatch` | 401 | carries a body that is not the one its signed `Content-Digest` names |
 | `machine-mismatch` | 403 | is signed by one machine and carries a request document naming another |
 
-The order guards the signers directory. A `keyid` of `../../../../dev/null` fails
+A call is `malformed-signature` in each of these cases:
+
+- `Signature-Input` or `Signature` is missing, or does not parse as RFC 8941.
+- The two headers do not carry exactly one signature, under one label.
+- The signature has no `keyid` string or no `created` integer.
+- It names an `alg` other than `hmac-sha256`.
+- It covers one component twice.
+- It covers a derived component other than `@method` and `@path`.
+- It covers a header that the call does not carry.
+- It covers a value that is not ASCII.
+
+Each vector row that fails two checks expects the earlier refusal, so the vectors
+pin the order as well as the reasons. The order guards the signers directory. A `keyid` of `../../../../dev/null` fails
 the pattern before any file is read. Read anyway, it would yield an empty key,
 and anyone can compute an HMAC under an empty key. The service reads only a name
 that the signers directory lists, and refuses a short secret for the same reason.

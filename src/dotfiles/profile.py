@@ -109,7 +109,7 @@ class Matches:
 
 
 MACHINE_NAME = Matches(r'^[A-Za-z0-9][A-Za-z0-9._-]*$', 'one filename of letters, digits, dots, dashes and underscores')
-"""What a `machine:` may be, which the bundle service also requires of a signature's `keyid` before it reads any file."""
+"""What a `machine:` may be: one filename, so it can name a file."""
 
 MachineName = Annotated[str, MACHINE_NAME]
 BundleName = Annotated[str, OneOf(tuple(axes.PLATFORM_BUNDLES))]
