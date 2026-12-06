@@ -68,13 +68,19 @@ def test_the_state_schema_refuses_an_answer_whose_fields_belong_to_another_state
 
 def machine_patterns(node: Any) -> list[str]:
     """The pattern of every property named `machine`, anywhere in a schema."""
+    found: list[str] = []
+    children: list[Any] = []
     if isinstance(node, list):
-        return [pattern for child in node for pattern in machine_patterns(child)]
-    if not isinstance(node, dict):
+        children = node
+    elif isinstance(node, dict):
+        named = node.get('properties', {}).get('machine', {})
+        found = [named['pattern']] if isinstance(named, dict) and 'pattern' in named else []
+        children = list(node.values())
+    else:
         return []
-    named = node.get('properties', {}).get('machine', {})
-    found = [named['pattern']] if isinstance(named, dict) and 'pattern' in named else []
-    return found + [pattern for child in node.values() for pattern in machine_patterns(child)]
+    for child in children:
+        found.extend(machine_patterns(child))
+    return found
 
 
 def test_each_fact_the_hand_written_schemas_copy_is_what_the_python_owning_it_holds() -> None:
@@ -83,7 +89,7 @@ def test_each_fact_the_hand_written_schemas_copy_is_what_the_python_owning_it_ho
     record = PUBLISHED['bundle-record.schema.json']['$defs']['BundleDescription']['properties']
     state = PUBLISHED['bundle-request-state.schema.json']['properties']['state']
     status_document = request['$defs']['StatusDocument']['properties']
-    patterns = {pattern for name in PROTOCOL for pattern in machine_patterns(PUBLISHED[f'{name}.schema.json'])}
+    patterns = set(machine_patterns([PUBLISHED[f'{name}.schema.json'] for name in PROTOCOL]))
     assert patterns == {profile.MACHINE_NAME.pattern}
     assert request['properties']['arch']['enum'] == [str(arch) for arch in axes.Arch]
     assert set(request['required']) == {field.name for field in dc.fields(bundle_requests.Request)} | {'status', 'profile'}
