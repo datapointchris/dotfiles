@@ -24,8 +24,11 @@
 # one indirection later, and it fails by reading the wrong file rather than by
 # saying nothing named one.
 #
-# `path <name>` reads one repo's checkout out of that file, so a caller needs
-# neither the file's shape nor its own expansion of the leading ~.
+# `path <name>` reads one repo's checkout out of that file, and `list` reads every
+# repo's name, checkout and status, so a caller needs neither the file's shape nor
+# its own expansion of the leading ~. `list` separates its fields with a tab
+# because each of the three is required on every row, so no empty field can
+# shift the ones after it.
 
 set -euo pipefail
 
@@ -42,27 +45,37 @@ usage_error() {
 }
 
 REPO_NAME=""
+LIST=""
 case "${1:-}" in
   --help | -h)
     cat <<EOF
 Usage: repos-registry
        repos-registry path <name>
+       repos-registry list
 
 Prints the path to this machine's repo registry, or explains why there is none.
 With path <name>, prints that repo's checkout as an absolute path instead.
+With list, prints one line per repo: its name, its checkout as an absolute
+path, and its status, separated by tabs.
 
   repos-registry path dotfiles
+  repos-registry list | awk -F'\t' '\$3 == "active" { print \$1 }'
 
 Resolved from \$DOTFILES_REPOS_REGISTRY, then repos_registry in
 $DOTFILES_CONFIG. Exits 1 when nothing names one, the named file is
 absent, or the registry lists no repo of that name, so \$(repos-registry) never
 yields a path that is not there. Exits 2 on a wrong argument.
 
-The registry is JSON: an object whose .repos is an array of rows with .name and .path.
+The registry is JSON: an object whose .repos is an array of rows with .name,
+.path and .status.
 EOF
     exit 0
     ;;
   '') ;;
+  list)
+    [ "$#" -eq 1 ] || usage_error "list takes no argument: repos-registry list"
+    LIST=1
+    ;;
   path)
     REPO_NAME="${2:-}"
     if [ "$#" -ne 2 ] || [ -z "$REPO_NAME" ]; then
@@ -84,6 +97,12 @@ REGISTRY="${REGISTRY/#\~/$HOME}"
 
 [ -n "$REGISTRY" ] || die "nothing names a registry: set repos_registry in $DOTFILES_CONFIG"
 [ -f "$REGISTRY" ] || die "no registry at $REGISTRY"
+
+if [ -n "$LIST" ]; then
+  # A row whose checkout starts with ~ gets $HOME in its place, as path <name> does.
+  yq -p json -oy -r '.repos[] | [.name, (.path | sub("^~", strenv(HOME))), .status] | @tsv' "$REGISTRY"
+  exit 0
+fi
 
 if [ -z "$REPO_NAME" ]; then
   echo "$REGISTRY"
