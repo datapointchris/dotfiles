@@ -42,7 +42,8 @@ readonly TITLES_BY_SESSION
 # A live session's registry file can carry no `status`. It reads as `unknown`
 # rather than a null each reader would render its own way. `tmux` is the pane's
 # address when the session started, and `window` is the window holding that pane
-# now, because a pane moved to another window keeps its id.
+# now, because a pane moved to another window keeps its id. show_help names
+# every key a row carries, so a key added here is named there too.
 IFS= read -r -d '' ROWS <<'JQ' || true
 def pane_id: (.tmux // "") | (capture("\\.(?<pane>%[0-9]+)$").pane // null);
 ($panes | split("\n") | map(split("\t") | select(length == 6)
@@ -74,11 +75,24 @@ show_help() {
   help_row "claude-sessions --self" "" "Only the session this process runs inside"
   help_row "claude-sessions --self --json" "" "That one row as a JSON object"
 
+  help_section "JSON keys"
+  help_row "" "" "--json prints the rows themselves, with no wrapper object around them"
+  help_row "name" "" "The address peers message, as /list-agents shows it"
+  help_row "nameSource" "" "Where the name came from, as the registry records it"
+  help_row "title" "" "The transcript's last /rename, else its generated title, else null"
+  help_row "sessionId" "" "The session's id; no row carries id or session_id"
+  help_row "status" "" "The registry's status, or unknown where it holds none"
+  help_row "waiting" "" "What the session waits on, else null"
+  help_row "cwd" "" "The directory the session runs in"
+  help_row "tmux" "" "The pane's address when the session started, else null"
+  help_row "window" "" "The tmux window holding that pane now, else null:"
+  help_row "" "" "id, tmuxSession, index, name, automaticRename"
+  help_row "pid" "" "The session's process id"
+  help_row "agent, kind" "" "As the registry records them"
+  help_row "entrypoint" "" "How the session was started, as the registry records it"
+  help_row "startedAt" "" "When the session started, as the registry records it"
+
   help_section "Notes"
-  help_row "" "" "NAME is the address peers message, as /list-agents shows it"
-  help_row "" "" "STATUS is unknown where the session's registry file holds none"
-  help_row "" "" "--json adds title: the transcript's last /rename, else its generated title"
-  help_row "" "" "--json adds window: the tmux window holding the session's pane now"
   help_row "" "" "This machine only; a fleet-wide listing runs this on each box"
   help_row "" "" "--self exits 1 when no session owns the caller"
   help_end
