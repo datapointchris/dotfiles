@@ -157,7 +157,7 @@ repoPaths:
     datapointchris/object-detection-keras-unet: ~/code/python-projects/object-detection-keras-unet
     datapointchris/parquet: ~/code/python-projects/parquet
     datapointchris/post-shift: ~/code/sql/post-shift
-    datapointchris/projects: ~/webapps/projects
+    datapointchris/projects: ~/tools/projects
     datapointchris/psyche: ~/tools/psyche
     datapointchris/pyclisteno: ~/tools/pyclisteno
     datapointchris/pyselfupdate: ~/tools/pyselfupdate
