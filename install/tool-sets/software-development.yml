@@ -19,7 +19,6 @@ github_releases:
   - trivy
   - zk
   - hadolint
-  - kustomize
   - tree-sitter
   - taplo
   - just
