@@ -2003,6 +2003,21 @@ def test_a_uv_tool_the_plan_does_not_take_is_reported_where_its_receipt_says_it_
     assert found == (["undeclared: this machine's profiles do not take it -> uv tool uninstall left"] if reported else [])
 
 
+def test_the_engine_installed_from_the_index_the_plan_uses_is_not_reported(tmp_path: Path, uv_tools: Path) -> None:
+    """A box with no clone installs dotfiles from the same index as its own tools, and nothing declares dotfiles."""
+    receipt(uv_tools, 'dotfiles', '{ name = "dotfiles" }')
+    with (uv_tools / 'dotfiles' / 'uv-receipt.toml').open('a') as recorded:
+        recorded.write('[tool.options]\nindex = [{ url = "https://index.example/simple/" }]\n')
+    declared = {
+        **GO_TOOL,
+        'uv_indexes': {'own': 'https://index.example/simple/'},
+        'uv_tools': {'group': [{'name': 'kept', 'index': 'own', 'repo': 'owner/kept'}]},
+    }
+    live = session(tmp_path, declared, {**DECLARES_TASK, 'uv_tools': ['kept']})
+
+    assert 'dotfiles' not in [change.item for change in undeclared_own(live)]
+
+
 def test_a_run_narrowed_to_one_package_reports_none_of_the_others(tmp_path: Path, fake_bin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`--entry` narrows the declaration, and this reads the machine against it.
     Answering from a one-entry plan calls every other tool of that owner

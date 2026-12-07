@@ -29,6 +29,7 @@ from pathlib import Path
 from dotfiles import catalog
 from dotfiles import diagnose
 from dotfiles import evidence as ev
+from dotfiles import installed_engine
 from dotfiles import logging
 from dotfiles import paths
 from dotfiles import python_index
@@ -541,7 +542,10 @@ def undeclared_own_uv_tools(session: Session, plan: Plan) -> dict[str, str]:
         return {}
     indexes = {item.entry.index_url for item in plan.items if isinstance(item.entry, catalog.UvTool) and item.entry.index_url}
     owners = {owner for item in plan.items if item.entry and (owner := item.entry.owner)}
-    declared = {item.name for item in plan.items} | named_by_supersedes(plan, 'uv') | named_by_retired(session, 'uv')
+    # The engine installs from the same index as the tools it declares, and nothing declares the engine.
+    declared = (
+        {item.name for item in plan.items} | named_by_supersedes(plan, 'uv') | named_by_retired(session, 'uv') | {installed_engine.NAME}
+    )
     found = {}
     for directory in sorted(paths.uv_tool_dir().glob('*/')):
         source = ev.uv_tool_source(directory.name)
