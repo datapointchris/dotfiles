@@ -41,8 +41,8 @@ def newest_version(page: str, etag: str = '') -> github_release.Newest:
     could not be reached, so a cached answer survives either.
     """
     answer = github_release.revalidated(page, etag)
-    if answer is None:
-        return github_release.Newest()
+    if isinstance(answer, github_release.Unreadable):
+        return github_release.Newest(failure=str(answer))
     if answer.payload is None:
         return github_release.Newest(etag=answer.etag, unchanged=True)
     return github_release.Newest(version=newest_in(answer.payload, project_of(page)), etag=answer.etag)

@@ -232,7 +232,20 @@ def save(entries: dict[str, Cached], path: Path | None = None) -> bool:
     return True
 
 
+@dc.dataclass(frozen=True, slots=True)
+class Refreshed:
+    """What a refresh leaves: each entry, and why each key that named no version did not."""
+
+    entries: dict[str, Cached]
+    unanswered: dict[str, str] = dc.field(default_factory=dict)
+
+
 def refresh(wanted: tuple[Wanted, ...], existing: dict[str, Cached], now: dt.datetime) -> dict[str, Cached]:
+    """`refreshed`, for a caller that keeps only the entries."""
+    return refreshed(wanted, existing, now).entries
+
+
+def refreshed(wanted: tuple[Wanted, ...], existing: dict[str, Cached], now: dt.datetime) -> Refreshed:
     """Ask upstream about each one, keeping the previous answer where it cannot.
 
     Kept rather than dropped: a request that failed says nothing about whether the
@@ -250,7 +263,7 @@ def refresh(wanted: tuple[Wanted, ...], existing: dict[str, Cached], now: dt.dat
     off the response would be reading a body that was never sent.
     """
     if not wanted:
-        return dict(existing)
+        return Refreshed(dict(existing))
 
     # Primed on this thread, before any other exists. `functools.cache` releases
     # its lock across the call it is filling, so every worker arriving before the
@@ -263,14 +276,17 @@ def refresh(wanted: tuple[Wanted, ...], existing: dict[str, Cached], now: dt.dat
         fetched = list(pool.map(lambda item: (item, answered(item, existing.get(item.key), now)), wanted))
 
     entries = dict(existing)
+    unanswered = {}
     for item, entry in fetched:
-        if entry is not None:
+        if isinstance(entry, str):
+            unanswered[item.key] = entry
+        else:
             entries[item.key] = entry
-    return entries
+    return Refreshed(entries, unanswered)
 
 
-def answered(wanted: Wanted, previous: Cached | None, now: dt.datetime) -> Cached | None:
-    """The entry one repo's answer leaves, or None to keep whatever was there.
+def answered(wanted: Wanted, previous: Cached | None, now: dt.datetime) -> Cached | str:
+    """The entry one repo's answer leaves, or why upstream named no version, which keeps whatever was there.
 
     `locked` is asked only where the entry has no answer for its version, so a
     release costs one contents read and a 304 costs none.
@@ -282,7 +298,7 @@ def answered(wanted: Wanted, previous: Cached | None, now: dt.datetime) -> Cache
         kept = previous.locked if previous is not None and previous.version == answer.version else None
         entry = Cached(version=answer.version, checked=now, etag=answer.etag, locked=kept)
     else:
-        return None
+        return answer.failure or 'upstream named no version'
     if wanted.asks_lock and entry.locked is None:
         entry = dc.replace(entry, locked=github_release.carries(wanted.repo, entry.version, uv_lock.LOCK_FILE))
     elif wanted.lock_repo and entry.locked is None:

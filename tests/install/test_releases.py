@@ -183,9 +183,10 @@ def test_a_repo_that_did_not_answer_keeps_its_previous_entry(answers: dict) -> N
     yesterday = NOW - dt.timedelta(days=1)
     existing = {'owner/repo': releases.Cached('v1.0.0', yesterday)}
 
-    entries = releases.refresh((releases.Wanted('owner/repo'),), existing, NOW)
+    refreshed = releases.refreshed((releases.Wanted('owner/repo'),), existing, NOW)
 
-    assert entries['owner/repo'] == releases.Cached('v1.0.0', yesterday)
+    assert refreshed.entries['owner/repo'] == releases.Cached('v1.0.0', yesterday)
+    assert refreshed.unanswered['owner/repo']
 
 
 def test_refreshing_nothing_asks_nothing(answers: dict) -> None:

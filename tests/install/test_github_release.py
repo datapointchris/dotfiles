@@ -627,14 +627,16 @@ class TestNewestVersion:
     """
 
     @staticmethod
-    def answering(monkeypatch, answer: github_release.Conditional | None) -> list[tuple[str, str]]:
-        """Answer one `Conditional`, or raise where it is None. Records what was asked."""
+    def answering(monkeypatch, answer: github_release.Conditional | httpx2.HTTPError | None) -> list[tuple[str, str]]:
+        """Answer one `Conditional`, raise the error given, or fail the transport where it is None. Records what was asked."""
         asked: list[tuple[str, str]] = []
 
         def fake(url: str, etag: str = '') -> github_release.Conditional:
             asked.append((url, etag))
             if answer is None:
                 raise httpx2.ConnectError('no route to host')
+            if isinstance(answer, httpx2.HTTPError):
+                raise answer
             return answer
 
         monkeypatch.setattr(github_release, 'revalidate', fake)
@@ -660,13 +662,23 @@ class TestNewestVersion:
 
         answer = github_release.newest_version('owner/repo')
 
-        assert answer == github_release.Newest()
-        assert not answer.unchanged
+        assert (answer.version, answer.unchanged) == (None, False)
+        assert 'api.github.com could not be reached' in answer.failure
+
+    def test_a_spent_anonymous_rate_limit_names_the_credential_that_lifts_it(self, monkeypatch):
+        request = httpx2.Request('GET', 'https://api.github.com/repos/owner/repo/releases/latest')
+        response = httpx2.Response(403, headers={'x-ratelimit-remaining': '0'}, request=request)
+        self.answering(monkeypatch, httpx2.HTTPStatusError('rate limited', request=request, response=response))
+
+        assert 'GITHUB_TOKEN' in github_release.newest_version('owner/repo').failure
 
     def test_a_body_that_will_not_parse_answers_nothing(self, monkeypatch):
         self.answering(monkeypatch, github_release.Conditional(b'{not json', 'W/"a"'))
 
-        assert github_release.newest_version('owner/repo') == github_release.Newest()
+        answer = github_release.newest_version('owner/repo')
+
+        assert answer.version is None
+        assert answer.failure
 
     def test_the_offered_etag_reaches_the_transport(self, monkeypatch):
         asked = self.answering(monkeypatch, github_release.Conditional(None, 'W/"a"'))
@@ -705,7 +717,10 @@ class TestNewestInVersionFile:
         the install script refuses on the same test."""
         self.answering(monkeypatch, github_release.Conditional(b'<html><p>Claude Code 2.1.295 is unavailable</p></html>', '"h"'))
 
-        assert github_release.newest_in_version_file(self.CHANNEL) == github_release.Newest()
+        answer = github_release.newest_in_version_file(self.CHANNEL)
+
+        assert answer.version is None
+        assert answer.failure
 
 
 class TestTokenLookup:

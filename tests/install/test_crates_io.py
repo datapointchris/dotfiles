@@ -83,4 +83,7 @@ def test_an_unreachable_index_is_not_an_unchanged_one(monkeypatch: pytest.Monkey
     """Only an unchanged answer may restamp the cached entry, so a failure must not look like one."""
     revalidating(monkeypatch, None)
 
-    assert crates_io.newest_version('broot') == github_release.Newest()
+    answer = crates_io.newest_version('broot')
+
+    assert (answer.version, answer.unchanged) == (None, False)
+    assert answer.failure

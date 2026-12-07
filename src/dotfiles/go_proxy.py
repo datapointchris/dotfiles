@@ -34,8 +34,8 @@ def newest_version(package: str) -> github_release.Newest:
     """The package's newest release as `releases.refresh` reads an answer, or no answer where the proxy gave none."""
     try:
         return github_release.Newest(version=newest_release(package))
-    except Unanswered:
-        return github_release.Newest()
+    except Unanswered as unanswered:
+        return github_release.Newest(failure=str(unanswered))
 
 
 def newest_release(package: str) -> str:

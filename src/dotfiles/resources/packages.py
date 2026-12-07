@@ -141,6 +141,8 @@ class Observed:
     """Cache key → the newest upstream release, for entries still inside the TTL."""
 
     consulted_network: bool = False
+    unanswered: dict[str, str] = dc.field(default_factory=dict)
+    """Release key → why upstream named no version this run, for each key the refresh asked and lost."""
 
     from_bundle: frozenset[str] = frozenset()
     """The addresses whose `latest` came from a staged bundle rather than the release cache.
@@ -258,7 +260,7 @@ class PackagesResource:
             for item in mine
             if evidence[item.address].verdict is Verdict.MATCHED and has_currency(item, offline=not routes[item.address].measured)
         )
-        latest, consulted, from_bundle = upstream(session, present, routes)
+        latest, consulted, from_bundle, unanswered = upstream(session, present, routes)
         probed = reported_versions(present, evidence)
         bundled = [item for item in mine if routes[item.address].bundled]
         described = bundle.descriptions() if bundled else ()
@@ -275,6 +277,7 @@ class PackagesResource:
             retired=retired_copies(session),
             latest=latest,
             consulted_network=consulted,
+            unanswered=unanswered,
             from_bundle=from_bundle,
             routes=routes,
             in_bundle=carried(bundled),
@@ -779,8 +782,8 @@ def upstream(
     session: Session,
     present: tuple[DesiredItem, ...],
     routes: Mapping[str, routing.Route],
-) -> tuple[dict[str, releases.Cached], bool, frozenset[str]]:
-    """What each present tool should be at, and which tools the bundle answered for.
+) -> tuple[dict[str, releases.Cached], bool, frozenset[str], dict[str, str]]:
+    """What each present tool should be at, which tools the bundle answered for, and why each lookup that failed did.
 
     Each tool is asked where its version host answers. A release tool whose assets
     are blocked still answers through `api.github.com`, so it is measured against
@@ -800,12 +803,13 @@ def upstream(
 
     entries = {key: cached for key, cached in releases.load().items() if key not in bundle_keys}
     if not session.refresh or not asked:
-        return entries | figures, False, from_bundle
+        return entries | figures, False, from_bundle, {}
 
     now = dt.datetime.now(dt.UTC)
-    refreshed = releases.refresh(tuple({wanted_release(item) for item in asked}), releases.load(), now)
-    releases.save(refreshed)
-    return {key: cached for key, cached in refreshed.items() if key not in bundle_keys} | figures, True, from_bundle
+    refreshed = releases.refreshed(tuple({wanted_release(item) for item in asked}), releases.load(), now)
+    releases.save(refreshed.entries)
+    kept = {key: cached for key, cached in refreshed.entries.items() if key not in bundle_keys}
+    return kept | figures, True, from_bundle, refreshed.unanswered
 
 
 def staged(present: tuple[DesiredItem, ...]) -> dict[str, releases.Cached]:
@@ -1269,9 +1273,10 @@ def unmeasurable_advice(observed: Observed, item: DesiredItem, *, bundlable: boo
 
     Every read verb measures, so a row nothing could measure means either the caller
     declined the network or upstream did not answer. The first is undone by dropping
-    `--cached` and the second by nothing this run can do — saying "refresh" there
-    would advise the thing that just failed, which is how a machine ends up
-    reporting an unrepairable row with the reason unnamed.
+    `--cached`. The second names what the lookup met, such as a status or a spent
+    rate limit, because "refresh" there would advise the thing that just failed.
+    Every row that met one GitHub refusal carries the same sentence, so the run's
+    shared fix prints it once.
 
     Offline has no command at all: what is missing is a newer bundle, not a network
     call this run could make instead. And a kind no bundle carries has no next step
@@ -1285,7 +1290,8 @@ def unmeasurable_advice(observed: Observed, item: DesiredItem, *, bundlable: boo
         return 'extract a newer offline bundle; this one has nothing to compare against'
     if not observed.consulted_network:
         return 'this run answered from cache; drop `--cached` to measure upstream'
-    return 'upstream did not answer this run, so nothing here says what is newest; try again later'
+    failure = observed.unanswered.get(wanted_release(item).key, 'upstream did not answer')
+    return f'nothing here says what is newest: {failure}'
 
 
 def stray_change(item: DesiredItem, stray: Stray, observed: Observed, manager: PackageManager) -> Change:

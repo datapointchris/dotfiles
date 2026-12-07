@@ -570,6 +570,8 @@ class Newest:
     version: str | None = None
     etag: str = ''
     unchanged: bool = False
+    failure: str = ''
+    """Why the request failed, where it did, so the row that names no version can say why."""
 
 
 def newest_version(repo: str, tag_prefix: str = '', etag: str = '', ceiling: str = '') -> Newest:
@@ -580,19 +582,19 @@ def newest_version(repo: str, tag_prefix: str = '', etag: str = '', ceiling: str
     is the larger payload and therefore the one a 304 saves most.
     """
     answer = revalidated(version_url(repo, tag_prefix, ceiling), etag)
-    if answer is None:
-        return Newest()
+    if isinstance(answer, Unreadable):
+        return Newest(failure=str(answer))
     if answer.payload is None:
         return Newest(etag=answer.etag, unchanged=True)
     try:
         payload = json.loads(answer.payload)
-    except json.JSONDecodeError:
-        return Newest()
+    except json.JSONDecodeError as unparsed:
+        return Newest(failure=f'the release list of {repo} is not JSON ({unparsed})')
     return Newest(version=version_from(payload, tag_prefix, ceiling), etag=answer.etag)
 
 
-def revalidated(url: str, etag: str) -> Conditional | None:
-    """`revalidate`, answering None where it could not be reached at all.
+def revalidated(url: str, etag: str) -> Conditional | Unreadable:
+    """`revalidate`, answering why it failed where the request did.
 
     The two are told apart by every caller here: a transport failure keeps what the
     caller already holds, and a body that will not parse is the same. Folding them
@@ -601,8 +603,26 @@ def revalidated(url: str, etag: str) -> Conditional | None:
     """
     try:
         return revalidate(url, etag)
-    except httpx2.HTTPError:
-        return None
+    except httpx2.HTTPError as problem:
+        return unanswered(url, problem)
+
+
+def unanswered(url: str, problem: httpx2.HTTPError) -> Unreadable:
+    """One line saying why `url` named no version: the status it refused with, or why nothing arrived.
+
+    A spent rate limit is named, because its remedy is a credential. GitHub allows
+    60 calls an hour to a caller that sends none, which one full run outspends.
+    """
+    host = urllib.parse.urlsplit(url).netloc
+    if not isinstance(problem, httpx2.HTTPStatusError):
+        return Unreadable(f'{host} could not be reached ({type(problem).__name__}: {problem})', reached=False)
+    response = problem.response
+    said = f'{host} answered {response.status_code} {response.reason_phrase}'.rstrip()
+    if response.headers.get('x-ratelimit-remaining') != '0':
+        return Unreadable(said)
+    if 'authorization' in problem.request.headers:
+        return Unreadable(f'{said}, with its rate limit spent')
+    return Unreadable(f'{said}, with the anonymous limit of 60 calls an hour spent; set GITHUB_TOKEN or run `gh auth login`')
 
 
 def version_key(tag: str, tag_prefix: str) -> tuple[int, ...]:
@@ -672,14 +692,14 @@ def tag_from(payload: object, tag_prefix: str) -> str | None:
 def newest_tag(repo: str, tag_prefix: str = '', etag: str = '') -> Newest:
     """`latest_tag`, plus the `ETag` that makes asking again cheap."""
     answer = revalidated(tag_url(repo), etag)
-    if answer is None:
-        return Newest()
+    if isinstance(answer, Unreadable):
+        return Newest(failure=str(answer))
     if answer.payload is None:
         return Newest(etag=answer.etag, unchanged=True)
     try:
         payload = json.loads(answer.payload)
-    except json.JSONDecodeError:
-        return Newest()
+    except json.JSONDecodeError as unparsed:
+        return Newest(failure=f'the tag list of {repo} is not JSON ({unparsed})')
     return Newest(version=tag_from(payload, tag_prefix), etag=answer.etag)
 
 
@@ -701,13 +721,13 @@ def newest_in_version_file(url: str, etag: str = '') -> Newest:
     answer costs one revalidation.
     """
     answer = revalidated(url, etag)
-    if answer is None:
-        return Newest()
+    if isinstance(answer, Unreadable):
+        return Newest(failure=str(answer))
     if answer.payload is None:
         return Newest(etag=answer.etag, unchanged=True)
     body = answer.payload.decode(errors='replace').strip()
     if not VERSION_FILE_BODY.fullmatch(body):
-        return Newest()
+        return Newest(failure=f'{url} answered a body that is not one version')
     return Newest(version=body, etag=answer.etag)
 
 

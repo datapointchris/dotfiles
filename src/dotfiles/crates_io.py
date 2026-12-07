@@ -44,8 +44,8 @@ def newest_version(crate: str, etag: str = '') -> github_release.Newest:
     what keeps a GitHub credential off every other host.
     """
     answer = github_release.revalidated(index_url(crate), etag)
-    if answer is None:
-        return github_release.Newest()
+    if isinstance(answer, github_release.Unreadable):
+        return github_release.Newest(failure=str(answer))
     if answer.payload is None:
         return github_release.Newest(etag=answer.etag, unchanged=True)
     return github_release.Newest(version=newest_in(answer.payload), etag=answer.etag)
