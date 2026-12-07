@@ -94,3 +94,5 @@ General technical notes that name nothing in this repo live on the hub at
   list when a provider is unreachable
 - [/tmp Has a Per-User Quota Below Its Size](tmp-has-a-per-user-quota-below-its-size.md) — `go
   build` fails with `disk quota exceeded` while `df` shows gigabytes free on `/tmp`
+- [Removing iwd Renames wlan0 at the Next Boot](removing-iwd-renames-wlan0.md) — after a reboot,
+  Wi-Fi stays disconnected and asks for the saved password again
