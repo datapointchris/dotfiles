@@ -1004,13 +1004,14 @@ steps:
 
 # Commands this account runs on an interval. `providers/timers.py` installs them
 # and `timer_reports.py` records each run. Windows has neither manager, so every
-# row excludes it.
+# row excludes it. A box with no timers names none, so every row is opt-in.
 user_timers:
   - name: update-check
     description: Whether each self-updating tool's last release check succeeded, read from its state file
     argv: [dotfiles, updates, check, --json]
     every: 1d
     excludes_os_family: windows
+    opt_in: true
 
 
 # Commands this account keeps running, each started again whenever it exits.

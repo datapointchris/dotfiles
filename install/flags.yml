@@ -201,3 +201,9 @@ flags:
     default: true
     consumers:
       - configs/common/.config/zsh/.zshrc
+
+  - name: SELF_UPDATE_CHECKS
+    description: Each self-updating CLI asking GitHub for its own newer release as it runs. Off exports NO_AUTO_UPDATE, which every selfupdate library honors
+    default: true
+    consumers:
+      - configs/common/.config/zsh/.zshrc

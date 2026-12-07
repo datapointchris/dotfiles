@@ -139,6 +139,8 @@ export PAGER="bat"
 # awscli reads MANPAGER before PAGER, so this fixes `aws <cmd> help` too.
 export MANPAGER="sh -c 'col -bx | bat --language=man'"
 export HOMEBREW_NO_AUTO_UPDATE=1
+# The selfupdate libraries read only the variable's presence, so a flag value cannot carry it.
+flag_enabled SELF_UPDATE_CHECKS || export NO_AUTO_UPDATE=1
 
 # Tool directories
 export CARGO_HOME="$HOME/.cargo"
