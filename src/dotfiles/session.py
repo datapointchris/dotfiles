@@ -30,6 +30,7 @@ from dotfiles import plan as planning
 from dotfiles import profile as profiles
 from dotfiles import resolve as resolver
 from dotfiles import routing
+from dotfiles.output import warn
 from dotfiles.refusal import Refusal
 from dotfiles.vocabulary import ExitCode
 
@@ -91,6 +92,10 @@ def refuse_retired_machine(profile_path: Path, repo: Path, home: Path | None = N
     the last commit holding the manifests has it, with the box's local overlay.
     With a profile already written, the shell still exports the old value from
     `~/.env`, and rewriting the profile there would be wrong.
+
+    A value only inherited from a parent, such as a tmux server started before
+    `~/.env` dropped it, warns instead where it names the profile's own machine.
+    Ignoring it then sends the run nowhere the profile would not.
     """
     exported = declared_machine(home)
     named = os.environ.get('MACHINE') or exported
@@ -99,6 +104,9 @@ def refuse_retired_machine(profile_path: Path, repo: Path, home: Path | None = N
     where = 'the environment' if os.environ.get('MACHINE') else '~/.env'
     end_it = _how_to_end_machine(exported)
     if profile_path.is_file():
+        if not exported and named == _profile_machine(profile_path):
+            warn(f'MACHINE={named} is inherited and matches {paths.under_home(profile_path)}, so this run goes on. To clear it: {end_it}')
+            return
         raise MachineRetired(
             f'MACHINE={named} is set in {where}, and {paths.under_home(profile_path)} now says what this box is',
             advice=end_it,
@@ -114,6 +122,14 @@ def refuse_retired_machine(profile_path: Path, repo: Path, home: Path | None = N
         ),
         step=RetirementStep.WRITE_THE_PROFILE,
     )
+
+
+def _profile_machine(profile_path: Path) -> str:
+    """The profile's `machine:`, or '' where the profile cannot be read, so the refusal stands."""
+    try:
+        return profiles.load(profile_path).machine
+    except profiles.ProfileError:
+        return ''
 
 
 def _how_to_end_machine(exported: str) -> str:

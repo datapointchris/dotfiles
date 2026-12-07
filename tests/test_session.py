@@ -136,20 +136,29 @@ def test_a_machine_still_named_in_the_env_file_is_refused_with_the_step_that_end
     assert refused.value.step == step
 
 
-def test_a_machine_inherited_after_the_env_file_dropped_it_names_tmux_rather_than_the_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize('inherited', ['old-box', 'other-box'], ids=['matching-the-profile', 'naming-another-box'])
+def test_a_machine_inherited_after_the_env_file_dropped_it_names_tmux_and_refuses_only_another_box(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], inherited: str
 ) -> None:
-    """A tmux server started while `~/.env` still exported `MACHINE` hands it to every new pane."""
+    """A tmux server started while `~/.env` still exported `MACHINE` hands it to every new pane.
+
+    The profile's own name sends the run nowhere else, so it warns. Another box's
+    name is a choice the profile would override in silence, so it refuses."""
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
-    monkeypatch.setenv('MACHINE', 'old-box')
+    monkeypatch.setenv('MACHINE', inherited)
     monkeypatch.setenv('TMUX', '/tmp/tmux-1000/default,1,0')
     (tmp_path / '.env').write_text('export OTHER=1\n')
     profiles.default_path().parent.mkdir(parents=True)
     profiles.default_path().write_text('schema_version: 1\nmachine: old-box\nplatform: linux\n')
 
-    with pytest.raises(MachineRetired) as refused:
+    if inherited == 'old-box':
         refuse_retired_machine(profiles.default_path(), tmp_path)
+        advice = ' '.join(capsys.readouterr().err.split())
+    else:
+        with pytest.raises(MachineRetired) as refused:
+            refuse_retired_machine(profiles.default_path(), tmp_path)
+        advice = refused.value.advice
 
-    assert 'tmux set-environment -g -u MACHINE' in refused.value.advice
-    assert 'perl' not in refused.value.advice
+    assert 'tmux set-environment -g -u MACHINE' in advice
+    assert 'perl' not in advice
