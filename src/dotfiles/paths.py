@@ -31,13 +31,14 @@ def repo_root() -> Path:
     """Which base to deploy: a declared directory, the checkout around this module, else the packaged base.
 
     `DOTFILES_DIR` wins wherever it names a directory, including an incomplete
-    synthetic tree a test points it at. One naming no directory is a shell's
-    export outliving the clone it named, so it is passed over.
+    synthetic tree a test points it at. Nothing on a box exports it, so it is set
+    by whoever wants a tree other than the packaged base. One naming no directory
+    is passed over.
 
     **Otherwise walk up, then check the marker.** `uv run` in a checkout finds it
     that way. A tool install puts this file under `site-packages`, where the same
-    walk lands in `.../lib/python3.13`. That directory exists, so the marker is
-    what refuses it.
+    walk lands in the venv's `lib/pythonX.Y`. That directory exists, so the marker
+    is what refuses it.
 
     **A tool install reads the base packaged beside this module.** The engine and
     the base it deploys are then always one build, on every box.

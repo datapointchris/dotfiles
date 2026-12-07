@@ -9,9 +9,9 @@ Every declaration a test reads without naming a path resolves through that root.
 `paths.INSTALL_DIR`, and both are built from `REPO_ROOT`. Dozens of call sites take
 those defaults, so the pin is what makes a bare load name the branch under test.
 
-`.zshenv` exports `DOTFILES_DIR` to the primary checkout on every machine here. A
-run from a worktree that took that value would read what the primary checkout
-declares while the branch under test sat unread.
+A shell can hand the run a `DOTFILES_DIR` naming the primary checkout. A run from
+a worktree that took that value would read what the primary checkout declares
+while the branch under test sat unread.
 
 `tests/shell/test_repo_root.py` is the same question asked of the shell scripts,
 which resolve the checkout themselves rather than through a pin.

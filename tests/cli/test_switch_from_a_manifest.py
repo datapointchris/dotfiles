@@ -77,6 +77,7 @@ def test_the_printed_step_writes_the_profile_and_the_box_s_own_overlay(repo: Pat
     monkeypatch.setenv('XDG_CONFIG_HOME', str(home / '.config'))
     monkeypatch.setattr(paths, 'STATE_HOME', home / '.local/state/dotfiles')
     monkeypatch.setattr(paths, 'REPO_ROOT', repo)
+    monkeypatch.setattr(paths, 'clone', lambda: repo)
     runner = CliRunner()
 
     refused = runner.invoke(app, ['plan'])

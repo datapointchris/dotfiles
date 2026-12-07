@@ -45,8 +45,8 @@ from mutation import targets as target_list
 MARKERS = ('pyproject.toml', 'install/packages.yml')
 """What identifies the checkout.
 
-Anchored on files rather than on `paths.REPO_ROOT`, which honors `$DOTFILES_DIR` — pinned to ~/dotfiles in `.zshenv`, so a harness
-reading it would measure `main` while reporting on a worktree. `tests/e2e/harness.py` was fixed for exactly this.
+Anchored on files rather than on `paths.REPO_ROOT`, which honors an inherited `$DOTFILES_DIR`. A harness reading it
+could measure `main` while reporting on a worktree. `tests/e2e/harness.py` anchors on the same files.
 """
 
 PYTEST_PREFIX = ('uv', 'run', '--frozen', 'pytest')

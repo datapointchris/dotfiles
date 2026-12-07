@@ -24,9 +24,10 @@ offline bundle carries uv and the blocked apps, never the engine or the base.
   and the commit that built it.
 - **`EnterWorktree(path=…)` refuses when the session's directory is outside this repo.** From `~/dev`,
   drive the worktree by absolute path instead.
-- **Run `dotfiles` from `~/dotfiles`, never from inside a worktree** — `cd ~/dotfiles &&` is the
-  prefix. In a shell without `DOTFILES_DIR` exported, `uv run dotfiles` inside a worktree finds the
-  worktree as its root. An apply from there deploys the worktree's config over the machine's.
+- **Change the machine with the installed `dotfiles`, never `uv run dotfiles`.** The installed
+  engine deploys its packaged base from any directory. `uv run` walks up from its own source to the
+  checkout around it. In a worktree, an apply from there deploys the branch's config over the
+  machine's.
 - **To run the branch's logic against the real machine**: `DOTFILES_DIR=/home/chris/dotfiles uv run
   --quiet dotfiles <cmd>` from inside the worktree.
 - **A `uv run` in a worktree leaves a `.venv` there**, which the packages resource reports as
