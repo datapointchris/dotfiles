@@ -8,8 +8,8 @@ What an unpinned version costs is a whole apply spending the network it was told
 not to: GitHub per declared release, a fetch per plugin clone, and every manager
 in `syspkg.NETWORKED`.
 
-The session is also the one place that looks `MACHINE` up, to refuse a box that
-still sets it, and a walk over the package holds every other module to it.
+The session is also the one place that looks `MACHINE` up, to refuse a box with no
+profile that still sets it, and a walk over the package holds every other module to it.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ import dotfiles
 from dotfiles import profile as profiles
 from dotfiles.main import app
 from dotfiles.session import MachineRetired
-from dotfiles.session import RetirementStep
 from dotfiles.session import Session
 from dotfiles.session import refuse_retired_machine
 from dotfiles.vocabulary import ExitCode
@@ -111,54 +110,45 @@ def test_direct_construction_keeps_the_pair_a_caller_set() -> None:
     assert session.refresh is True
 
 
-@pytest.mark.parametrize(
-    ('profile_written', 'step'),
-    [(True, RetirementStep.REMOVE_THE_EXPORT), (False, RetirementStep.WRITE_THE_PROFILE)],
-    ids=['with-a-profile', 'before-the-profile'],
-)
-def test_a_machine_still_named_in_the_env_file_is_refused_with_the_step_that_ends_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile_written: bool, step: RetirementStep
-) -> None:
-    """A box configured for a manifest still exports `MACHINE`, and reading a profile
-    there would converge something other than what the box was set up as."""
+def test_a_machine_with_no_profile_is_refused_with_the_step_that_writes_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With no profile, `MACHINE` names the manifest to convert, so the refusal prints that conversion."""
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
     (tmp_path / '.env').write_text('export MACHINE=old-box\n')
-    if profile_written:
-        profiles.default_path().parent.mkdir(parents=True)
-        profiles.default_path().write_text('schema_version: 1\nmachine: old-box\nplatform: linux\n')
 
     ran = CliRunner().invoke(app, ['plan'])
 
     assert ran.exit_code == ExitCode.USAGE, ran.output
     with pytest.raises(MachineRetired) as refused:
         refuse_retired_machine(profiles.default_path(), tmp_path)
-    assert refused.value.step == step
+    assert 'install/manifests/old-box.yml | dotfiles profile init --from-manifest -' in refused.value.advice
 
 
-@pytest.mark.parametrize('inherited', ['old-box', 'other-box'], ids=['matching-the-profile', 'naming-another-box'])
-def test_a_machine_inherited_after_the_env_file_dropped_it_names_tmux_and_refuses_only_another_box(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], inherited: str
+@pytest.mark.parametrize(
+    ('env_file', 'inherited', 'clears_it'),
+    [('export MACHINE=old-box\n', None, 'perl'), ('export OTHER=1\n', 'other-box', 'tmux set-environment -g -u MACHINE')],
+    ids=['still-in-the-env-file', 'inherited-naming-another-box'],
+)
+def test_a_machine_beside_a_profile_only_warns_and_names_how_to_clear_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    env_file: str,
+    inherited: str | None,
+    clears_it: str,
 ) -> None:
-    """A tmux server started while `~/.env` still exported `MACHINE` hands it to every new pane.
+    """The profile says what the box is, and the run stays on this box whatever `MACHINE` names.
 
-    The profile's own name sends the run nowhere else, so it warns. Another box's
-    name is a choice the profile would override in silence, so it refuses."""
+    A refusal here locked out a box whose tmux server kept the value after `~/.env` dropped it."""
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
-    monkeypatch.setenv('MACHINE', inherited)
     monkeypatch.setenv('TMUX', '/tmp/tmux-1000/default,1,0')
-    (tmp_path / '.env').write_text('export OTHER=1\n')
+    if inherited:
+        monkeypatch.setenv('MACHINE', inherited)
+    (tmp_path / '.env').write_text(env_file)
     profiles.default_path().parent.mkdir(parents=True)
     profiles.default_path().write_text('schema_version: 1\nmachine: old-box\nplatform: linux\n')
 
-    if inherited == 'old-box':
-        refuse_retired_machine(profiles.default_path(), tmp_path)
-        advice = ' '.join(capsys.readouterr().err.split())
-    else:
-        with pytest.raises(MachineRetired) as refused:
-            refuse_retired_machine(profiles.default_path(), tmp_path)
-        advice = refused.value.advice
+    refuse_retired_machine(profiles.default_path(), tmp_path)
 
-    assert 'tmux set-environment -g -u MACHINE' in advice
-    assert 'perl' not in advice
+    assert clears_it in ' '.join(capsys.readouterr().err.split())

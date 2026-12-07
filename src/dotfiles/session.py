@@ -15,7 +15,6 @@ from __future__ import annotations
 import dataclasses as dc
 import functools
 import os
-from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -38,27 +37,10 @@ if TYPE_CHECKING:
     from dotfiles import evidence
 
 
-class RetirementStep(StrEnum):
-    """The step a `MachineRetired` refusal prints, which depends on whether the profile is written yet."""
-
-    WRITE_THE_PROFILE = 'write-the-profile'
-    REMOVE_THE_EXPORT = 'remove-the-export'
-
-
 class MachineRetired(Refusal):
-    """`MACHINE` is still set, in the environment or `~/.env`, while a profile is what says what the box is.
-
-    Refused rather than ignored, per `configuration.md` § "A retired environment
-    variable that picked a target is refused while it is still set": a box still
-    setting it was configured for the manifest it named, and an engine reading
-    the profile instead would change what the box converges to without a word.
-    """
+    """`MACHINE` is still set and no profile exists, so the refusal prints the step that writes one from its manifest."""
 
     code = ExitCode.USAGE
-
-    def __init__(self, message: str, *, advice: str, step: RetirementStep) -> None:
-        super().__init__(message, advice=advice)
-        self.step = step
 
 
 LAST_MANIFESTS_FALLBACK = '<the last commit holding install/manifests/>'
@@ -86,16 +68,16 @@ def last_manifests_commit(repo: Path) -> str:
 
 
 def refuse_retired_machine(profile_path: Path, repo: Path, home: Path | None = None) -> None:
-    """Refuse while `MACHINE` is set, printing the step that ends it.
+    """Refuse while `MACHINE` is set and no profile exists, printing the step that writes one.
 
-    With no profile yet, the step writes one from the manifest `MACHINE` names, as
-    the last commit holding the manifests has it, with the box's local overlay.
-    With a profile already written, the shell still exports the old value from
-    `~/.env`, and rewriting the profile there would be wrong.
+    The step converts the manifest `MACHINE` names, as the last commit holding the
+    manifests has it, with the box's local overlay.
 
-    A value only inherited from a parent, such as a tmux server started before
-    `~/.env` dropped it, warns instead where it names the profile's own machine.
-    Ignoring it then sends the run nowhere the profile would not.
+    Beside a profile, a set `MACHINE` only warns. It chose which declaration this
+    box took, never where a run writes, so ignoring it leaves the run on this box
+    under its own profile. `configuration.md` § "The release refuses a retired
+    variable that chose where a command writes, while it is still set" draws that
+    line.
     """
     exported = declared_machine(home)
     named = os.environ.get('MACHINE') or exported
@@ -104,14 +86,8 @@ def refuse_retired_machine(profile_path: Path, repo: Path, home: Path | None = N
     where = 'the environment' if os.environ.get('MACHINE') else '~/.env'
     end_it = _how_to_end_machine(exported)
     if profile_path.is_file():
-        if not exported and named == _profile_machine(profile_path):
-            warn(f'MACHINE={named} is inherited and matches {paths.under_home(profile_path)}, so this run goes on. To clear it: {end_it}')
-            return
-        raise MachineRetired(
-            f'MACHINE={named} is set in {where}, and {paths.under_home(profile_path)} now says what this box is',
-            advice=end_it,
-            step=RetirementStep.REMOVE_THE_EXPORT,
-        )
+        warn(f'MACHINE={named} is set in {where}, and dotfiles reads {paths.under_home(profile_path)} instead. To clear it: {end_it}')
+        return
     commit = last_manifests_commit(repo)
     shown = paths.under_home(repo)
     raise MachineRetired(
@@ -120,16 +96,7 @@ def refuse_retired_machine(profile_path: Path, repo: Path, home: Path | None = N
             f'write the profile from the manifest MACHINE names: git -C {shown} show {commit}:install/manifests/{named}.yml '
             f'| dotfiles profile init --from-manifest - --local-overlay-from {commit}. Then {end_it}'
         ),
-        step=RetirementStep.WRITE_THE_PROFILE,
     )
-
-
-def _profile_machine(profile_path: Path) -> str:
-    """The profile's `machine:`, or '' where the profile cannot be read, so the refusal stands."""
-    try:
-        return profiles.load(profile_path).machine
-    except profiles.ProfileError:
-        return ''
 
 
 def _how_to_end_machine(exported: str) -> str:

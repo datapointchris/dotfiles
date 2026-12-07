@@ -125,10 +125,12 @@ file full of API tokens safe.
 
 No coordinate reaches this file, for the reasons [the architecture
 overview](index.md) gives, and neither does the machine's name: the profile at
-`~/.config/dotfiles/profile.yml` is what names the box. A session refuses while
-`~/.env` or the environment still sets `MACHINE`, and prints the step that
-removes the line, because reading a profile there would converge something
-other than what the box was set up as.
+`~/.config/dotfiles/profile.yml` is what names the box. With no profile, a
+session refuses while `~/.env` or the environment still sets `MACHINE`, and
+prints the step that writes one from the manifest it names. Beside a profile, a
+set `MACHINE` only warns and names how to clear it. It chose which declaration
+the box took, never where a run writes, so the run stays on this box under its
+own profile.
 
 The first `dotfiles apply` writes the whole file from the profile.
 Hand-authoring it is what left `NVIM_AI_ENABLED` set on every machine and read

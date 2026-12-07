@@ -135,9 +135,10 @@ display stack, virtualization), and lists the overlays it stacks over base. `dot
 writes one and `schemas/profile.schema.json` is its contract. Nothing is detected, because a guess
 cannot tell a managed network from a personal one. A profile names a `platform:` bundle or writes
 the four axes out, and both select the same directories. Never enumerate the coordinate directories
-in prose — `eza -1 -D configs apps shell` lists the ones that exist. A session refuses while
-`MACHINE` is still set, and prints the step that ends it. Why trust and capacity are not
-axes: `docs/architecture/index.md`.
+in prose — `eza -1 -D configs apps shell` lists the ones that exist. With no profile, a session
+refuses while `MACHINE` is set, and prints the step that writes one from its manifest. Beside a
+profile, a set `MACHINE` only warns. Why trust and capacity are not axes:
+`docs/architecture/index.md`.
 
 **An overlay is another tree of `configs/`, `apps/`, `shell/` and `install/` rows, stacked over
 base.** Each apply snapshots base and every overlay into a generation under
