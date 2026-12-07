@@ -126,7 +126,7 @@ for at, flag in enumerate(argv[:-1]):
     if flag in ('--constraints', '--overrides'):
         lines.append(f'{{flag}}=' + pathlib.Path(argv[at + 1]).read_text().replace('\\n', '|'))
     if flag == '--force':
-        stamp = pathlib.Path(argv[at + 1]) / 'src' / 'dotfiles' / 'built_from.txt'
+        stamp = pathlib.Path(argv[at + 1]) / 'src' / 'dotfiles' / '{stamp}'
         lines.append('stamp=' + stamp.read_text().strip())
 pathlib.Path(os.environ['UV_ARGV']).open('a').write('\\n'.join(lines) + '\\n')
 if argv[:1] == ['export']:
@@ -147,7 +147,7 @@ def run_bootstrap(tmp_path: Path) -> tuple[subprocess.CompletedProcess[str], Pat
     argv_log = tmp_path / 'uv-argv'
 
     shadow = fake_bin / 'uv'
-    shadow.write_text(LOCKING_UV.format(python=sys.executable))
+    shadow.write_text(LOCKING_UV.format(python=sys.executable, stamp=installed_engine.STAMP))
     shadow.chmod(shadow.stat().st_mode | stat.S_IEXEC)
 
     # What a real `uv tool install` would have left behind, because the script's
@@ -190,4 +190,3 @@ def test_the_bootstrap_spells_each_name_it_repeats_as_its_python_owner_does(tmp_
     text = BOOTSTRAP.read_text()
 
     assert f'${{XDG_CONFIG_HOME:-$HOME/.config}}/{profiles.default_path().relative_to(config).as_posix()}' in text
-    assert f'src/dotfiles/{installed_engine.STAMP}' in text

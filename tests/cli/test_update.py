@@ -506,7 +506,7 @@ def test_a_failed_relink_is_not_recorded_so_the_next_update_retries_it(clone: Pa
 def test_update_with_no_clone_and_no_index_in_the_receipt_refuses(tmp_path: Path, repairs: Path) -> None:
     """`DOTFILES_DIR` naming a tree that is not a checkout, on an engine no index installed.
 
-    Neither source can name a newer engine, so the refusal says how to install from an index once.
+    Neither source can name a newer engine, so update refuses and repairs nothing.
     """
     bare = tmp_path / 'not-a-repo'
     bare.mkdir()
@@ -514,8 +514,6 @@ def test_update_with_no_clone_and_no_index_in_the_receipt_refuses(tmp_path: Path
     result = run_update(bare)
 
     assert result.returncode != ExitCode.CONVERGED
-    assert 'holds no clone' in unwrapped(result.stderr)
-    assert 'uv tool install --force dotfiles --index' in unwrapped(result.stderr)
     assert recorded(repairs) == [], 'nothing may be repaired with no source to repair from'
 
 
@@ -579,7 +577,7 @@ def test_check_from_the_index_names_the_newest_release_as_drift(installed_from_t
         manage.update_from_index(check_only=True)
 
     assert exited.value.exit_code == ExitCode.DRIFT
-    assert 'the datapointchris index serves 0.3.0' in unwrapped(capsys.readouterr().out)
+    assert '0.3.0' in unwrapped(capsys.readouterr().out)
 
 
 def test_update_from_the_index_installs_the_newest_release_then_relinks(

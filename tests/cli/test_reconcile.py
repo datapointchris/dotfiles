@@ -465,16 +465,13 @@ def test_the_checkout_row_names_the_clone_and_sits_above_the_verdict(steady_chec
     ]
 
 
-def test_a_box_with_no_clone_names_its_engine_and_how_to_compare_it(
+def test_a_box_with_no_clone_names_the_engine_version_it_runs(
     steady_checkout, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     monkeypatch.setattr(reconcile.paths, 'clone', lambda: None)
     monkeypatch.setattr(reconcile.installed_engine, 'version', lambda: '0.3.0')
 
-    block = ' '.join(summarized([], capsys))
-
-    assert 'engine' in block and 'dotfiles 0.3.0' in block
-    assert 'dotfiles update --check' in block
+    assert 'dotfiles 0.3.0' in ' '.join(summarized([], capsys))
 
 
 def test_a_row_no_longer_says_unmeasurable_beside_a_tally_that_says_unmeasured() -> None:

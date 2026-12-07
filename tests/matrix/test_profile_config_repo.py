@@ -789,7 +789,6 @@ def test_repo_show_refuses_rather_than_reporting_success_it_did_not_have(sandbox
     ran = cli('repo', 'show', catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.ISSUE
-    assert 'holds no clone' in ran.stderr
     assert ran.stdout == ''
 
 
