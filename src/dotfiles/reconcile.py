@@ -40,7 +40,6 @@ from dotfiles import paths
 from dotfiles import privilege as privileges
 from dotfiles import providers
 from dotfiles import publishing
-from dotfiles import questions
 from dotfiles import refusal
 from dotfiles import registry
 from dotfiles import runs
@@ -617,8 +616,14 @@ def report_summary(results: Sequence[ResourceResult], lens: Lens, machine: str) 
         if result.verdict is not ResourceVerdict.CONVERGED:
             render_summary_row(str(result.verdict), result.address, result.detail.replace('\n', '; '), console)
 
-    standing, behind = checkout.standing(dt.datetime.now(dt.UTC))
-    render_summary_row(str(ResourceVerdict.DRIFT if behind else ResourceVerdict.CONVERGED), 'repo', standing, console)
+    if (clone := paths.clone()) is not None:
+        standing, behind = checkout.standing(dt.datetime.now(dt.UTC), clone)
+        if rebuild := installed_engine.rebuild_reason(clone):
+            standing, behind = f'{standing}; {rebuild}, not HEAD — run: dotfiles update', True
+        render_summary_row(str(ResourceVerdict.DRIFT if behind else ResourceVerdict.CONVERGED), 'repo', standing, console)
+    else:
+        engine = f'dotfiles {installed_engine.version() or "(unknown)"}, with its base inside it — compare: dotfiles update --check'
+        render_summary_row(str(ResourceVerdict.CONVERGED), 'engine', engine, console)
     checkout.report_stray_branch()
 
     console.print()
@@ -835,56 +840,6 @@ def gating(broken: tuple[validate.Finding, ...], selection: engine.Selection) ->
     return tuple(finding for finding in broken if concerns(finding) not in vocabulary.RESOURCES or concerns(finding) in selected)
 
 
-def run_engine_built_from_base(session: Session, *, offline: bool) -> None:
-    """Reinstall the engine and run again from it, where the engine is not a build of the base this apply deploys.
-
-    Offline, the newest staged bundle that carries an engine is the base: its base
-    replaces `paths.installed_base()` and its wheel the engine. An editable engine
-    is replaced too, because the clone it runs from is no longer the base. Online,
-    the base is the checkout. An editable engine there carries no commit and is the
-    base already, so it is left alone, and so is the run an earlier relaunch started.
-    """
-    if installed_engine.relaunched():
-        return
-    engine = installed_engine.commit()
-    if offline and (carried := bundled_engine(session)) is not None:
-        wheel, base, built_from = carried
-        if built_from == engine and session.repo == paths.installed_base():
-            return
-        hint(f'the staged bundle carries the engine and base at {built_from[:12]}, so installing them')
-        if not installed_engine.install_wheel(wheel, wheel.parent.parent / 'wheels', base):
-            raise installed_engine.EngineError(
-                f'uv would not install the engine from {wheel.name}', advice='the installed base is left as it was'
-            )
-        installed_engine.relaunch(built_from, installed_engine.adopt_base(base))
-    if not engine:
-        return
-    built_from = installed_engine.base_commit(session.repo)
-    if not built_from or built_from == engine:
-        return
-    hint(f'the engine was built from {engine[:12]} and the base is {built_from[:12]}, so reinstalling the engine')
-    if not installed_engine.install_from(session.repo):
-        raise installed_engine.EngineError(f'uv would not reinstall the engine from {paths.under_home(session.repo)}')
-    installed_engine.relaunch(built_from, session.repo)
-
-
-def bundled_engine(session: Session) -> tuple[Path, Path, str] | None:
-    """The newest staged bundle's wheel, base and commit, refused where the bundle was built for another machine."""
-    staged = offline_bundle.describe()
-    for directory, described in zip(staged.bundles, staged.descriptions, strict=True):
-        wheels = sorted((directory / installed_engine.ENGINE_DIR).glob('dotfiles-*.whl'))
-        base = directory / installed_engine.BASE_DIR
-        if not wheels or not base.is_dir():
-            continue
-        if described.machine and described.machine != session.profile.machine:
-            raise installed_engine.EngineError(
-                f"{directory.name} was built for {described.machine}, and this box's profile names {session.profile.machine}",
-                advice='stage the bundle built for this box, or request one: dotfiles bundle request',
-            )
-        return wheels[-1], base, installed_engine.base_commit(base)
-    return None
-
-
 def apply_machine(
     selection: engine.Selection,
     profile: Path | None = None,
@@ -896,7 +851,6 @@ def apply_machine(
     reinstall: bool = False,
     discard_drift: bool = False,
     generation: int | None = None,
-    remove_clone: bool = False,
     flags: dict | None = None,
     as_json: bool = False,
     request_bundle: RequestBundle | None = None,
@@ -944,7 +898,6 @@ def apply_machine(
             reinstall=reinstall,
             discard_drift=discard_drift,
             generation=generation,
-            remove_clone=remove_clone,
         )
     except refusal.Refusal as refused:
         # Every one of these carries its own code — `MachineRetired` is USAGE
@@ -953,11 +906,6 @@ def apply_machine(
         # never this frame's. Reported through the shared boundary, which is what
         # every other door in the tool prints a refusal with, marker and advice
         # line included.
-        return output.report(refused)
-
-    try:
-        run_engine_built_from_base(session, offline=offline)
-    except refusal.Refusal as refused:
         return output.report(refused)
 
     # After the profile is read, so the gate holds this box's own declaration
@@ -1005,43 +953,11 @@ def apply_machine(
     # generation between this run's measuring and its switch.
     try:
         with generations.apply_lock(generations.default_root()) as held:
-            code = walked_apply(
+            return walked_apply(
                 session.holding(held), selection, began, entries=entries, flags=flags, as_json=as_json, request_bundle=request_bundle
             )
     except generations.ApplyRunning as running:
         return output.report(running)
-    if code is ExitCode.CONVERGED:
-        retire_clone(session)
-    return code
-
-
-def retire_clone(session: Session, clone: Path | None = None) -> None:
-    """Remove the clone a box no longer reads, once its first apply from a bundle's base has linked `~`.
-
-    Last, so a failed apply leaves the clone it could still go back to. It asks
-    first: y/N on a terminal, default no, and `--remove-clone` off one. A clone
-    that is dirty or holds a commit no remote has moves aside instead, and the
-    line names where.
-    """
-    clone = clone or Path.home() / 'dotfiles'
-    if session.repo != paths.installed_base() or not paths.looks_like_repo(clone):
-        return
-    if not session.remove_clone:
-        if not questions.asking(None):
-            hint(f'{paths.under_home(clone)} is no longer read; remove it with: dotfiles apply --offline --remove-clone')
-            return
-        if not questions.confirmed(f'{paths.under_home(clone)} is no longer read. Remove it?', 'removed it', yes=False, no_input=False):
-            return
-    dirty = checkout.git(clone, 'status', '--porcelain').stdout.strip()
-    unpushed = checkout.git(clone, 'log', '--branches', '--not', '--remotes', '--oneline').stdout.strip()
-    if dirty or unpushed:
-        aside = clone.with_name(f'dotfiles-moved-aside-{dt.datetime.now(dt.UTC):%Y%m%dT%H%M%SZ}')
-        clone.rename(aside)
-        held = 'uncommitted changes' if dirty else 'unpushed commits'
-        hint(f'{paths.under_home(clone)} held {held}, so it moved to {paths.under_home(aside)}')
-        return
-    shutil.rmtree(clone)
-    hint(f'removed {paths.under_home(clone)}, which no apply reads now')
 
 
 def writes_generation(selection: engine.Selection) -> bool:

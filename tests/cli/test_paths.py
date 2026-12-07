@@ -58,10 +58,11 @@ def test_an_editable_install_resolves_by_walking_up(tmp_path: Path, monkeypatch:
     assert paths.repo_root() == checkout.resolve()
 
 
-def test_a_non_editable_install_falls_through_to_the_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The bug: walking up from site-packages reaches .../lib/python3.13, which
-    exists and is not a checkout, so the old code returned it and every path
-    below was wrong without anything saying so."""
+def test_a_tool_install_reads_its_packaged_base_even_beside_a_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Walking up from site-packages reaches .../lib/python3.13, which exists and
+    is not a checkout, so returning it would leave every path below wrong without
+    anything saying so. A clone at `~/dotfiles` is what `update` builds from, never
+    what apply deploys."""
     installed = tmp_path / 'tools' / 'dotfiles' / 'lib' / 'python3.13' / 'site-packages' / 'dotfiles'
     installed.mkdir(parents=True)
     module = installed / 'paths.py'
@@ -75,4 +76,4 @@ def test_a_non_editable_install_falls_through_to_the_checkout(tmp_path: Path, mo
 
     walked = Path(module).resolve().parents[2]
     assert walked.is_dir(), 'the wrong answer has to be a real directory, or this proves nothing'
-    assert paths.repo_root() == home.resolve()
+    assert paths.repo_root() == paths.PACKAGED_BASE

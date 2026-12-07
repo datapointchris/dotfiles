@@ -24,6 +24,18 @@ dotfiles apply
 commands back; `dotfiles plan` says what `apply` would change before it changes
 anything.
 
+Where a box needs no clone, install a release instead. Each release carries the
+configs, shell and apps it deploys:
+
+```bash
+uv tool install --force dotfiles --index datapointchris=<url>
+dotfiles profile init --machine my-desk --platform archlinux
+dotfiles apply
+```
+
+`<url>` is the `datapointchris` row under `uv_indexes` in `install/packages.yml`.
+`dotfiles update` keeps either box current.
+
 A box's declaration is `~/.config/dotfiles/profile.yml`, outside this checkout.
 `dotfiles profile init --machine NAME --platform archlinux` writes one, and
 `dotfiles profile show` says what it resolves to. `./install.sh --help` says

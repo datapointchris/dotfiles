@@ -90,23 +90,31 @@ the old box alive and networked, and neither is recoverable afterwards
 rather than trusting an old reading — the blocked set has twice been wrong in
 the direction of carrying tools that were never actually blocked.
 
-Rebuild by registering the new Ubuntu rootfs as the distro. Get the bundle onto
-the new WSL filesystem and install from there rather than across a mounted drive;
-`--offline` unpacks it into the cache itself, so nothing needs unpacking by hand.
-Until the bootstrap runs, the fresh box has no CLI that could ask a bundle
-service. So its first bundle always arrives by hand.
+Rebuild by registering the new Ubuntu rootfs as the distro. This box holds no
+clone. Its network reaches the package index, so it installs the engine from
+there. The engine carries the base it deploys. Copy the bundle into `~` on the new
+WSL filesystem rather than reading it across a mounted drive. Until the engine is
+installed, the box has no CLI that could ask a bundle service. So its first
+bundle always arrives by hand.
 
 ```bash
-./install.sh --offline
+curl -LsSf https://astral.sh/uv/install.sh | sh
+uv tool install --force dotfiles --index datapointchris=<url>
+dotfiles bundle stage
 dotfiles plan --offline
 dotfiles apply --offline
 ```
 
-The bootstrap needs `--offline`, because uv and the wheels come from the bundle,
-and it prints the apply line with the flag. The config this box deploys names
-the hosts its network blocks. So the first plan and apply take those items from
-the staged bundle and measure and install the rest from the network. `--offline`
-asks no bundle service. This box holds no secret for one yet.
+`<url>` is the `datapointchris` row under `uv_indexes` in `install/packages.yml`.
+Where the uv installer stops on a blocked host, take uv from the bundle instead:
+`tar -xzf <bundle> -C ~/.local/bin --strip-components=2 installers/bin/uv`. `bundle stage` unpacks the newest archive in `~`, because
+`plan` reads only what is staged. The config this box deploys names the hosts its
+network blocks. So the first plan and apply take those items from the staged
+bundle and measure and install the rest from the network. `--offline` asks no
+bundle service. This box holds no secret for one yet.
+
+uv's receipt records the index. Each later `dotfiles update` reads it there and
+installs the newest release.
 
 The `plan` in between matters most on this box, where a run started without one
 has sat on a blocked cargo download having never said what it meant to fetch.
@@ -114,9 +122,8 @@ has sat on a blocked cargo download having never said what it meant to fetch.
 Every run after the first is a plain `dotfiles apply`. It routes the same way,
 and asks the bundle service for any blocked item no staged bundle carries.
 
-None of these lines needs the bootstrap again. A bundle that arrives
-later — a newer one carried over to a machine already built — is unpacked by the
-next `apply`, which stages the newest archive in the download cache,
+A bundle that arrives later — a newer one carried over to a machine already
+built — is unpacked by the next `apply`, which stages the newest archive in the download cache,
 `./` or `~/` unless that archive is the one already staged. `dotfiles bundle
 stage` unpacks without installing, for looking at a bundle before it lands.
 

@@ -7,7 +7,8 @@ that reached in to move it would be testing the patch rather than the code.
 
 The command itself is exercised through `DOTFILES_DIR`, which is the documented
 way to point the whole package at another tree, in a subprocess so that the
-import-time binding happens against it. That subprocess runs a copy of the package
+import-time binding happens against it. `UV_TOOL_DIR` points at an empty
+directory, so no case reads the receipt of the engine this box runs. That subprocess runs a copy of the package
 stamped with the commit its engine was built from, because the suite's own
 editable install names none, and an engine that names no commit is always
 reinstalled. `dotfiles` and `uv` are shadowed by spies in every case, because
@@ -26,6 +27,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import typer
 from matrix.harness import unwrapped
 from spies import executable
 from spies import install_spy
@@ -35,7 +37,12 @@ import dotfiles
 from dotfiles import checkout
 from dotfiles import installed_engine
 from dotfiles import paths
+from dotfiles import python_index
 from dotfiles.commands import manage
+from dotfiles.effects import Completed
+from dotfiles.providers import Kind
+from dotfiles.providers import Result
+from dotfiles.providers import uvtool
 from dotfiles.vocabulary import ExitCode
 
 NOW = dt.datetime(2026, 8, 8, 12, 0, tzinfo=dt.UTC)
@@ -52,6 +59,7 @@ def git(repo: Path, *args: str) -> str:
 
 
 def commit(repo: Path, name: str, text: str) -> None:
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
     (repo / name).write_text(text)
     git(repo, 'add', name)
     git(repo, 'commit', '-m', f'add {name}')
@@ -59,11 +67,14 @@ def commit(repo: Path, name: str, text: str) -> None:
 
 @pytest.fixture
 def remote(tmp_path: Path) -> Path:
-    """The upstream, with one commit on `main`."""
+    """The upstream, with one commit on `main` holding the marker of a dotfiles clone and a package to stamp."""
     origin = tmp_path / 'origin'
     origin.mkdir()
     git(origin, 'init', '--quiet', '--initial-branch=main')
-    commit(origin, 'README.md', 'first\n')
+    (origin / 'src' / 'dotfiles').mkdir(parents=True)
+    (origin / 'src' / 'dotfiles' / '__init__.py').write_text('')
+    git(origin, 'add', 'src')
+    commit(origin, str(paths.REPO_MARKER), 'first\n')
     return origin
 
 
@@ -220,7 +231,8 @@ def run_update(repo: Path, *args: str, built_from: str = '') -> subprocess.Compl
     `built_from` names the commit the running engine was built from. Left empty, the
     engine names none, as an editable install does.
     """
-    env = {**os.environ, 'DOTFILES_DIR': str(repo), 'XDG_STATE_HOME': str(repo.parent / 'state')}
+    scratch = repo.parent
+    env = {**os.environ, 'DOTFILES_DIR': str(repo), 'XDG_STATE_HOME': str(scratch / 'state'), 'UV_TOOL_DIR': str(scratch / 'uv-tools')}
     if built_from:
         env['PYTHONPATH'] = str(engine_built_from(repo, built_from))
     return subprocess.run([sys.executable, '-m', 'dotfiles.main', 'update', *args], check=False, capture_output=True, text=True, env=env)
@@ -329,17 +341,19 @@ def test_a_pull_touching_nothing_deployed_leaves_the_symlinks_alone(clone: Path,
 
 def test_a_pull_past_the_engine_s_commit_reinstalls_it_from_a_copy_of_the_new_one(clone: Path, remote: Path, repairs: Path) -> None:
     """The engine is a copy rather than editable, so every commit it was not built
-    from needs a rebuild. It installs from an export of the commit, never from the
-    checkout, so an edit nobody committed never reaches the engine."""
+    from needs a rebuild. It installs from a scratch clone of the commit, so an
+    uncommitted edit never reaches the engine. The relink follows, because the
+    new engine carries the base that `~` links from."""
     built_from = head(clone)
     commit(remote, 'notes.md', 'prose\n')
 
     result = run_update(clone, built_from=built_from)
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
-    [install] = recorded(repairs)
+    install, relink = recorded(repairs)
     assert install[:3] == ['tool', 'install', '--reinstall']
     assert Path(install[-1]) != clone
+    assert relink == ['symlinks', 'apply']
 
 
 def test_an_engine_that_names_no_commit_is_reinstalled_as_a_copy(clone: Path, repairs: Path) -> None:
@@ -347,7 +361,7 @@ def test_an_engine_that_names_no_commit_is_reinstalled_as_a_copy(clone: Path, re
     result = run_update(clone)
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
-    assert [call[:3] for call in recorded(repairs)] == [['tool', 'install', '--reinstall']]
+    assert [call[:3] for call in recorded(repairs)] == [['tool', 'install', '--reinstall'], ['symlinks', 'apply']]
 
 
 def test_both_repairs_run_in_the_order_the_venv_rebuild_demands(clone: Path, remote: Path, repairs: Path) -> None:
@@ -489,17 +503,18 @@ def test_a_failed_relink_is_not_recorded_so_the_next_update_retries_it(clone: Pa
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_update_outside_a_git_repository_refuses_before_pulling(tmp_path: Path, repairs: Path) -> None:
-    """`DOTFILES_DIR` naming a directory that is not a checkout, which is what a
-    half-finished rebuild leaves behind."""
+def test_update_with_no_clone_and_no_index_in_the_receipt_refuses(tmp_path: Path, repairs: Path) -> None:
+    """`DOTFILES_DIR` naming a tree that is not a checkout, on an engine no index installed.
+
+    Neither source can name a newer engine, so update refuses and repairs nothing.
+    """
     bare = tmp_path / 'not-a-repo'
     bare.mkdir()
 
     result = run_update(bare)
 
     assert result.returncode != ExitCode.CONVERGED
-    assert 'is this a git repository' in result.stderr
-    assert recorded(repairs) == [], 'nothing may be repaired on a tree that was never read'
+    assert recorded(repairs) == [], 'nothing may be repaired with no source to repair from'
 
 
 def test_check_reports_an_unreachable_remote_rather_than_a_position(clone: Path) -> None:
@@ -518,7 +533,79 @@ def test_check_on_a_checkout_tracking_nothing_says_so_and_converges(clone: Path)
     nothing to be behind."""
     git(clone, 'checkout', '--quiet', '-b', 'local-only')
 
-    result = run_update(clone, '--check')
+    result = run_update(clone, '--check', built_from=head(clone))
 
     assert result.returncode == ExitCode.CONVERGED
     assert 'tracks no upstream branch' in result.stderr
+
+
+def test_check_reads_an_engine_built_from_another_commit_as_drift(clone: Path) -> None:
+    """The base rides inside the engine, so a HEAD the engine was not built from has not reached the machine."""
+    built_from = head(clone)
+    commit(clone, 'mine.md', 'mine\n')
+
+    result = run_update(clone, '--check', built_from=built_from)
+
+    assert result.returncode == ExitCode.DRIFT
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Updating from the package index, on a box that holds no clone
+#
+# In-process, because neither the index nor the reinstall can run here. The
+# receipt is real, so the index is read from where uv records it.
+# ─────────────────────────────────────────────────────────────────────────────
+
+INDEX = ('datapointchris', 'https://pypi.example.invalid/simple/')
+
+
+@pytest.fixture
+def installed_from_the_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An engine at 0.1.0 whose receipt names the index, which lists a newer release and a newer prerelease."""
+    receipt = tmp_path / 'uv-tools' / installed_engine.NAME / 'uv-receipt.toml'
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text(
+        f'[tool]\nrequirements = [{{ name = "dotfiles" }}]\n\n[tool.options]\nindex = [{{ name = "{INDEX[0]}", url = "{INDEX[1]}" }}]\n'
+    )
+    monkeypatch.setenv('UV_TOOL_DIR', str(tmp_path / 'uv-tools'))
+    monkeypatch.setattr(installed_engine, 'version', lambda: '0.1.0')
+    monkeypatch.setattr(python_index, 'listed', lambda _page: ['0.1.0', '0.3.0', '0.4.0rc1'])
+
+
+def test_check_from_the_index_names_the_newest_release_as_drift(installed_from_the_index: None, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(typer.Exit) as exited:
+        manage.update_from_index(check_only=True)
+
+    assert exited.value.exit_code == ExitCode.DRIFT
+    assert '0.3.0' in unwrapped(capsys.readouterr().out)
+
+
+def test_update_from_the_index_installs_the_newest_release_then_relinks(
+    installed_from_the_index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The install names the repo, because `uvtool.install` reads the release's lock at its tag there."""
+    installs: list[object] = []
+    ran: list[list[str]] = []
+
+    def install(entry: object, *, offline: bool, again: bool = False) -> Result:
+        installs.append(entry)
+        return Result(True, 'dotfiles installed', kind=Kind.APPLIED)
+
+    def run(command: list[str], output: object) -> Completed:
+        ran.append(list(command))
+        return Completed(tuple(command), 0, '')
+
+    def leave(code: int) -> None:
+        raise SystemExit(code)
+
+    monkeypatch.setattr(uvtool, 'install', install)
+    monkeypatch.setattr(manage, 'run', run)
+    monkeypatch.setattr(manage.os, '_exit', leave)
+
+    with pytest.raises(SystemExit) as exited:
+        manage.update_from_index(check_only=False)
+
+    assert exited.value.code == ExitCode.CONVERGED
+    [entry] = installs
+    assert (entry.index, entry.index_url, entry.version, entry.repo) == (*INDEX, '0.3.0', 'datapointchris/dotfiles')  # type: ignore[attr-defined]
+    assert ran == [['dotfiles', 'symlinks', 'apply']]

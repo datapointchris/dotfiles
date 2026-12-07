@@ -163,7 +163,7 @@ def test_a_second_bundle_stacks_rather_than_merging(tmp_path, staging) -> None:
     first = archive(
         tmp_path,
         'dotfiles-offline-v20260101T010000Z-wsl-linux-x86_64.tar.gz',
-        files={'bin/uv': 'old', 'wheels/one.whl': 'kept'},
+        files={'bin/uv': 'old', 'binaries/one': 'kept'},
     )
     second = archive(tmp_path, 'dotfiles-offline-v20260810T010000Z-wsl-linux-x86_64.tar.gz', files={'bin/uv': 'new'})
 
@@ -171,7 +171,7 @@ def test_a_second_bundle_stacks_rather_than_merging(tmp_path, staging) -> None:
     offline_bundle.stage(second, MACHINE_NAME, '')
 
     assert providers.bundle_file('bin/uv').read_text() == 'new'
-    assert providers.bundle_file('wheels/one.whl').read_text() == 'kept'
+    assert providers.bundle_file('binaries/one').read_text() == 'kept'
     assert len(providers.staged_bundles()) == 2
 
 
@@ -196,15 +196,15 @@ def test_the_older_bundle_still_answers_for_what_the_newer_left_out(tmp_path, st
 
 def test_re_staging_one_archive_leaves_the_others_alone(tmp_path, staging) -> None:
     """An interrupted stage can be repeated. Replacing the whole staging directory
-    would take the wheels a half-finished run still needs."""
-    first = archive(tmp_path, 'dotfiles-offline-v20260101T010000Z-wsl-linux-x86_64.tar.gz', files={'wheels/one.whl': 'kept'})
+    would take the binaries a half-finished run still needs."""
+    first = archive(tmp_path, 'dotfiles-offline-v20260101T010000Z-wsl-linux-x86_64.tar.gz', files={'binaries/one': 'kept'})
     second = archive(tmp_path, 'dotfiles-offline-v20260810T010000Z-wsl-linux-x86_64.tar.gz', files={'bin/uv': 'new'})
 
     offline_bundle.stage(first, MACHINE_NAME, '')
     offline_bundle.stage(second, MACHINE_NAME, '')
     offline_bundle.stage(second, MACHINE_NAME, '')
 
-    assert providers.bundle_file('wheels/one.whl').read_text() == 'kept'
+    assert providers.bundle_file('binaries/one').read_text() == 'kept'
     assert len(providers.staged_bundles()) == 2
 
 

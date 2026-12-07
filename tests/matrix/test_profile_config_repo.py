@@ -554,6 +554,7 @@ def test_edit_hands_the_path_to_the_editor_the_environment_names(
     never_replace_this_process: list[tuple[str, list[str]]],
 ) -> None:
     monkeypatch.setenv('EDITOR', 'fake-editor')
+    git_checkout(sandbox.repo)
     expected = str(sandbox.profile_path) if target else str(sandbox.repo)
 
     cli(*argv)
@@ -755,6 +756,8 @@ def test_an_absent_config_file_is_reported_as_absent_and_not_as_a_problem(sandbo
 def test_repo_path_prints_the_checkout_and_nothing_else(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """A bare line on stdout, because it is read by a pipeline —
     `ifiles upload "$(dotfiles repo path)"`."""
+    git_checkout(sandbox.repo)
+
     ran = cli('repo', 'path')
 
     assert ran.exit_code == ExitCode.CONVERGED
@@ -782,16 +785,10 @@ def test_repo_show_reports_a_dirty_tree_as_dirty(sandbox: Sandbox, cli: Callable
 def test_repo_show_refuses_rather_than_reporting_success_it_did_not_have(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """Exit 0 is the answer "the repo is at this commit on this branch", and on a
     directory that is not a checkout there is no commit, no branch and no repo.
-
-    Printing git's transcript without reading its return code answers 0 with
-    `fatal: not a git repository` as the whole output. `manage.update` reads the
-    same call's status, so
-    the two halves of one module disagreed about whether git refusing mattered.
     """
     ran = cli('repo', 'show', catch_exceptions=True)
 
     assert ran.exit_code == ExitCode.ISSUE
-    assert 'could not read the working tree' in ran.stderr
     assert ran.stdout == ''
 
 

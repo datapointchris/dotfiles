@@ -1,16 +1,8 @@
 """Finding a bundle archive, and unpacking it where every provider looks.
 
-install.sh does these same two things in POSIX sh and keeps its own copy on
-purpose: the CLI that would run this is the thing the bundle exists to install,
-so the bootstrap has nothing to call. What is deliberately not duplicated is
-where a staged bundle lives — `paths.staging_dir()` answers that on both sides.
-
-This exists because staging and converging stopped being one act. install.sh
-ended in `exec dotfiles apply` until a bare run converged a machine nobody had
-asked to converge, and the split that fixed it left `apply --offline` refusing on
-a machine whose only fault was a bundle still in its tarball — with the
-bootstrap, which reinstalls uv and the whole CLI, as the only thing that would
-unpack it.
+Staging is its own act, apart from converging. `dotfiles bundle stage` unpacks a
+tarball without installing anything, and an apply unpacks the newest one it finds
+before reading what the bundle carries.
 """
 
 from __future__ import annotations

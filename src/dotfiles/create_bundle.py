@@ -28,7 +28,6 @@ import re
 import shutil
 import tarfile
 import tempfile
-import tomllib
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -38,9 +37,7 @@ from typing import Any
 import httpx2
 
 from dotfiles import catalog
-from dotfiles import effects
 from dotfiles import github_release
-from dotfiles import installed_engine
 from dotfiles import machine as machines
 from dotfiles import paths
 from dotfiles import profile as profiles
@@ -106,11 +103,9 @@ mean the same thing to the next build.
 ARCHIVE_MEMBER = 'installers'
 """The archive's single top-level directory, whatever the tarball is called.
 
-Written here and read nowhere else that matters: both stagers find the member by
-its `manifest.txt` rather than by this name — `offline_bundle.stage` because it
-takes whichever directory it finds, `install.sh` because a bootstrap that knew
-the producer's word for its own staging directory was the only reader in the
-fleet that cared. So this string is the bundler's choice alone, and changing it
+Written here and read nowhere else that matters: `offline_bundle.stage` finds the
+member by its `manifest.txt` rather than by this name, and takes whichever
+directory it finds. So this string is the bundler's choice alone, and changing it
 breaks nothing but the tests that pack an archive with it.
 """
 
@@ -123,18 +118,15 @@ BUNDLE_README = """\
 Dotfiles Offline Installers
 ============================
 
-Copy this tarball to ~/ on the target machine, beside the box's
-~/.config/dotfiles/profile.yml. Unpack it, then run the bootstrap from the base
-it carries, in offline mode:
+Copy this tarball to the target machine, which already runs dotfiles, and stage
+it there:
 
-  tar -xzf <this tarball> && sh installers/base/install.sh --offline
-  dotfiles apply --offline
+  dotfiles bundle stage <this tarball>
+  dotfiles apply
 
-The bootstrap installs the CLI from engine/ and stops, printing that second line
-back. Everything comes out of $XDG_CACHE_HOME/dotfiles/staged/<this bundle's
-name>/. bin/uv, wheels/ and engine/ are what let the bootstrap install the CLI
-with no network at all; base/ is what the apply deploys, and the rest is what it
-installs onto the machine.
+The bundle carries only what the box's network blocks. The apply installs each
+blocked item from $XDG_CACHE_HOME/dotfiles/staged/<this bundle's name>/, and
+everything else from the network.
 
 Directory Structure:
   <bundle name>/
@@ -142,10 +134,7 @@ Directory Structure:
   |-- bundle.json     # what this bundle is: when, for which machine, full or sparse
   |-- checksums.txt   # sha256 of each GitHub release asset, verified here
   |-- README.txt      # this file
-  |-- bin/            # the uv binary
-  |-- wheels/         # the CLI's own dependency closure
-  |-- engine/         # the CLI's wheel, built from the commit base/ holds
-  |-- base/           # the trees an apply deploys, at that commit
+  |-- bin/            # the uv binary, for the toolchain resource
   |-- binaries/       # GitHub release binaries + cargo tools
   |-- go-binaries/    # pre-built Go tool binaries
   |-- winget-binaries/ # Windows .exe files for a machine that cannot reach the Store
@@ -155,8 +144,7 @@ checksums.txt is what lets the installer verify a cached binary without
 reaching GitHub. Keep it beside binaries/ — moving or deleting it makes every
 GitHub release install fail on a missing checksum.
 
-On a machine that is already built, `dotfiles apply --offline` unpacks a newer
-tarball beside this one, needing none of the bootstrap. Each bundle keeps its
+`dotfiles apply --offline` unpacks a newer tarball beside this one. Each bundle keeps its
 own directory: the newest carrying a file answers for it, and an older one
 still answers for everything the newer left out. That is what lets a sparse
 bundle carry only what changed.
@@ -662,11 +650,10 @@ class Bundle:
         self.winget_binaries = staging / winget.BUNDLE_BINARIES
         self.scripts = staging / 'scripts'
         self.bin = staging / 'bin'
-        self.wheels = staging / 'wheels'
         self.entries: list[str] = []
         self.checksums: list[str] = []
 
-        for directory in (self.binaries, self.go_binaries, self.winget_binaries, self.scripts, self.bin, self.wheels):
+        for directory in (self.binaries, self.go_binaries, self.winget_binaries, self.scripts, self.bin):
             directory.mkdir(parents=True, exist_ok=True)
 
     @contextlib.contextmanager
@@ -871,9 +858,7 @@ def extract_all(archive: tarfile.TarFile, destination: Path) -> None:
     `filter='data'` unconditionally. It landed in 3.11.4 and becomes the default
     in 3.14, and the floor here is `pyproject.toml`'s `requires-python = ">=3.13"`
     — this module is reached only through `dotfiles bundle create`, which runs
-    under the uv-managed interpreter that constraint governs. Nothing else
-    imports it, and the bootstrap cannot: the CLI is the thing a bundle exists to
-    install.
+    under the uv-managed interpreter that constraint governs.
     """
     archive.extractall(destination, filter='data')
 
@@ -1252,116 +1237,19 @@ def cargo_release_tag(entry: catalog.CargoPackage) -> str:
 
 UV_REPO = 'astral-sh/uv'
 
-PYPI_RELEASE = 'https://pypi.org/pypi/{name}/{version}/json'
-
-WHEEL_PLATFORMS = {
-    ('linux', 'x86_64'): ('manylinux', 'x86_64'),
-    ('linux', 'arm64'): ('manylinux', 'aarch64'),
-    ('darwin', 'x86_64'): ('macosx', 'x86_64'),
-    ('darwin', 'arm64'): ('macosx', 'arm64'),
-    ('windows', 'x86_64'): ('win', 'amd64'),
-    ('windows', 'arm64'): ('win', 'arm64'),
-}
-"""The `(prefix, suffix)` a wheel's platform tag has to carry, per target.
-
-Total over `OSFamily` x `Arch` rather than over the families that existed when it
-was written. `wheel_matches` subscripts it directly, so a coordinate a profile
-can legally declare and this cannot answer is a bare `KeyError` from the middle of
-a download loop — which is what a Windows profile got, on the first wheel PyPI
-serves for any platform. A bundle for that machine could not be built at all,
-which is a strange way for a table to report a missing row.
-"""
-
-
-def python_floor() -> int:
-    """The lowest CPython minor this package can be installed on.
-
-    Read from `requires-python` rather than written here, because a number in
-    this file is true only until the floor moves — and the symptom of it being
-    stale is a bundle quietly carrying wheels for interpreters uv would refuse.
-    """
-    declared = tomllib.loads(paths.PYPROJECT_FILE.read_text())['project']['requires-python']
-    return int(declared.lstrip('>=~^ ').split('.')[1])
-
-
-def wheel_matches(filename: str, os_name: str, arch: str) -> bool:
-    """Whether a wheel can install on the target machine.
-
-    A wheel name ends `-{python}-{abi}-{platform}.whl`. `any` is pure python and
-    installs anywhere, which covers all but one of this CLI's dependencies.
-    Everything else has to name this OS and architecture. CPython only, because
-    uv will not pick a pypy interpreter here; glibc rather than musl, which is
-    what every machine on this fleet runs.
-
-    Interpreters below `requires-python` are refused too. pyyaml publishes a
-    wheel per CPython version back to 3.8, and carrying all of them was 7MB of an
-    8.7MB wheelhouse for interpreters uv could not install this package on.
-    """
-    if not filename.endswith('.whl'):
-        return False
-    tags = filename[: -len('.whl')].split('-')
-    if len(tags) < 5:
-        return False
-
-    python_tag, platform_tag = tags[-3], tags[-1]
-    if python_tag.startswith('pp'):
-        return False
-    if python_tag.startswith('cp') and int(python_tag[3:] or 0) < python_floor():
-        return False
-    if platform_tag == 'any':
-        return True
-
-    family, machine = WHEEL_PLATFORMS[(os_name, arch)]
-    return any(
-        tag.startswith(family) and (tag.endswith(machine) or (os_name == 'darwin' and tag.endswith('universal2')))
-        for tag in platform_tag.split('.')
-    )
-
-
-def declared_closure() -> list[tuple[str, str]]:
-    """The CLI's runtime dependencies, pinned, from uv's own lockfile.
-
-    Environment markers are read but deliberately not evaluated. A wheel included
-    for a platform that will not install it costs a few KB and uv applies the
-    marker itself at install time; a wheel wrongly *excluded* fails the bootstrap
-    on the one machine that cannot go and fetch it.
-    """
-    exported = effects.run(
-        ['uv', 'export', '--no-default-groups', '--no-emit-project', '--no-hashes', '--no-header', '--no-annotate'],
-        cwd=paths.REPO_ROOT,
-        output=effects.Output.QUIET,
-    )
-    if not exported.ok:
-        raise BundleError(f'could not read the dependency closure from uv:\n{tail_lines(exported.transcript)}')
-
-    closure = []
-    for line in exported.stdout.splitlines():
-        requirement = line.split(';')[0].strip()
-        if not requirement or requirement.startswith('#') or '==' not in requirement:
-            continue
-        name, version = requirement.split('==', 1)
-        closure.append((name.strip(), version.strip()))
-    if not closure:
-        raise BundleError('uv export returned no dependencies, so the bundle would install nothing')
-    return closure
-
 
 def add_uv(bundle: Bundle, cache: DownloadCache) -> None:
     """The uv binary at the release the uv-pre-commit hook pins.
 
-    `install.sh --offline` copies it onto PATH before anything else, and
-    `toolchain.install_uv` places it wherever this bundle's row names the pin. The bundle carries the binary
-    rather than astral's installer script: the script downloads the release it
-    names, so it is no use on the network this exists for.
+    `toolchain.install_uv` places it wherever this bundle's row names the pin,
+    because a blocked network refuses uv's GitHub release asset. The bundle
+    carries the binary rather than astral's installer script:
+    the script downloads the release it names, so it is no use on that network.
 
     Windows takes the other archive format astral publishes and keeps the `.exe`
     suffix, because both are facts about the asset rather than decoration: the
     release carries `uv-{triple}.zip` there and no tarball, and a PE without its
-    suffix is a file Windows declines to execute. `install.sh` derives the same
-    name from `uname -s` and copies `bin/uv.exe` onto PATH, so the suffix is a
-    contract between two files rather than a label. `tests/shell/test_install_handover.py`
-    holds them to it, both ways: the bootstrap must not hardcode `bin/uv`, and it
-    must recognize the same Git Bash unames the CLI does.
+    suffix is a file Windows declines to execute.
     """
     log.info('Downloading uv...')
     try:
@@ -1392,60 +1280,6 @@ def add_uv(bundle: Bundle, cache: DownloadCache) -> None:
 
     (bundle.bin / binary).chmod(0o755)
     bundle.record(toolchain.UV_BUNDLED, toolchain.UV_BUNDLED, version, binary)
-
-
-def add_wheels(bundle: Bundle, cache: DownloadCache) -> None:
-    """The CLI's own dependency closure, so `uv tool install` needs no index.
-
-    Every version of a platform-specific wheel is taken rather than one chosen
-    against a guessed interpreter. The machine's python is whatever it is —
-    picking here would be deciding, from the wrong side of a firewall, a fact
-    only the target knows.
-    """
-    log.info("Downloading the CLI's dependency wheels...")
-
-    for name, version in declared_closure():
-        payload = json.loads(github_release.request(PYPI_RELEASE.format(name=name, version=version)).decode())
-        wheels = [file for file in payload['urls'] if wheel_matches(file['filename'], bundle.os_name, bundle.arch)]
-        if not wheels:
-            raise BundleError(f'{name} {version} publishes no wheel for {bundle.os_name}/{bundle.arch}')
-
-        for file in wheels:
-            asset = url_asset(file['url'])
-            destination = bundle.wheels / file['filename']
-            # One wheel per CPython ABI where the package is compiled, cp314 and
-            # free-threaded cp314t among them, so the ABI tag tells the lines apart.
-            abi_tag = f' ({file["filename"].split("-")[-2]})' if len(wheels) > 1 else ''
-            cache.fetch(asset, destination, f'  {name} {version}{abi_tag}')
-
-            # PyPI publishes the digest alongside the file, so an unverified
-            # wheel here would be a supply-chain hole the release assets beside
-            # it do not have — and the machine installing from this bundle is
-            # the one that cannot check for itself.
-            published = file['digests']['sha256']
-            actual = github_release.sha256_of(destination)
-            if not github_release.digests_match(published, actual):
-                cache.evict(asset)
-                raise BundleError(f'checksum mismatch for {file["filename"]}\n  published:  {published}\n  downloaded: {actual}')
-
-            bundle.record_checksum(actual, file['filename'])
-            bundle.record('wheel', name, version, file['filename'])
-
-
-def add_engine_and_base(bundle: Bundle) -> None:
-    """The engine's wheel and the base at the commit it was built from, both or neither.
-
-    A box that takes its bundles runs that wheel and deploys that base, so it needs
-    no clone. A base that names no commit carries neither, because a wheel could
-    not then say which engine it is.
-    """
-    if not installed_engine.base_commit(paths.REPO_ROOT):
-        log.warning(f'{paths.REPO_ROOT} names no commit, so this bundle carries no engine and no base')
-        return
-    log.info('Building the engine and copying the base...')
-    wheel = installed_engine.build_wheel(paths.REPO_ROOT, bundle.staging / installed_engine.ENGINE_DIR)
-    installed_engine.export_base(paths.REPO_ROOT, bundle.staging / installed_engine.BASE_DIR)
-    log.info(f'  engine {wheel.name} and base at {installed_engine.base_commit(paths.REPO_ROOT)[:12]}')
 
 
 def version_the_script_installs(entry: catalog.CustomInstaller) -> str:
@@ -1619,15 +1453,12 @@ def build(
         bundle.request = request
 
         add_uv(bundle, cache)
-        add_wheels(bundle, cache)
-        add_engine_and_base(bundle)
         add_github_releases(bundle, cache, within(plan.for_section('github_releases'), entries))
         add_go_binaries(bundle, cache, within(plan.for_section('go_tools'), entries))
         add_cargo_binaries(bundle, cache, within(plan.for_section('cargo_packages'), entries))
         add_winget_binaries(bundle, cache, within(plan.for_section('winget_packages'), entries))
         add_install_scripts(bundle, within(plan.for_section('custom_installers'), entries))
-        bootstrap = {'wheel', toolchain.UV_BUNDLED}
-        if bundle.unstaged and not any(row.split('|', 1)[0] not in bootstrap for row in bundle.entries):
+        if bundle.unstaged and not any(row.split('|', 1)[0] != toolchain.UV_BUNDLED for row in bundle.entries):
             reasons = '; '.join(f'{name}: {reason}' for name, reason in sorted(bundle.unstaged.items()))
             raise BundleError(f'nothing asked for could be staged, so no bundle was written: {reasons}')
         bundle.write_metadata()
@@ -1656,9 +1487,9 @@ def build(
     # A requested bundle is collected and staged by the box that asked for it.
     if not request:
         log.info('To use this bundle:')
-        log.info('  1. Copy the tarball to ~/ on the target machine, beside its ~/.config/dotfiles/profile.yml')
-        log.info('  2. Bootstrap: ./install.sh --offline')
-        log.info('  3. Install:   dotfiles apply --offline')
+        log.info('  1. Copy the tarball to the target machine, which already runs dotfiles')
+        log.info('  2. Stage it:  dotfiles bundle stage <the tarball>')
+        log.info('  3. Install:   dotfiles apply')
 
     # After the tarball, so a build is never delayed or failed by housekeeping.
     if cache.enabled:

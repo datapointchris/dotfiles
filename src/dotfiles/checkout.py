@@ -1,10 +1,8 @@
-"""Where this checkout stands against the upstream branch it tracks.
+"""Where a box's clone stands against the upstream branch it tracks.
 
-The fleet's update notice compares an installed version against a published
-release, and this repo has neither. It publishes nothing, and `uv tool install
---editable` points the installed tool at the working tree — so what an update
-moves is the checkout, and the honest equivalent of a notice is the checkout's
-own position.
+A box that holds the clone updates from it rather than from a release, so what
+an update moves there is the checkout. The honest equivalent of an update notice
+is then the checkout's own position.
 
 `.git` already knows it, which is why nothing here reaches the network: the
 answer is correct on a machine that has been offline for a week, provided it
@@ -89,7 +87,7 @@ class Position:
         return f'(fetched {ago((now - self.fetched).total_seconds())})'
 
 
-def read(repo: Path = paths.REPO_ROOT) -> Position | None:
+def read(repo: Path) -> Position | None:
     """The position, or `None` when there is nothing to compare against.
 
     A detached HEAD and a branch tracking no remote both answer `None`, and both
@@ -113,10 +111,9 @@ def read(repo: Path = paths.REPO_ROOT) -> Position | None:
     return Position(upstream.stdout.strip(), ahead, behind, last_fetch(repo))
 
 
-def standing(now: dt.datetime, repo: Path = paths.REPO_ROOT) -> tuple[str, bool]:
-    """The path is on the line because this tool is installed editable against a
-    working tree, so a position with no directory named is a claim about one of
-    several candidate clones.
+def standing(now: dt.datetime, repo: Path) -> tuple[str, bool]:
+    """The path is on the line because a box may hold several clones, so a
+    position with no directory named is a claim about one of several candidates.
 
     The bool is whether the row reads as drift, and it is `wants_a_fetch` rather
     than `behind` — a reading taken a day ago cannot support a converged mark. It
@@ -135,18 +132,19 @@ DEPLOYMENT_BRANCH = 'main'
 """The branch this machine is deployed from. Feature work belongs in a worktree."""
 
 
-def stray_branch(repo: Path = paths.REPO_ROOT) -> str | None:
+def stray_branch(repo: Path) -> str | None:
     """The checked-out branch, when it is not the one the machine deploys from.
 
-    Worth saying out loud before a write because in this repo the branch *is*
-    machine state, which is true of almost no other checkout: `configs/`, `shell/`
-    and `apps/` are symlinked live into `$HOME`, and the CLI is installed editable
-    against `src/`, so switching branches changes both the deployed config and the
-    tool that deploys it.
+    Worth saying out loud because in this repo the branch *is* machine state.
+    `update` builds the engine, and the base inside it, from the branch checked
+    out. A run whose base is the checkout itself deploys that branch directly.
 
     A detached HEAD answers `None` rather than its sha. Someone mid-bisect knows
-    where they are, and `read` already treats that state as deliberate.
+    where they are, and `read` already treats that state as deliberate. A base that
+    is no checkout, such as the one packaged with the engine, answers `None` too.
     """
+    if not (repo / '.git').exists():
+        return None
     branch = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')
     if not branch.ok:
         return None
@@ -154,12 +152,13 @@ def stray_branch(repo: Path = paths.REPO_ROOT) -> str | None:
     return None if name in {DEPLOYMENT_BRANCH, 'HEAD'} else name
 
 
-def report_stray_branch() -> None:
+def report_stray_branch(repo: Path | None = None) -> None:
     """Say when the deployed config is coming from somewhere other than `main`.
 
-    The branch name is already inside `position.describe` as part of the upstream,
-    where it reads as incidental. It is not: this checkout is what `$HOME` links
-    into, so the branch decides what the machine is running.
+    `repo` defaults to the base this run deploys, which is a checkout only under
+    `DOTFILES_DIR` or `uv run`. The branch name is already inside
+    `position.describe` as part of the upstream, where it reads as incidental. It
+    is not: the branch decides what the machine is running.
 
     Deliberately a warning and not a refusal. Checking out a branch here is a
     legitimate thing to do on purpose, and the failure it guards against is not
@@ -170,11 +169,11 @@ def report_stray_branch() -> None:
     upward into the CLI that calls it, which is an import only a deferred one can
     satisfy.
     """
-    if stray := stray_branch():
-        warn(f'deploying from branch {stray}, not {DEPLOYMENT_BRANCH} — this checkout is what $HOME links into')
+    if stray := stray_branch(repo or paths.REPO_ROOT):
+        warn(f'deploying from branch {stray}, not {DEPLOYMENT_BRANCH} — this checkout decides what $HOME links to')
 
 
-def fetch(repo: Path = paths.REPO_ROOT) -> bool:
+def fetch(repo: Path) -> bool:
     """Refresh what `read` measures against. The only function here that uses the network."""
     return git(repo, 'fetch', '--quiet', output=Output.STREAM).ok
 

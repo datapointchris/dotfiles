@@ -228,23 +228,6 @@ def test_only_the_bundled_environment_installs_offline() -> None:
     assert [environment.offline_flag for environment in (harness.ARCHLINUX, harness.WSL, harness.RESTRICTED)] == ['', '', '']
 
 
-def test_both_halves_of_an_offline_install_are_told_it() -> None:
-    """`install.sh` decides where uv and the wheels come from and the apply decides
-    where every tool does, so a flag on one half only produces a machine that is
-    half bundled — and the bootstrap's own `--offline` is settled before a CLI
-    exists to be told anything."""
-    command = harness.install_command(harness.OFFLINE)
-
-    assert command.count('--offline') == 2
-    assert './install.sh' in command.split('&&')[1]
-    assert '--offline' in command.split('&&')[1]
-    assert '--offline' in command.split('&&')[2]
-
-
-def test_an_online_environment_is_told_nothing_about_bundles() -> None:
-    assert '--offline' not in harness.install_command(harness.ARCHLINUX)
-
-
 def test_an_install_pins_its_own_record_alongside_its_log_and_status() -> None:
     """Three artifacts, or the rung that reuses an install answers about two runs.
 
@@ -417,9 +400,9 @@ def answering(stdout: str, returncode: int = 0):
 
 
 def test_the_container_gets_the_checkout_the_tests_came_from() -> None:
-    """`paths.REPO_ROOT` honors `$DOTFILES_DIR`, which `.zshenv` exports to
-    ~/dotfiles — so an e2e run from a git worktree mounted the wrong repo and
-    installed main's code while reporting on the branch.
+    """`paths.REPO_ROOT` honors an inherited `$DOTFILES_DIR`. Where it names
+    ~/dotfiles, an e2e run from a git worktree would mount the wrong repo and
+    install main's code while reporting on the branch.
 
     Both directions were wrong and neither was visible: a fix made on the branch
     showed as still broken, and a break on main showed as the branch's.

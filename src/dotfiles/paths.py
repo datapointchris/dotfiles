@@ -23,36 +23,46 @@ def xdg_home(variable: str, fallback: str) -> Path:
     return Path(declared).expanduser().resolve() if declared else (Path.home() / fallback).resolve()
 
 
+PACKAGED_BASE = Path(__file__).resolve().parent / 'base'
+"""Where a tool install keeps its base: inside the package, as the wheel's `dotfiles/base/`."""
+
+
 def repo_root() -> Path:
-    """The checkout this package belongs to.
+    """Which base to deploy: a declared directory, the checkout around this module, else the packaged base.
 
     `DOTFILES_DIR` wins wherever it names a directory, including an incomplete
-    synthetic tree a test points it at. One naming no directory is a shell's
-    export outliving the clone it named, so it is passed over.
+    synthetic tree a test points it at. Nothing on a box exports it, so it is set
+    by whoever wants a tree other than the packaged base. One naming no directory
+    is passed over.
 
-    **Otherwise walk up, then check the marker.** An editable install finds its
-    checkout that way. A tool install puts this file under `site-packages`, where
-    the same walk lands in `.../lib/python3.13` — a directory that exists, so
-    nothing raises and every path below would be silently wrong rather than absent.
+    **Otherwise walk up, then check the marker.** `uv run` in a checkout finds it
+    that way. A tool install puts this file under `site-packages`, where the same
+    walk lands in the venv's `lib/pythonX.Y`. That directory exists, so the marker
+    is what refuses it.
 
-    **A tool install reads the base a bundle left, else the clone.** A box that
-    takes its bundles keeps its base under the data directory, and a desk keeps
-    its clone at `~/dotfiles`.
+    **A tool install reads the base packaged beside this module.** The engine and
+    the base it deploys are then always one build, on every box.
     """
     declared = os.environ.get('DOTFILES_DIR')
     if declared and Path(declared).expanduser().is_dir():
         return Path(declared).expanduser().resolve()
 
     walked = Path(__file__).resolve().parents[2]
-    if looks_like_repo(walked):
-        return walked
-    bundled = installed_base()
-    return bundled if looks_like_repo(bundled) else (Path.home() / 'dotfiles').resolve()
+    return walked if looks_like_repo(walked) else PACKAGED_BASE
 
 
-def installed_base() -> Path:
-    """Where a box that takes its bundles keeps the base that the bundle carried."""
-    return xdg_home('XDG_DATA_HOME', '.local/share') / 'dotfiles' / 'base'
+def clone() -> Path | None:
+    """The git checkout that `dotfiles update` builds from, or None on a box that holds none.
+
+    A tree that `DOTFILES_DIR` or `uv run` chose is the clone only where it is a
+    checkout. Falling through from it to `~/dotfiles` would update a different
+    tree from the one that apply deploys. A tool install, which deploys its
+    packaged base, builds from `~/dotfiles` where a box that develops dotfiles keeps it.
+    """
+    candidate = Path.home() / 'dotfiles' if REPO_ROOT == PACKAGED_BASE else REPO_ROOT
+    if (candidate / '.git').exists() and looks_like_repo(candidate):
+        return candidate.resolve()
+    return None
 
 
 def under_home(path: Path, home: Path | None = None) -> str:

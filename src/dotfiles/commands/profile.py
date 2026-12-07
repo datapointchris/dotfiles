@@ -429,7 +429,13 @@ def init_profile(
     """
     named_overlays = tuple(overlays or ())
     if local_overlay_from:
-        written = local_overlay.write(paths.REPO_ROOT, local_overlay_from, force=force)
+        clone = paths.clone()
+        if clone is None:
+            raise local_overlay.LocalOverlayError(
+                f'--local-overlay-from reads {local_overlay_from} through the dotfiles clone, and this box holds none',
+                advice='clone dotfiles to ~/dotfiles, then run this again',
+            )
+        written = local_overlay.write(clone, local_overlay_from, force=force)
         named_overlays = (*named_overlays, paths.under_home(written.overlay))
         if written.dropped_remote:
             hint(

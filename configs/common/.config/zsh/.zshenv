@@ -33,17 +33,6 @@ export GOFLAGS="${GOFLAGS:--modcacherw -trimpath}"
 # where zsh's $'\uXXXX' escapes fail with "character not in range".
 export LANG="${LANG:-en_US.UTF-8}"
 
-# The checkout every script and the CLI deploy from. Here and not in ~/.env for
-# the same reason as fnm above: ~/.env is sourced from .zshrc, so it reaches
-# interactive shells only. `paths.py` prefers this over walking up from its own
-# file, and that walk is what makes it matter — run `dotfiles symlinks apply`
-# from inside a git worktree with this unset and it deploys the worktree's
-# config over the machine's. A box that takes its bundles keeps no clone, so it
-# exports nothing and the CLI reads the base the bundle left.
-if [[ -d "$HOME/dotfiles" ]]; then
-  export DOTFILES_DIR="$HOME/dotfiles"
-fi
-
 # sops looks in ~/Library/Application Support on macOS, so a Mac decrypted nothing.
 export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt}"
 
