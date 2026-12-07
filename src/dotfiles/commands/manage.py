@@ -236,8 +236,8 @@ def update_from_clone(clone: Path, check_only: bool) -> None:
     success(f'pulled {len(pulled)} new commit(s)' if pulled else 'dotfiles is up to date')
 
     repaired = last_repaired(clone)
-    engine = installed_engine.commit()
-    if now == repaired and engine == now:
+    rebuild = installed_engine.rebuild_reason(clone)
+    if now == repaired and rebuild is None:
         return
 
     # One list from the last update onward, whether a commit arrived by this pull,
@@ -252,9 +252,6 @@ def update_from_clone(clone: Path, check_only: bool) -> None:
         changed = git(clone, 'diff', '--name-only', repaired, now).stdout.splitlines()
         deployed = [path for path in changed if path.startswith(DEPLOYED_PREFIXES)]
         relink = f'{len(deployed)} config file(s) changed' if deployed else None
-    rebuild: str | None = None
-    if engine != now:
-        rebuild = f'the engine was built from {engine[:12]}' if engine else 'the engine is not a build of this checkout'
     if not relink and not rebuild:
         hint('none of these changes touch a deployed file, and the engine is this commit, so there is nothing to apply')
 
@@ -364,7 +361,10 @@ def report_position(clone: Path) -> ExitCode:
     position = checkout.read(clone)
     if position is None:
         hint('this checkout tracks no upstream branch — nothing to compare against')
-        return ExitCode.CONVERGED
+    else:
+        console.print(f'[bold]repo[/] {position.describe(dt.datetime.now(dt.UTC))}')
 
-    console.print(f'[bold]repo[/] {position.describe(dt.datetime.now(dt.UTC))}')
-    return ExitCode.DRIFT if position.behind else ExitCode.CONVERGED
+    rebuild = installed_engine.rebuild_reason(clone)
+    if rebuild:
+        console.print(f'[bold]engine[/] {rebuild}, not HEAD — run: dotfiles update')
+    return ExitCode.DRIFT if rebuild or (position and position.behind) else ExitCode.CONVERGED

@@ -71,6 +71,19 @@ def head(clone: Path) -> str:
     return found.stdout.strip() if found.returncode == 0 else ''
 
 
+def rebuild_reason(clone: Path) -> str | None:
+    """Why this engine is no build of the clone's HEAD, or None where it is.
+
+    The base rides inside the engine, so a HEAD the engine was not built from has
+    not reached the machine. `update` rebuilds on it, and `update --check` and the
+    summary's `repo` row read it as drift.
+    """
+    built_from = commit()
+    if built_from == head(clone):
+        return None
+    return f'the engine was built from {built_from[:12]}' if built_from else 'the engine is not a build of this checkout'
+
+
 @contextlib.contextmanager
 def stamped_clone(clone: Path) -> Iterator[Path]:
     """The clone's HEAD in a scratch directory, with its tags and the stamp, for one build."""

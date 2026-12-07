@@ -535,10 +535,20 @@ def test_check_on_a_checkout_tracking_nothing_says_so_and_converges(clone: Path)
     nothing to be behind."""
     git(clone, 'checkout', '--quiet', '-b', 'local-only')
 
-    result = run_update(clone, '--check')
+    result = run_update(clone, '--check', built_from=head(clone))
 
     assert result.returncode == ExitCode.CONVERGED
     assert 'tracks no upstream branch' in result.stderr
+
+
+def test_check_reads_an_engine_built_from_another_commit_as_drift(clone: Path) -> None:
+    """The base rides inside the engine, so a HEAD the engine was not built from has not reached the machine."""
+    built_from = head(clone)
+    commit(clone, 'mine.md', 'mine\n')
+
+    result = run_update(clone, '--check', built_from=built_from)
+
+    assert result.returncode == ExitCode.DRIFT
 
 
 # ─────────────────────────────────────────────────────────────────────────────

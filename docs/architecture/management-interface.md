@@ -118,7 +118,9 @@ There is no update *notice*. On a box with the clone, both read-only verbs end
 with where the checkout sits against the last-fetched `origin/main`, and how long
 ago that fetch was. `src/dotfiles/checkout.py` reads `.git` and never the network,
 so the answer is free at a prompt and correct offline, which is why it dates
-itself. A box with no clone prints its engine's version instead.
+itself. The same row reads drift when the engine was built from another commit
+than HEAD. That machine still deploys the older base, whatever the checkout holds.
+A box with no clone prints its engine's version instead.
 `dotfiles update --check` asks the index for the newest release.
 
 ## The machine environment (`~/.env`)

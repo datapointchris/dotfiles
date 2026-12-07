@@ -618,6 +618,8 @@ def report_summary(results: Sequence[ResourceResult], lens: Lens, machine: str) 
 
     if (clone := paths.clone()) is not None:
         standing, behind = checkout.standing(dt.datetime.now(dt.UTC), clone)
+        if rebuild := installed_engine.rebuild_reason(clone):
+            standing, behind = f'{standing}; {rebuild}, not HEAD — run: dotfiles update', True
         render_summary_row(str(ResourceVerdict.DRIFT if behind else ResourceVerdict.CONVERGED), 'repo', standing, console)
     else:
         engine = f'dotfiles {installed_engine.version() or "(unknown)"}, with its base inside it — compare: dotfiles update --check'
