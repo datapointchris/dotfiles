@@ -52,9 +52,6 @@ That makes the whole box one command:
 dotfiles apply
 ```
 
-Online, the apply keeps the box's engine and base. Only `dotfiles apply --offline`
-moves them to the newest staged bundle's, as the hand-carried install below shows.
-
 apt is asked what is behind, plugin checkouts are pulled, and TPM and lazy sync
 over git. rustup, Go and node install from their own hosts, and uv comes from the
 bundle. The run opens with a `network` line counting the blocked hosts and saying
@@ -71,16 +68,18 @@ host as blocked and asks no network.
 
 Run these on the restricted box, in order.
 
-1. **Bring the engine to a release that has `dotfiles bundle request`.** On a box
-   that still holds its clone, pull it:
+1. **Install the engine from the package index.** The box's network reaches it,
+   and every release carries `dotfiles bundle request`:
 
    ```bash
-   dotfiles update
+   uv tool install --force dotfiles --index datapointchris=<url>
    ```
 
-   Once the box runs from its bundle, it holds no clone for `update` to pull.
-   That box takes the new engine from a bundle carried across by hand, as the
-   section below says.
+   `<url>` is the `datapointchris` row under `uv_indexes` in
+   `install/packages.yml`. Run this once. uv's receipt records the index. Each
+   later `dotfiles update` reads the index from that receipt and installs the
+   newest release. The engine carries the base it deploys, so the box needs no
+   clone.
 
 2. **Name the service in the local overlay's config.** In
    `~/.config/dotfiles/local-overlay/configs/common/.config/dotfiles/config.toml`,
@@ -190,12 +189,10 @@ running it. `src/dotfiles/create_bundle.py` says what goes into it, and
 default. The profile is a copy of the restricted box's own
 `~/.config/dotfiles/profile.yml`.
 
-The bundle carries the bootstrap as well as the tools: `uv` for the target
-platform, and a wheelhouse holding the CLI's own dependency closure. Without
-those the blocked machine unpacks an archive it has no way to install from, which
-is the one failure the whole arrangement exists to prevent.
-`create_bundle.add_wheels` says why every wheel for every supported interpreter
-goes in rather than one chosen here.
+The bundle carries `uv` for the target platform beside the blocked tools. The
+toolchain resource installs uv from a staged bundle before it tries astral's
+mirror. The bundle carries neither the engine nor the base. The box installs
+both from the package index, as step 1 above does.
 
 ```bash
 dotfiles bundle create --profile wsl-work-profile.yml --arch x86_64 --print-path
@@ -224,13 +221,8 @@ To read back what an apply did, run `dotfiles report latest` on the restricted
 box. The record says what the run decided, and `dotfiles logs` prints what it ran.
 Neither leaves the box.
 
-On a machine with no CLI yet the bootstrap comes first.
-`./install.sh --offline` finds the newest archive in the download
-cache, beside the checkout or in `$HOME`, unpacks it under
-`$XDG_CACHE_HOME/dotfiles/staged/`, installs uv and the CLI from it with no index
-at all, and prints the apply line above. The flag means a different thing on
-each. The bootstrap takes uv and the wheels from the bundle. The apply takes only
-blocked items from it and asks no bundle service.
+On a machine with no CLI yet, install the engine from the package index first,
+as step 1 above does. The two commands above then stage the bundle and apply it.
 
 ## Windows tools when winget is blocked
 
@@ -247,13 +239,11 @@ Several of those projects publish no Windows checksum at all. That is stated per
 tool rather than passed over, so what was and was not verified stays visible in
 the build output.
 
-**Bootstrapping that box runs from the bundle too.** `install.sh` reads
-`uname -s`, answers `uv.exe` under Git Bash, and copies `$BUNDLE/bin/uv.exe` onto
-PATH, which is the name a Windows bundle stages. With a network but no bundle it
-downloads the pinned release's Windows zip and its `.sha256` from
-`releases.astral.sh`, astral's mirror of the GitHub releases, which this network
-does not block. It unpacks the zip with PowerShell's `Expand-Archive` only once the
-two agree. See
+**Bootstrapping that box needs no bundle.** `install.sh` reads `uname -s` and
+answers `uv.exe` under Git Bash. It downloads the pinned release's Windows zip and
+its `.sha256` from `releases.astral.sh`, astral's mirror of the GitHub releases.
+This network does not block that mirror. The script unpacks the zip with
+PowerShell's `Expand-Archive` only once the two agree. See
 `docs/reference/rebuilding-a-machine.md` for what a first install needs.
 
 ## Why the Neovim setup does not need any of this

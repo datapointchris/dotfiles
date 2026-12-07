@@ -24,14 +24,13 @@ work fixes it.
 Nothing could skip the sudo-gated system phase or refresh only personal tools.
 Selective update did not exist anywhere in the repository.
 
-The constraint that kept the tool in bash is real and unchanged: a
-separately-distributed binary could never work on its own, because the CLI's job
-is invoking things that exist only inside the cloned repo.
-Building the tool from the checkout satisfies that constraint. `dotfiles update`
-builds it as a uv tool from the checkout's commit, held to `uv.lock`. The tool
-then reads the checkout's trees from where they stand, so there is no
-distribution channel to buy. On a box that takes bundles, the bundle carries the
-same build as a wheel, beside its base.
+The constraint that kept the tool in bash still holds. The CLI deploys trees
+that live in the repo, so a binary distributed apart from them could never work
+on its own. Packaging the trees inside the tool satisfies it. The wheel carries
+`configs/`, `shell/`, `apps/`, `install/` and `schemas/` under `dotfiles/base/`,
+and an apply deploys that packaged base. A release on the package index is then
+complete without a clone. Where a box holds the clone, `dotfiles update` builds
+the same shape from its HEAD. Either way, code and configs come from one build.
 
 ## `check` answers a different question from `plan`
 
@@ -74,17 +73,25 @@ blocked cargo download behind the work firewall. Getting the CLI onto a machine
 answers "can this box run any of this at all". Converging it answers "what should
 this box become". One question is cheap and always right; the other is long and
 worth planning first. Fusing them means the cheap one cannot be asked alone, and
-the expensive one cannot be declined. `--offline` stays on the bootstrap, because
-it decides where uv and the wheels come from, and that is settled before any CLI
-exists to be told.
+the expensive one cannot be declined. A box with no clone needs no bootstrap.
+`uv tool install` from the package index puts the CLI and its base there in one
+step.
 
 ## `dotfiles update` updates this installation
 
-`update` means here what it means for every other tool in the fleet: update this
-tool. It pulls `--ff-only` and repairs the two things a pull can invalidate, and
-`src/dotfiles/commands/manage.py` holds that sequence. The pull changes no code
-that the tool runs. So `update` rebuilds the engine from the pulled commit. The
-tool then never runs one commit's code over another commit's trees.
+`update` takes one of two sources, and `src/dotfiles/commands/manage.py` holds
+both sequences.
+
+- **Where the box holds the clone, `update` builds from it.** It pulls
+  `--ff-only`, rebuilds the engine from the pulled HEAD, and relinks `~`. So a
+  commit reaches the box once it lands on `main`, without waiting for a release.
+- **Every other box installs the newest release from the package index.** uv's
+  receipt records the index that the first `uv tool install` named, and `update`
+  reads it there. The install is held to the `uv.lock` at that release's tag,
+  then `~` is relinked.
+
+Either way the engine carries its own base. So the tool never runs one commit's
+code over another commit's trees.
 
 **Repairs start from the last commit `update` repaired, not from its own pull.**
 Commits reach the checkout before `update` runs by three routes: a commit made in
@@ -101,18 +108,18 @@ nothing a reader does depends on it. *Rejected:* streaming git's own output. Its
 `Already up to date.` sits directly above a list of changes and reads as a
 contradiction, so the pull runs `--quiet` and `update` reports the outcome itself.
 
-**`pyselfupdate` is deliberately not used, and its refusal is correct rather than
-a gap.** It declines to reinstall over a `directory`/`path`/`editable`
-requirement, which is the right answer. This repo publishes no releases. Its
-source of truth is the checkout's commit. Installing a release over that would
-destroy the thing being updated. File nothing to add releases here on the
-strength of it.
+**`pyselfupdate` is not used.** Its update pins nothing below the version, so a
+release would install with whatever dependencies resolve that day. The `uv_tools`
+provider pins the release to its tag's `uv.lock`, which is what CI tested.
+pyselfupdate also refuses a `directory` requirement, and every clone build
+leaves one in the receipt.
 
-For the same reason there is no update *notice*: there is no published version to
-compare against. Both read-only verbs end with the honest equivalent — where the
-checkout sits against the last-fetched `origin/main`, and how long ago that fetch
-was. `src/dotfiles/checkout.py` reads `.git` and never the network, so the answer
-is free at a prompt and correct offline, which is why it dates itself.
+There is no update *notice*. On a box with the clone, both read-only verbs end
+with where the checkout sits against the last-fetched `origin/main`, and how long
+ago that fetch was. `src/dotfiles/checkout.py` reads `.git` and never the network,
+so the answer is free at a prompt and correct offline, which is why it dates
+itself. A box with no clone prints its engine's version instead.
+`dotfiles update --check` asks the index for the newest release.
 
 ## The machine environment (`~/.env`)
 

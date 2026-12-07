@@ -3,18 +3,25 @@
 Only what is specific to this repo. Universal conduct is `~/.claude/CLAUDE.md`; how the fleet builds
 things is `fleet standards search`.
 
-## The checked-out branch is what the next apply deploys
+## An apply deploys the base packaged in the engine
 
 `~` links through a generation, a snapshot of `configs/`, `shell/` and `apps/` from base and each
-overlay. Every apply takes one. The `dotfiles` CLI is a uv tool that `dotfiles update` builds from
-the checkout's commit, never an editable install. So switching branches changes nothing at once.
-Whatever is checked out reaches the machine on the next apply, update or scheduled run. Nothing
-announces it.
+overlay. Every apply takes one. The `dotfiles` CLI is a uv tool. Its wheel carries the base under
+`dotfiles/base/`. An apply deploys that packaged base rather than any checkout, so switching
+branches changes nothing at once. On a box with `~/dotfiles`, `dotfiles update` pulls it and
+rebuilds the engine from its HEAD, committed files only. Whatever is checked out then reaches the
+machine. Nothing announces it.
+
+Every other box installs a release once from the `datapointchris` index, which `install/packages.yml`
+declares under `uv_indexes`: `uv tool install --force dotfiles --index datapointchris=<url>`. Its
+`dotfiles update` reads that index back from uv's receipt. When a push to `main` carries a `feat`
+or `fix`, `.github/workflows/release.yml` cuts a release and publishes its wheel to that index. The
+offline bundle carries uv and the blocked apps, never the engine or the base.
 
 - **`~/dotfiles` itself stays on `main`.** Every change, a small fix included, is made in a worktree
   rather than a checkout here. `worktree land` catches `main` up afterwards. Then
-  `cd ~/dotfiles && dotfiles update` rebuilds the engine. `dotfiles --version` prints the commit
-  that built it.
+  `cd ~/dotfiles && dotfiles update` rebuilds the engine. `dotfiles --version` prints the version
+  and the commit that built it.
 - **`EnterWorktree(path=…)` refuses when the session's directory is outside this repo.** From `~/dev`,
   drive the worktree by absolute path instead.
 - **Run `dotfiles` from `~/dotfiles`, never from inside a worktree** — `cd ~/dotfiles &&` is the
@@ -24,8 +31,9 @@ announces it.
   --quiet dotfiles <cmd>` from inside the worktree.
 - **A `uv run` in a worktree leaves a `.venv` there**, which the packages resource reports as
   undeclared binaries. That is the harness, not a finding.
-- `dotfiles check` and both apply paths warn when the checkout is off `main` (`checkout.stray_branch`).
-  A warning, not a refusal: being on a branch here is legitimate, and the failure guarded against is
+- `dotfiles update` warns when the clone is off `main` (`checkout.stray_branch`). So do `dotfiles
+  check` and both apply paths, when they deploy a checkout under `DOTFILES_DIR` or `uv run`. A
+  warning, not a refusal: being on a branch here is legitimate, and the failure guarded against is
   not knowing.
 
 What to run to verify a change is `tests/README.md`; the roster is `task --list-all | rg test:`.

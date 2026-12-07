@@ -230,7 +230,7 @@ transfer as collected at its window.
   path, no digest, or another machine. It refuses before it writes anything
   under that name.
 
-`--entry` scopes a build to the named entries plus uv and the wheelhouse. The
+`--entry` scopes a build to the named entries plus uv. The
 rest of the plan is recorded as `left_out` rather than in `current`, because
 `current` means measured on the target and these were only not asked for. A
 scoped bundle is sparse, so it never becomes the base a stack reads through.

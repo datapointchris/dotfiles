@@ -17,6 +17,8 @@ coordinate beside them.
 
 ## Install
 
+On a box that develops dotfiles, clone it and build the CLI from the clone:
+
 ```bash
 git clone https://github.com/datapointchris/dotfiles.git ~/dotfiles
 cd ~/dotfiles
@@ -24,6 +26,19 @@ bash install.sh
 dotfiles profile init --machine <this box's name> --platform <its platform bundle>
 dotfiles apply
 ```
+
+On every other box, install a release from the package index. The release
+carries the configs, shell and apps it deploys, so the box needs no clone:
+
+```bash
+uv tool install --force dotfiles --index datapointchris=<url>
+dotfiles profile init --machine <this box's name> --platform <its platform bundle>
+dotfiles apply
+```
+
+`<url>` is the `datapointchris` row under `uv_indexes` in `install/packages.yml`.
+`dotfiles update` keeps either box current: from the clone on the first, and
+from the index on the second.
 
 `install.sh` is a bootstrap and nothing more: it puts uv and the `dotfiles` CLI
 on the box, then prints those commands rather than running one. Converging is a
