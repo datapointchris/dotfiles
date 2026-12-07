@@ -202,20 +202,20 @@ def resolve_tag(entry: catalog.GithubRelease, *, offline: bool = False) -> str |
     is what keeps a third caller from being written without one.
     """
     if offline:
-        version = bundle_version(entry.name)
+        version = bundle_version(entry.name, bundle.categories_of(entry))
         return f'{entry.release_tag_prefix}{version}' if version else None
     if entry.version:
         return github_release.tag_for_version(entry.repo, entry.version, entry.release_tag_prefix)
     return github_release.latest_version(entry.repo, entry.release_tag_prefix, entry.max_version)
 
 
-def bundle_version(name: str) -> str | None:
-    """What version of a tool an offline bundle staged, from its manifest."""
-    row = bundle.staged(name, *bundle.CATEGORIES)
+def bundle_version(name: str, categories: tuple[str, ...]) -> str | None:
+    """What version of a tool an offline bundle staged under its own category, from its manifest."""
+    row = bundle.staged(name, *categories)
     return row.version if row and row.version else None
 
 
-def published_version(name: str) -> str | None:
+def published_version(name: str, categories: tuple[str, ...]) -> str | None:
     """What the staged stack says upstream published, newest bundle answering first.
 
     Both halves of one bundle before either half of the next, which is what keeps
@@ -224,7 +224,7 @@ def published_version(name: str) -> str | None:
     on disk — `resolve_tag` builds an asset name out of it — and a version a sparse
     bundle only measured has no file by definition.
     """
-    return bundle.published(name, *bundle.CATEGORIES)
+    return bundle.published(name, *categories)
 
 
 def unresolved(entry: catalog.GithubRelease, *, offline: bool) -> str:

@@ -347,7 +347,7 @@ class TestInstallScriptVersions:
         theme = vendor(name='theme', repo='datapointchris/theme', install_url='https://example.invalid/theme/install.sh')
         self.stage(tmp_path, monkeypatch, [theme], latest={'datapointchris/theme': 'v6.5.0'})
 
-        assert ghrelease.bundle_version('theme') == 'v6.5.0'
+        assert ghrelease.bundle_version('theme', ('script',)) == 'v6.5.0'
 
     def test_a_release_tag_prefix_is_stripped_as_it_is_for_a_release_binary(self, tmp_path, monkeypatch):
         """`add_github_releases` records the tag without its prefix, and a script row
@@ -355,7 +355,7 @@ class TestInstallScriptVersions:
         cli = vendor(name='cli', repo='owner/monorepo', release_tag_prefix='cli/', install_url='https://example.invalid/cli/install.sh')
         self.stage(tmp_path, monkeypatch, [cli], latest={'owner/monorepo': 'cli/v0.9.0'})
 
-        assert ghrelease.bundle_version('cli') == 'v0.9.0'
+        assert ghrelease.bundle_version('cli', ('script',)) == 'v0.9.0'
 
     def test_an_entry_naming_no_repo_records_no_version_at_all(self, tmp_path, monkeypatch):
         """claude.ai serves one unversioned script and the entry names no repo, so
@@ -372,7 +372,7 @@ class TestInstallScriptVersions:
 
         assert staged is not None
         assert staged.version == ''
-        assert ghrelease.bundle_version('claude-code') is None
+        assert ghrelease.bundle_version('claude-code', ('script',)) is None
 
     def test_no_row_says_latest(self, tmp_path, monkeypatch):
         """The regression itself. `latest` parses as neither a version nor an absence,

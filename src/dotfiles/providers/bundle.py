@@ -69,6 +69,28 @@ the four writers of `current` — omitted, a sparse bundle for a Windows box
 records `winget/rg` and every lookup searches past it.
 """
 
+CATEGORY_OF_KIND: dict[type, str] = {
+    catalog.GithubRelease: 'binary',
+    catalog.GoTool: 'go-binary',
+    catalog.CargoPackage: 'cargo',
+    catalog.CustomInstaller: 'script',
+    catalog.WingetPackage: 'winget',
+}
+"""The one category `create_bundle` records each declaration kind under.
+
+A lookup for an entry asks its own category alone. A tool that changed kind keeps
+its old row in an older bundle, as git-delta's `cargo` row outlived its move to a
+`binary`. Searched across every category, that older row answered first and hid
+the newer bundle's row.
+"""
+
+
+def categories_of(entry: object) -> tuple[str, ...]:
+    """The category to look an entry up under, or every category for a kind no bundle records."""
+    category = CATEGORY_OF_KIND.get(type(entry))
+    return (category,) if category else CATEGORIES
+
+
 type Bundled = catalog.GithubRelease | catalog.GoTool | catalog.CargoPackage | catalog.CustomInstaller | catalog.WingetPackage
 """What `bundlable` narrows an entry to, so a caller keeps `executable` and `name`."""
 

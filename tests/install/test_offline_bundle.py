@@ -26,6 +26,7 @@ from dotfiles import providers
 from dotfiles import reconcile
 from dotfiles import resolve
 from dotfiles.providers import bundle
+from dotfiles.providers import ghrelease
 from dotfiles.vocabulary import ExitCode
 
 
@@ -173,6 +174,18 @@ def test_a_second_bundle_stacks_rather_than_merging(tmp_path, staging) -> None:
     assert providers.bundle_file('bin/uv').read_text() == 'new'
     assert providers.bundle_file('binaries/one').read_text() == 'kept'
     assert len(providers.staged_bundles()) == 2
+
+
+def test_a_release_reads_its_own_row_past_an_older_bundle_that_carried_it_as_a_crate(staging) -> None:
+    """git-delta was a `cargo` row on Linux before it became a `binary`, and the older row hid the newer one."""
+    for name, row in (
+        ('dotfiles-offline-v20261015T120000Z-box-linux-x86_64', 'cargo|git-delta|0.20.1|git-delta.tgz'),
+        ('dotfiles-offline-v20261207T181736Z-box-linux-x86_64-sparse', 'binary|git-delta|0.23.0|delta.tar.gz'),
+    ):
+        (staging / name).mkdir(parents=True)
+        (staging / name / bundle.MANIFEST).write_text(row + '\n')
+
+    assert ghrelease.bundle_version('git-delta', ('binary',)) == '0.23.0'
 
 
 def test_the_older_bundle_still_answers_for_what_the_newer_left_out(tmp_path, staging) -> None:

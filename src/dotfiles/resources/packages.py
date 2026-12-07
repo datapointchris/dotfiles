@@ -831,7 +831,7 @@ def staged(present: tuple[DesiredItem, ...]) -> dict[str, releases.Cached]:
         # it carried, `current` for what it measured and left out — and asking
         # every bundle for the first shape before any for the second lets an
         # older full bundle's row beat a newer measurement.
-        version = ghrelease.published_version(item.name)
+        version = ghrelease.published_version(item.name, bundle.categories_of(item.entry))
         if version:
             found[wanted_release(item).key] = releases.Cached(version=version, checked=now)
     return found
@@ -841,7 +841,7 @@ def carried(items: Iterable[DesiredItem]) -> dict[str, str]:
     """Address → the version a staged bundle carries, for each of these items it carries."""
     found = {}
     for item in items:
-        row = bundle.staged(item.name, *bundle.CATEGORIES)
+        row = bundle.staged(item.name, *bundle.categories_of(item.entry))
         if row is not None:
             found[item.address] = row.version
     return found

@@ -1134,22 +1134,20 @@ def test_offline_never_writes_what_the_bundle_holds_into_the_release_cache(
     assert observed.consulted_network is False
 
 
-@pytest.mark.parametrize('category', ['binary', 'extra', 'go-binary', 'cargo', 'script'])
-def test_offline_the_bundle_answers_under_whichever_category_staged_the_tool(
-    tmp_path: Path, fake_bin: Path, release_cache: Path, monkeypatch, category: str
+def test_offline_a_release_reads_its_own_row_past_an_older_bundle_that_staged_it_as_a_crate(
+    tmp_path: Path, fake_bin: Path, release_cache: Path, monkeypatch
 ) -> None:
-    """A tool declared as a GitHub release here is a cargo package or a Go tool on
-    another machine, and the bundler files it under whichever section staged it.
-
-    A reader that understood only its own category would answer for `binary` and
-    send the rest of the plan to a network the offline machine does not have —
-    which is the whole failure the bundle exists to prevent.
-    """
+    """git-delta was a `cargo` row on Linux before it became a release. The older
+    bundle's row answered first, so every run asked for a bundle it already had."""
     released('lazygit', 'lazygit version 0.44.0')
-    staged_bundle(tmp_path, monkeypatch, {'lazygit': '0.45.0'}, category=category)
+    older = 'dotfiles-offline-v20261015T120000Z-box-linux-x86_64'
+    staged_bundle(tmp_path, monkeypatch, {'lazygit': '0.44.0'}, category='cargo', name=older)
+    staged_bundle(tmp_path, monkeypatch, {'lazygit': '0.45.0'}, name='dotfiles-offline-v20261207T181736Z-box-linux-x86_64-sparse')
     live = dc.replace(session(tmp_path, LAZYGIT, DECLARES_LAZYGIT), offline=True)
 
-    assert [(change.item, change.verdict) for change in changes(live)] == [('ghrelease/lazygit', Verdict.STALE)]
+    [change] = changes(live)
+
+    assert (change.item, change.verdict, change.awaits_bundle) == ('ghrelease/lazygit', Verdict.STALE, '')
 
 
 def test_offline_with_no_bundle_at_all_is_a_miss_never_a_stale_answer(
