@@ -19,18 +19,19 @@ the package is removed.
 
 ## Solution
 
-Clear the interface binding on the saved profile. The profile keeps its password:
+Keep `iwd` removed if NetworkManager runs on `wpa_supplicant`. The predictable name is the udev
+default. Clear the interface binding on the original profile. It keeps its name and password:
 
 ```bash
 nmcli connection modify <profile> connection.interface-name ""
+nmcli connection up <profile>
 ```
 
-If entering the password again already made a second profile, delete the stale one instead:
+If entering the password again already made a copy such as `<profile> 1`, delete the copy once the
+original connects:
 
 ```bash
-nmcli -f NAME,UUID,TYPE connection show
-nmcli -f connection.interface-name connection show <profile>
-nmcli connection delete <profile>
+nmcli connection delete "<profile> 1"
 ```
 
 ## Key Learnings
