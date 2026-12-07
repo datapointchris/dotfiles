@@ -941,6 +941,15 @@ github_releases:
     repo: hadolint/hadolint
     description: Dockerfile linter (consistent version across all platforms)
 
+  # A release rather than the Kubernetes system packages, which apt boxes skip for
+  # want of a signed repository. The release reaches every platform, apt included.
+  # The repo also tags its Go modules, so only `kustomize/` tags name the CLI.
+  - name: kustomize
+    repo: kubernetes-sigs/kustomize
+    release_tag_prefix: "kustomize/"
+    description: Render a Kubernetes kustomization into plain manifests
+    tags: [cli, kubernetes]
+
   - name: just
     repo: casey/just
     description: Command runner (consistent version across all platforms, Ubuntu apt is 27 versions behind)

@@ -338,6 +338,15 @@ def just(tag: str, target: Target) -> ReleaseArtifact:
     return ReleaseArtifact(f'just-{tag}-{triple}.tar.gz', Archive.TARBALL, path='just')
 
 
+def kustomize(tag: str, target: Target) -> ReleaseArtifact:
+    """The tag carries a `kustomize/` prefix the asset drops, while the asset always
+    spells the version with its `v`, whichever way the tag arrives."""
+    version = bare(tag.rsplit('/', 1)[-1])
+    os_name = 'darwin' if target.is_darwin else 'linux'
+    arch = 'arm64' if target.is_arm else 'amd64'
+    return ReleaseArtifact(f'kustomize_v{version}_{os_name}_{arch}.tar.gz', Archive.TARBALL, path='kustomize')
+
+
 def lazygit(tag: str, target: Target) -> ReleaseArtifact:
     """Lowercase `linux_x86_64`. It was fetched as `Linux_x86_64` for a while and
     downloaded fine, because GitHub resolves asset paths case-insensitively —
@@ -538,6 +547,7 @@ ASSETS: dict[str, Callable[[str, Target], ReleaseArtifact]] = {
     'git-delta': git_delta,
     'hadolint': hadolint,
     'just': just,
+    'kustomize': kustomize,
     'lazygit': lazygit,
     'learning': go_release_cli('learning'),
     'life': go_release_cli('life'),
