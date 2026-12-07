@@ -1952,6 +1952,8 @@ go_tools:
   # `supersedes` deletes the glow binary this took over from.
   - name: read-markdown
     package: github.com/datapointchris/gotermboard/cmd/read-markdown
+    github_repo: datapointchris/gotermboard
+    binary_pattern: "read-markdown_{version_num}_{os}_{go_arch}.tar.gz"
     description: Markdown on a full-screen reader with search and heading jumps
     supersedes: ['release:glow']
 
