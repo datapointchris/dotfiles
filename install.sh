@@ -9,8 +9,10 @@
 #
 #   ./install.sh
 #
-# A box with no clone needs none of this: `uv tool install dotfiles` from the
-# package index installs the same engine, with its base inside the package.
+# A box with no clone needs none of this. Instead, run
+# `uv tool install --force dotfiles --index datapointchris=<url>`, which installs
+# the same engine with its base inside the package. <url> is the datapointchris
+# row under uv_indexes in install/packages.yml.
 #
 # It ended in `exec dotfiles apply` until a bare `./install.sh` on a WSL box whose
 # `~/.env` already named it went straight into a half-hour networked run nobody

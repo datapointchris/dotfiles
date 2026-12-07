@@ -249,7 +249,7 @@ def stage(
 
     Named only where the default is wrong. A bundle's name carries a stamp nobody
     types, and the three directories searched are the ones a tarball is ever found
-    in — the download cache, beside the checkout, and `$HOME`.
+    in — the download cache, the current directory, and `$HOME`.
     """
     verbosity(verbose, quiet)
     # Filtered to this machine, because a peer's archive downloaded to look at

@@ -2,7 +2,7 @@
 
 A box runs dotfiles as a uv tool, never editable, and the base it deploys rides
 inside the package as `dotfiles/base/`. The engine and its base are therefore
-one build, and only `dotfiles update` replaces them.
+one build, and replacing the engine replaces the base with it.
 
 `update` builds from the clone where the box holds one, and otherwise reinstalls
 from the package index that uv's receipt records. A build from the clone runs in

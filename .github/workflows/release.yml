@@ -12,7 +12,8 @@ permissions:
 # Two pushes to main inside one run's window would otherwise race, because
 # both runs resolve the same next version from the same newest tag.
 # Never cancel-in-progress: a canceled release can leave a tag with no release.
-# A newer push replaces a waiting run, so a burst of pushes releases once.
+# A newer push replaces a waiting run, so a burst of pushes queues one release
+# behind the one running.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -32,10 +33,6 @@ jobs:
   # GITHUB_TOKEN starts no other workflow run. The shared workflow is a job
   # apart from the release, so the index credentials reach its steps alone.
   #
-  # It skips a file when the index already holds it, so re-running a publish
-  # that failed partway uploads the rest.
-  #
-  # When a commit bumps nothing, `released` is false and this is skipped.
   # The wheel carries the base, so a box installing it from the index deploys
   # the configs, shell and apps of the tagged commit.
   publish:

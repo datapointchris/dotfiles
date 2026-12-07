@@ -27,9 +27,9 @@ Selective update did not exist anywhere in the repository.
 The constraint that kept the tool in bash still holds. The CLI deploys trees
 that live in the repo, so a binary distributed apart from them could never work
 on its own. Packaging the trees inside the tool satisfies it. The wheel carries
-`configs/`, `shell/`, `apps/`, `install/` and `schemas/` under `dotfiles/base/`,
-and an apply deploys that packaged base. A release on the package index is then
-complete without a clone. Where a box holds the clone, `dotfiles update` builds
+the trees an apply deploys under `dotfiles/base/`. The `force-include` table in
+`pyproject.toml` lists them. An apply deploys that packaged base, so a release
+on the package index is complete without a clone. Where a box holds the clone, `dotfiles update` builds
 the same shape from its HEAD. Either way, code and configs come from one build.
 
 ## `check` answers a different question from `plan`
@@ -111,8 +111,6 @@ contradiction, so the pull runs `--quiet` and `update` reports the outcome itsel
 **`pyselfupdate` is not used.** Its update pins nothing below the version, so a
 release would install with whatever dependencies resolve that day. The `uv_tools`
 provider pins the release to its tag's `uv.lock`, which is what CI tested.
-pyselfupdate also refuses a `directory` requirement, and every clone build
-leaves one in the receipt.
 
 There is no update *notice*. On a box with the clone, both read-only verbs end
 with where the checkout sits against the last-fetched `origin/main`, and how long

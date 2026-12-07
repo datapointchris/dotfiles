@@ -106,8 +106,8 @@ dotfiles apply --offline
 ```
 
 `<url>` is the `datapointchris` row under `uv_indexes` in `install/packages.yml`.
-astral's installer tries astral's own mirror before GitHub, so the blocked asset
-hosts do not stop it. `bundle stage` unpacks the newest archive in `~`, because
+Where the uv installer stops on a blocked host, take uv from the bundle instead:
+`tar -xzf <bundle> -C ~/.local/bin --strip-components=2 installers/bin/uv`. `bundle stage` unpacks the newest archive in `~`, because
 `plan` reads only what is staged. The config this box deploys names the hosts its
 network blocks. So the first plan and apply take those items from the staged
 bundle and measure and install the rest from the network. `--offline` asks no
