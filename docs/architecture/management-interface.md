@@ -329,9 +329,9 @@ can never reach.
 **A machine that will never hold an atuin account does not declare one.** `auth:`
 is the roster of logins a machine has to be able to make, so a permanent no
 belongs there rather than in a row explaining itself on every run. The nonfleet
-box is that machine: its `auth:` roster leaves atuin out, and sync is off
-because a git-only node behind a corporate firewall is the wrong place to send
-shell history from.
+box is that machine. It takes no `shell-history` set, so atuin is never
+installed there. Another organization manages that box. Nothing there records
+the commands typed on it.
 
 ## What lives in `apps/` and what leaves it
 

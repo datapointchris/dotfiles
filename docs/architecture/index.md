@@ -149,8 +149,9 @@ error and the hook is what keeps a copy from landing.
 A tool set names a tool for every machine that takes it, including one that
 cannot run it. The catalog row says where it cannot: `excludes_os_family` and
 `requires_virtualization`, which `available()` in `src/dotfiles/plan.py` reads.
-atuin's release is the case. Every shell takes it, and a Mac gets brew's bottle
-instead, because upstream ships no Intel-mac binary.
+atuin's release is the case. The `shell-history` set names it for every box that
+keeps a record of its commands. A Mac gets brew's bottle instead, because
+upstream ships no Intel-mac binary.
 
 `dotfiles profile show` prints the tool sets a machine composes, and each row's
 reason names the set that pulled it in as `tool-set:<name>`.

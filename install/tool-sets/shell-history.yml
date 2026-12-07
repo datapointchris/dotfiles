@@ -1,0 +1,10 @@
+# A record of every command typed at the shell, with its directory, exit code and
+# session. A box takes this set only where such a record is wanted, because the
+# record holds whatever was typed. `interactive-shell` leaves it out for that reason.
+# The zsh init runs only where atuin is on PATH and SHELL_HISTORY_DB is on.
+#
+# A Mac is the exception. Its atuin is a brew row in `system_packages`, and a
+# profile takes every system package or none.
+
+github_releases:
+  - atuin

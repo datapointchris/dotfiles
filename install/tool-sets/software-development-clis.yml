@@ -3,7 +3,6 @@
 # added here reaches that box too.
 
 go_tools:
-  - projects
   - prs
   - tmux-tree-editor
   - read-markdown

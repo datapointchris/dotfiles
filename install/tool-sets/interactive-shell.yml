@@ -11,7 +11,8 @@ github_releases:
   - fzf         # fuzzy finder — backs the shell functions
   - neovim      # editor for on-box config/log edits
   - duf         # disk-free at a glance
-  - atuin       # shell history (zsh init expects it)
+  # Not atuin, which records every command. `shell-history` carries it, so a box
+  # that must not keep such a record never takes it.
   - shellcheck  # debug shell scripts on the box
   - yq          # YAML through mikefarah's yq, which the bats suites also read through
   - git-delta   # delta on Linux. A Mac takes the crate below, as each row's comment says
