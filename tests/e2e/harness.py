@@ -681,7 +681,8 @@ def install_command(environment: Environment, through: str = '') -> str:
     machine itself, and the pair is what an install *is* here — a container the
     bootstrap alone touched would answer no question this tier asks. Chained with
     `&&`, so an apply never runs against a machine whose CLI failed to install and
-    the recorded status is whichever half ended the run.
+    the recorded status is whichever half ended the run. An environment carrying a
+    bundle stages it between the two, because the apply reads the staged copy.
 
     Persisted rather than only returned, because the install is the expensive
     artifact and every question about it gets asked again the moment an assertion
@@ -695,9 +696,10 @@ def install_command(environment: Environment, through: str = '') -> str:
     """
     home = environment.home
     offline = environment.offline_flag
+    staged = ' && dotfiles bundle stage' if environment.offline else ''
     ceiling = f' --through {through}' if through else ''
     return (
-        f'cd {home}/dotfiles && {{ ./install.sh{offline} '
+        f'cd {home}/dotfiles && {{ ./install.sh{staged} '
         f'&& dotfiles apply{offline}{ceiling}; }} 2>&1 '
         f'| tee {home}/{INSTALL_LOG}; echo ${{PIPESTATUS[0]}} > {home}/{INSTALL_STATUS}; '
         f'cp {NEWEST_RECORD} {home}/{INSTALL_RECORD} 2>/dev/null || true'
@@ -915,7 +917,8 @@ def copy_repo(machine: Machine) -> None:
 
     `git init` because `install.sh` resolves the checkout with
     `git rev-parse --show-toplevel` — that is what makes it independent of where
-    it was invoked from, and it is the same resolution a real clone gets.
+    it was invoked from, and it is the same resolution a real clone gets. The
+    commit is what it builds the engine from, so the tree under test is all in it.
     """
     home = machine.environment.home
     machine.exec(

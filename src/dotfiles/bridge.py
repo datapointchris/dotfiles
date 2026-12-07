@@ -17,21 +17,7 @@ import contextlib
 import sys
 
 from dotfiles import declaration as declaration_module
-from dotfiles import paths
-from dotfiles.effects import Completed
 from dotfiles.effects import Output
-from dotfiles.effects import run
-
-
-def git(*args: str, output: Output = Output.QUIET) -> Completed:
-    """Run git against this repo.
-
-    Quiet by default because most calls here are probes — `rev-parse`, `diff
-    --name-only` — whose output is evidence for the next decision rather than a
-    message. `pull` passes STREAM, since it talks to the network and a silent
-    pause reads as a hang.
-    """
-    return run(['git', '-C', str(paths.REPO_ROOT), *args], output=output)
 
 
 def declaration(*args: str, output: Output = Output.DATA) -> None:

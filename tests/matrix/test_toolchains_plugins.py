@@ -820,7 +820,7 @@ def test_an_offline_plugins_apply_refuses_the_clone_nothing_staged(
     ran = cli('plugins', 'apply', '--offline')
 
     assert ran.exit_code == ExitCode.CONVERGED, ran.output
-    assert 'clone' not in attempts.read_text()
+    assert 'clone' not in (attempts.read_text() if attempts.exists() else '')
 
 
 # ─────────────────────────────────────────────────────────────────────────────

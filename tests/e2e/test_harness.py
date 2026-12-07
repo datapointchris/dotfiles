@@ -228,21 +228,19 @@ def test_only_the_bundled_environment_installs_offline() -> None:
     assert [environment.offline_flag for environment in (harness.ARCHLINUX, harness.WSL, harness.RESTRICTED)] == ['', '', '']
 
 
-def test_both_halves_of_an_offline_install_are_told_it() -> None:
-    """`install.sh` decides where uv and the wheels come from and the apply decides
-    where every tool does, so a flag on one half only produces a machine that is
-    half bundled — and the bootstrap's own `--offline` is settled before a CLI
-    exists to be told anything."""
-    command = harness.install_command(harness.OFFLINE)
+def test_an_offline_install_stages_the_bundle_before_the_apply_reads_it() -> None:
+    """The bootstrap builds the CLI from the checkout and reads no bundle, so only the apply is told."""
+    steps = harness.install_command(harness.OFFLINE).split('&&')
 
-    assert command.count('--offline') == 2
-    assert './install.sh' in command.split('&&')[1]
-    assert '--offline' in command.split('&&')[1]
-    assert '--offline' in command.split('&&')[2]
+    assert './install.sh' in steps[1] and '--offline' not in steps[1]
+    assert 'dotfiles bundle stage' in steps[2]
+    assert '--offline' in steps[3]
 
 
 def test_an_online_environment_is_told_nothing_about_bundles() -> None:
-    assert '--offline' not in harness.install_command(harness.ARCHLINUX)
+    command = harness.install_command(harness.ARCHLINUX)
+    assert '--offline' not in command
+    assert 'bundle stage' not in command
 
 
 def test_an_install_pins_its_own_record_alongside_its_log_and_status() -> None:

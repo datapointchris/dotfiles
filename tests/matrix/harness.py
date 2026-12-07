@@ -40,7 +40,6 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from dotfiles import checkout
 from dotfiles import deploy
 from dotfiles import envfile
 from dotfiles import paths
@@ -682,11 +681,10 @@ def rebind(box: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:
     here is the sandbox's own half: the symlink manager's two roots, and the
     captured defaults below.
 
-    The two that are not module constants are captured *function defaults*,
+    `Session.repo` is not a module constant but a captured *function default*,
     evaluated when the function object was created and unreachable through the
-    module afterwards. `Session.repo` is the load-bearing one: the CLI builds its
-    own Session, so without this every leaf would read `~/dotfiles`'s declaration
-    however the sandbox is configured.
+    module afterwards. The CLI builds its own Session, so without this every leaf
+    would read `~/dotfiles`'s declaration however the sandbox is configured.
 
     `deploy.GIT_CONFIG_ENTRY` and `deploy.HOME_GITCONFIG` are `Path.home()` at
     import, and `tests/cli/test_deploy.py` imports `dotfiles.deploy` at collection,
@@ -704,8 +702,6 @@ def rebind(box: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(deploy, 'HOME_GITCONFIG', box.home / '.gitconfig')
 
     rebind_default(monkeypatch, Session.__init__, 'repo', repo)
-    for reader in (checkout.read, checkout.stray_branch, checkout.fetch):
-        rebind_default(monkeypatch, reader, 'repo', repo)
 
 
 def rebind_default(monkeypatch: pytest.MonkeyPatch, function: Any, parameter: str, value: Any) -> None:

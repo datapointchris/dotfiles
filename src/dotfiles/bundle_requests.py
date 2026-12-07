@@ -98,8 +98,13 @@ COMMIT = re.compile(r'^[0-9a-f]{0,40}$')
 
 
 def dotfiles_commit() -> str:
-    """Which commit this box's engine was built from, else the commit its base holds, cut to twelve characters, else empty."""
-    found = (installed_engine.commit() or installed_engine.base_commit(paths.REPO_ROOT))[:12]
+    """Which commit this box's engine was built from, cut to twelve characters, else empty.
+
+    The stamp answers for a build from a clone, and a version between tags names
+    its commit after the `+`. A release from the index names neither, and its
+    version is its tag.
+    """
+    found = (installed_engine.commit() or installed_engine.version().partition('+')[2])[:12]
     return found if COMMIT.fullmatch(found) else ''
 
 

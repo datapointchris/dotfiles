@@ -75,7 +75,7 @@ UV_BUNDLED = 'uv'
 """The category and the name of the bundle row for `bin/uv`, as `create_bundle.add_uv` records it."""
 
 BUNDLE_BIN = 'bin'
-"""The bundle directory holding uv, which `install.sh` also copies from."""
+"""The bundle directory holding uv."""
 
 UV_HOOK_REPO = 'https://github.com/astral-sh/uv-pre-commit'
 """The hook whose rev names the uv release, tagged as the bare release number."""

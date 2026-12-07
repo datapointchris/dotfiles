@@ -109,8 +109,9 @@ def version(value: bool) -> None:
     # Read here rather than at module scope: the package resolves it through
     # importlib.metadata, which every other invocation would pay for and none of
     # them needs.
-    built_from = installed_engine.commit()
-    print(f'dotfiles {dotfiles.__version__}' + (f' @ {built_from[:8]}' if built_from else ''))
+    # A version between tags already names its commit after the `+`.
+    installed, built_from = dotfiles.__version__, installed_engine.commit()
+    print(f'dotfiles {installed}' + (f' @ {built_from[:8]}' if built_from and '+' not in installed else ''))
     raise typer.Exit(ExitCode.CONVERGED)
 
 
@@ -370,9 +371,6 @@ def apply_command(
     request_bundle: bool = RequestBundleOption,
     discard_drift: bool = resources.DiscardDriftOption,
     generation: int | None = resources.GenerationOption,
-    remove_clone: bool = typer.Option(
-        False, '--remove-clone', help='Remove ~/dotfiles without asking once an offline apply has switched ~ to the bundle'
-    ),
     through: str = typer.Option(None, '--through', help='Converge only as far as this stage (dotfiles profile show names them)'),
     as_json: bool = JsonOption,
     verbose: int = VerboseOption,
@@ -421,7 +419,6 @@ def apply_command(
             request_bundle=request_bundle,
             discard_drift=discard_drift,
             generation=generation,
-            remove_clone=remove_clone,
             # `skip`, `offline`, `entry` and `reinstall` unconditionally; `through`
             # only when given. The first four each decide how a row in the record is
             # read back — what the currency verdicts were measured against, which
@@ -457,7 +454,6 @@ def converged(
     request_bundle: bool,
     discard_drift: bool = False,
     generation: int | None = None,
-    remove_clone: bool = False,
     flags: dict[str, object],
     as_json: bool,
 ) -> ExitCode:
@@ -477,7 +473,6 @@ def converged(
         reinstall=reinstall,
         discard_drift=discard_drift,
         generation=generation,
-        remove_clone=remove_clone,
         flags=flags,
         as_json=as_json,
         request_bundle=bundle_requests.requester(offline=offline, forced=request_bundle),

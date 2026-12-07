@@ -1,26 +1,23 @@
 """The whole offline build, driven through `dotfiles bundle create`.
 
 `tests/install/test_create_bundle.py` holds the leaves — one asset name, one
-wheel tag, one zip repacked. None of them enters `build`, so the function that
-orchestrates the offline path had no executed statement at all, and neither did
-`add_uv`, `add_wheels`, `verify_against_upstream`, `fetch_latest_version` or
-anything inside `DownloadCache`. That is the shape the report-upload failure had:
+zip repacked. None of them enters `build`, so the function that orchestrates
+the offline path had no executed statement at all, and neither did `add_uv`,
+`verify_against_upstream`, `fetch_latest_version` or anything inside
+`DownloadCache`. That is the shape the report-upload failure had:
 a file named after the feature, four tests on a pure helper beside it, and the
 orchestrator untouched.
 
 **One seam, and it is the network.** `github_release.request` is the single
 function this package builds an HTTP request in, so `Upstream` below stands in
-for GitHub's release API, the asset host and PyPI and nothing else.
+for GitHub's release API, the asset host, and nothing else.
 `catalog.load`, `resolve.resolve`, `machines.load`, `tarfile`, `Bundle` and every
 `add_*` adder are the real ones, which is what makes a row in the manifest
 evidence that the real adder wrote it.
 
-**The declaration is synthetic and the dependency closure is not.** A test that
-read `install/packages.yml` would be a description of today's package list,
-failing on the next unrelated addition — so the three declaration paths are
-pointed at a tree this file writes. `declared_closure` is the exception and has
-to be: it is the *CLI's own* dependency closure, read from this repo's `uv.lock`
-by uv itself, and there is no synthetic answer to that question.
+**The declaration is synthetic.** A test that read `install/packages.yml` would
+be a description of today's package list, failing on the next unrelated
+addition. So the declaration paths are pointed at a tree this file writes.
 """
 
 from __future__ import annotations
@@ -47,7 +44,6 @@ from typer.testing import CliRunner
 from dotfiles import crates_io
 from dotfiles import create_bundle
 from dotfiles import github_release
-from dotfiles import installed_engine
 from dotfiles import paths
 from dotfiles import profile as profiles
 from dotfiles import status as status_document
@@ -290,12 +286,6 @@ class Upstream:
     tampered: set[str] = dc.field(default_factory=set)
     """Asset names whose published checksum will not match the bytes served."""
 
-    sdist_only: set[str] = dc.field(default_factory=set)
-    """PyPI packages publishing no wheel, which is fatal for a bundle."""
-
-    platform_wheels: set[str] = dc.field(default_factory=set)
-    """Packages publishing a wheel per platform beside the pure-python one."""
-
     flaky: dict[str, int] = dc.field(default_factory=dict)
     """URL to the number of times it refuses before it starts answering."""
 
@@ -354,38 +344,9 @@ class Upstream:
                 raise Refused(f'404 Not Found: {asset.group(1)} {asset.group(2)} publishes {sorted(held)}, not {asset.group(3)}')
             return held[asset.group(3)]
 
-        if (project := re.fullmatch(r'https://pypi\.org/pypi/([^/]+)/([^/]+)/json', url)) is not None:
-            return self._pypi(project.group(1), project.group(2))
-
         if url in self.plain:
             return self.plain[url]
         raise Refused(f'404 Not Found: nothing is published at {url}')
-
-    def _pypi(self, name: str, version: str) -> bytes:
-        """One release's files, registered for download as the answer is composed.
-
-        Generated rather than declared, because the closure is the real one read
-        out of `uv.lock` — a fixture naming the packages would be a copy of that
-        lockfile, stale on the next dependency bump.
-        """
-        if name in self.sdist_only:
-            return self._files(name, [f'{name}-{version}.tar.gz'])
-        published = [f'{name}-{version}-py3-none-any.whl']
-        if name in self.platform_wheels:
-            published += [
-                f'{name}-{version}-py3-none-manylinux_2_17_x86_64.whl',
-                f'{name}-{version}-py3-none-macosx_11_0_arm64.whl',
-            ]
-        return self._files(name, published)
-
-    def _files(self, name: str, filenames: list[str]) -> bytes:
-        urls = []
-        for filename in filenames:
-            body = f'{name} {filename} payload'.encode()
-            url = f'https://files.pythonhosted.org/packages/{filename}'
-            self.plain[url] = body
-            urls.append({'filename': filename, 'url': url, 'digests': {'sha256': '0' * 64 if filename in self.tampered else digest(body)}})
-        return json.dumps({'urls': urls}).encode()
 
 
 def stock(upstream: Upstream) -> Upstream:
@@ -455,10 +416,6 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> Upstream:
     return fake
 
 
-ADDS_ENGINE_AND_BASE = create_bundle.add_engine_and_base
-"""The real step, which the `declaration` fixture holds back and one case puts back."""
-
-
 @pytest.fixture(autouse=True)
 def declaration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A synthetic `install/` tree, the two constants that resolve one, and each box's profile.
@@ -469,20 +426,11 @@ def declaration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     Two, because they are two separate module constants and the build reads both:
     `catalog.load` opens `PACKAGES_FILE`, and the build walks from `INSTALL_DIR`.
-    `REPO_ROOT` and `PYPROJECT_FILE` are deliberately left pointing at this
-    checkout — see the module docstring on `declared_closure`.
+    `REPO_ROOT` stays on this checkout, where `machines.load` finds the real
+    coordinate trees.
 
     Each profile is written to the working directory, which the fixture enters, so
-    a case names one as `--profile box.yml`. A bundle carries the engine's wheel
-    and the base beside it, and building that wheel is a real `uv build` of this
-    checkout, so `add_engine_and_base` is held back here and run in its own case.
-
-    **`$DOTFILES_DIR` cannot express that split**, which is why this is patched
-    where `derivations.rerun` serves everywhere else. One variable decides all four,
-    so pointing it at the synthetic tree moves `REPO_ROOT` with the other two
-    and `uv export` runs where there is no `pyproject.toml`. The whole file fails
-    on `could not read the dependency closure from uv`, because this fixture is
-    autouse.
+    a case names one as `--profile box.yml`.
     """
     install = tmp_path / 'repo' / 'install'
     install.mkdir(parents=True)
@@ -494,7 +442,6 @@ def declaration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     monkeypatch.setattr(paths, 'INSTALL_DIR', install)
     monkeypatch.setattr(paths, 'PACKAGES_FILE', install / 'packages.yml')
-    monkeypatch.setattr(create_bundle, 'add_engine_and_base', lambda _bundle: None)
 
     # uv's pin is read from the hook rev, so it must name the release `stock` publishes.
     hooks = tmp_path / 'repo' / '.pre-commit-config.yaml'
@@ -763,25 +710,6 @@ def test_every_declared_section_is_staged_into_one_archive(upstream: Upstream, c
     assert staged['go-binary', 'go-task'] == (TASK_TAG, 'task')
     assert staged['cargo', 'ripgrep'] == (RIPGREP_TAG, 'ripgrep.tar.gz')
     assert staged['script', 'theme'] == (THEME_TAG, 'theme-install.sh')
-    assert [name for category, name, *_ in built.rows if category == 'wheel'], 'the wheelhouse is what the bootstrap installs from'
-
-
-def test_the_bundle_carries_the_engine_and_the_base_it_was_built_from(
-    upstream: Upstream, cache: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A box that takes its bundles runs that wheel over that base, so the two name one commit."""
-    monkeypatch.setattr(create_bundle, 'add_engine_and_base', ADDS_ENGINE_AND_BASE)
-
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    names = built.names()
-    wheels = [name for name in names if name.startswith(f'{create_bundle.ARCHIVE_MEMBER}/engine/dotfiles-') and name.endswith('.whl')]
-    assert len(wheels) == 1
-    commit = built.staged(f'base/{installed_engine.BASE_STAMP}').decode().strip()
-    with zipfile.ZipFile(io.BytesIO(built.staged(wheels[0].removeprefix(f'{create_bundle.ARCHIVE_MEMBER}/')))) as wheel:
-        assert wheel.read(f'dotfiles/{installed_engine.STAMP}').decode().strip() == commit
-    assert f'{create_bundle.ARCHIVE_MEMBER}/base/src/dotfiles/{installed_engine.STAMP}' not in names
 
 
 def test_a_crate_shipping_a_zip_is_recorded_under_the_tarball_it_was_repacked_as(upstream: Upstream, cache: Path) -> None:
@@ -835,21 +763,6 @@ def test_the_uv_binary_is_unpacked_because_the_bootstrap_copies_it_onto_path(ups
     assert built.staged('bin/uv') == b'UV'
 
 
-def test_a_wheel_for_another_platform_is_left_behind_and_the_portable_one_is_not(upstream: Upstream, cache: Path) -> None:
-    """An over-broad match ships a wheel that cannot install and a narrow one
-    ships nothing for the interpreter the machine has, and both are silent
-    here and fatal on the target. Every version of a platform wheel is taken
-    rather than one chosen against a guessed interpreter — the machine's
-    python is a fact only the target knows."""
-    name, version = create_bundle.declared_closure()[0]
-    upstream.platform_wheels.add(name)
-
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    carried = {filename for category, staged, _version, filename in built.rows if category == 'wheel' and staged == name}
-    assert carried == {f'{name}-{version}-py3-none-any.whl', f'{name}-{version}-py3-none-manylinux_2_17_x86_64.whl'}
-
-
 def test_every_release_asset_carries_the_digest_upstream_published_for_it(upstream: Upstream, cache: Path) -> None:
     """The install machine cannot resolve which asset holds the checksum
     without the release API, so verification happens on this side or it does
@@ -866,7 +779,7 @@ def test_every_release_asset_carries_the_digest_upstream_published_for_it(upstre
     lazygit = asset_named('lazygit')
     assert recorded[lazygit] == digest(built.staged(f'binaries/{lazygit}'))
     for name, expected in recorded.items():
-        for folder in ('binaries', 'wheels', 'bin'):
+        for folder in ('binaries', 'bin'):
             if f'{create_bundle.ARCHIVE_MEMBER}/{folder}/{name}' in built.names():
                 assert expected == digest(built.staged(f'{folder}/{name}'))
 
@@ -1020,13 +933,12 @@ def test_the_builder_refuses_an_unsupported_arch_of_its_own_accord(upstream: Ups
     assert upstream.fetched == []
 
 
-def test_a_refused_build_exits_issue_and_prints_no_path(upstream: Upstream, cache: Path) -> None:
+def test_a_refused_build_exits_issue_and_prints_no_path(upstream: Upstream, cache: Path, declaration: Path) -> None:
     """The one test of the translation, so the cases below can assert the
     reason rather than restating the exit code. `--print-path` is what a
     pipeline reads, and a refused build must leave it empty rather than
     naming an archive that was never written."""
-    name, _ = create_bundle.declared_closure()[0]
-    upstream.sdist_only.add(name)
+    a_uv_archive_without_uv_in_it(upstream, declaration)
 
     ran = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
@@ -1054,31 +966,6 @@ def test_bytes_that_fail_against_the_published_checksum_leave_no_cache_entry(ups
 
     assert 'Checksum mismatch' in built.described['unstaged']['lazygit']
     assert not list(create_bundle.cache_root().rglob(lazygit))
-
-
-def test_a_wheel_whose_digest_does_not_match_pypi_ends_the_build(upstream: Upstream, cache: Path) -> None:
-    """PyPI publishes the digest alongside the file, so an unverified wheel
-    would be a hole the release assets beside it do not have — and the machine
-    installing from this bundle is the one that cannot check for itself."""
-    name, version = create_bundle.declared_closure()[0]
-    upstream.tampered.add(f'{name}-{version}-py3-none-any.whl')
-
-    with pytest.raises(create_bundle.BundleError, match='checksum mismatch'):
-        build()
-
-    assert not list(paths.archive_dir().glob('*.tar.gz'))
-
-
-def test_a_dependency_with_no_wheel_for_the_target_ends_the_build(upstream: Upstream, cache: Path) -> None:
-    """An sdist cannot install with no index, so carrying one and calling the
-    bundle complete strands the bootstrap on the machine it exists for."""
-    name, _ = create_bundle.declared_closure()[0]
-    upstream.sdist_only.add(name)
-
-    with pytest.raises(create_bundle.BundleError, match=re.escape(name)):
-        build()
-
-    assert not list(paths.archive_dir().glob('*.tar.gz'))
 
 
 @pytest.mark.parametrize('broken', FATAL, ids=lambda one: one.id)
@@ -1110,7 +997,7 @@ def test_an_entry_the_bundler_cannot_stage_is_left_out_with_its_reason(
 
 
 def test_a_build_that_stages_none_of_what_was_asked_writes_no_bundle(upstream: Upstream, cache: Path) -> None:
-    """uv and the wheelhouse alone install nothing the request asked for."""
+    """uv alone installs nothing the request asked for."""
     upstream.releases.pop(TASK_REPO)
 
     with pytest.raises(create_bundle.BundleError, match='nothing asked for could be staged.*go-task'):

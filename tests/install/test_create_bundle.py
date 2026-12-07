@@ -10,9 +10,7 @@ Run with: pytest tests/install/test_create_bundle.py
 import datetime as dt
 import json
 import tarfile
-import tomllib
 import zipfile
-from itertools import product
 from typing import Any
 
 import pytest
@@ -21,7 +19,6 @@ from dotfiles import catalog
 from dotfiles import crates_io
 from dotfiles import create_bundle
 from dotfiles import github_release
-from dotfiles import paths
 from dotfiles import status
 from dotfiles.coordinates import Arch
 from dotfiles.coordinates import OSFamily
@@ -207,88 +204,6 @@ class TestAssetIdentity:
         path = create_bundle.cache_path_for(create_bundle.url_asset('https://example.com/a b;rm -rf/x.tar.gz').key)
         assert ' ' not in str(path)
         assert ';' not in str(path)
-
-
-class TestWheelSelection:
-    """Which wheels a bundle carries, so `uv tool install` needs no index.
-
-    Getting this wrong is silent on the build machine and fatal on the target:
-    an over-broad match ships a wheel that cannot install, and a narrow one ships
-    nothing for the interpreter the machine actually has.
-    """
-
-    def test_a_pure_python_wheel_installs_on_every_target(self):
-        for os_name, arch in create_bundle.WHEEL_PLATFORMS:
-            assert create_bundle.wheel_matches('typer-0.19.1-py3-none-any.whl', os_name, arch)
-
-    def test_a_platform_wheel_matches_only_its_own_target(self):
-        wheel = 'PyYAML-6.0.3-cp314-cp314-manylinux_2_17_x86_64.manylinux2014_x86_64.whl'
-        assert create_bundle.wheel_matches(wheel, 'linux', 'x86_64')
-        assert not create_bundle.wheel_matches(wheel, 'linux', 'arm64')
-        assert not create_bundle.wheel_matches(wheel, 'darwin', 'x86_64')
-        assert not create_bundle.wheel_matches(wheel, 'windows', 'x86_64')
-
-    def test_a_windows_wheel_matches_its_own_target(self):
-        assert create_bundle.wheel_matches('PyYAML-6.0.3-cp313-cp313-win_amd64.whl', 'windows', 'x86_64')
-        assert create_bundle.wheel_matches('PyYAML-6.0.3-cp313-cp313-win_arm64.whl', 'windows', 'arm64')
-        assert not create_bundle.wheel_matches('PyYAML-6.0.3-cp313-cp313-win_amd64.whl', 'linux', 'x86_64')
-
-    def test_every_coordinate_a_manifest_can_declare_is_answerable(self):
-        """`wheel_matches` subscripts the table directly, so a missing row is a bare
-        KeyError from the middle of a download loop rather than a reported gap. A
-        Windows manifest hit it on the first platform wheel PyPI serves for
-        anything, which meant no bundle could be built for that machine at all —
-        including the winget executables it has no other way to get."""
-        declarable = {(str(family), str(arch)) for family, arch in product(OSFamily, Arch)}
-
-        assert declarable <= set(create_bundle.WHEEL_PLATFORMS)
-
-    def test_every_installable_cpython_version_is_taken(self):
-        """The machine's interpreter is whatever it is at or above the floor, and
-        picking one from the wrong side of a firewall is deciding a fact only the
-        target knows. Below the floor is different: uv would refuse the install, so
-        those wheels are weight — they were 7MB of an 8.7MB wheelhouse."""
-        floor = create_bundle.python_floor()
-        for minor in range(floor, floor + 3):
-            wheel = f'PyYAML-6.0.3-cp3{minor}-cp3{minor}-macosx_11_0_arm64.whl'
-            assert create_bundle.wheel_matches(wheel, 'darwin', 'arm64')
-        for minor in range(8, floor):
-            wheel = f'PyYAML-6.0.3-cp3{minor}-cp3{minor}-macosx_11_0_arm64.whl'
-            assert not create_bundle.wheel_matches(wheel, 'darwin', 'arm64')
-
-    def test_the_floor_is_read_from_requires_python(self):
-        """Written here, it would be true only until the floor moved — and the
-        symptom of a stale one is a bundle quietly carrying unusable wheels."""
-        declared = tomllib.loads(paths.PYPROJECT_FILE.read_text())['project']['requires-python']
-        assert f'3.{create_bundle.python_floor()}' in declared
-
-    def test_a_universal_macos_wheel_serves_both_architectures(self):
-        wheel = 'PyYAML-6.0.3-cp313-cp313-macosx_10_9_universal2.whl'
-        assert create_bundle.wheel_matches(wheel, 'darwin', 'arm64')
-        assert create_bundle.wheel_matches(wheel, 'darwin', 'x86_64')
-
-    def test_musl_and_pypy_are_refused(self):
-        """This fleet is glibc, and uv will not pick a pypy interpreter here."""
-        assert not create_bundle.wheel_matches('PyYAML-6.0.3-cp314-cp314-musllinux_1_2_x86_64.whl', 'linux', 'x86_64')
-        assert not create_bundle.wheel_matches('PyYAML-6.0.3-pp310-pypy310_pp73-manylinux_2_17_x86_64.whl', 'linux', 'x86_64')
-
-    def test_an_sdist_is_not_a_wheel(self):
-        assert not create_bundle.wheel_matches('PyYAML-6.0.3.tar.gz', 'linux', 'x86_64')
-
-
-class TestDeclaredClosure:
-    def test_the_closure_is_read_from_uvs_own_lockfile(self):
-        """Pinned versions, and never a hand-listed set — a list here would drift
-        from uv.lock the first time a dependency moved."""
-        closure = create_bundle.declared_closure()
-        assert closure, 'an empty closure would make every assertion below vacuous'
-        assert dict(closure).keys() >= {'typer', 'rich', 'pyyaml'}
-        assert all(version and not version.startswith('=') for _, version in closure)
-
-    def test_a_marker_does_not_stop_a_package_being_carried(self):
-        """colorama is win32-only. Carrying it costs 14KB and uv applies the
-        marker at install time; leaving it out cannot be undone on the target."""
-        assert 'colorama' in dict(create_bundle.declared_closure())
 
 
 class TestArchives:

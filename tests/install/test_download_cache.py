@@ -911,7 +911,7 @@ def test_a_sidecar_the_cache_will_not_take_is_a_warning_on_either_side(cache_hom
 
 
 def test_evicting_something_that_was_never_cached_is_not_an_error(cache_home):
-    """`add_wheels` evicts on a digest mismatch without knowing whether the
+    """`verify_against_upstream` evicts on a checksum mismatch without knowing whether the
     cache was enabled, so the no-op has to be the ordinary case."""
     cache = DownloadCache(enabled=True)
 

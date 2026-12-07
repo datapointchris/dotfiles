@@ -202,7 +202,7 @@ def carry(source: Machine, destination: Machine, path: str) -> str:
 def stage_full_bundle(builder: Machine, machine: Machine) -> str:
     """Build a full bundle on the networked machine and put it on the offline one.
 
-    Where `install.sh --offline` looks, which is the home directory. No request,
+    Where `dotfiles bundle stage` looks, which is the home directory. No request,
     per `carry` — this is the bundle that arrives before there is anything to run.
     """
     built = build_bundle_in(builder, machine.environment)

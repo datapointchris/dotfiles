@@ -1,6 +1,6 @@
 [project]
 name = "dotfiles"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Cross-platform dotfiles with comprehensive tooling and documentation"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -18,6 +18,10 @@ dependencies = [
     "structlog>=25.0.0",
     "typer>=0.12.0",
 ]
+
+[project.urls]
+# `dotfiles update` clones this repo at a release's tag to hold the reinstall to its uv.lock.
+Repository = "https://github.com/datapointchris/dotfiles"
 
 [project.scripts]
 dotfiles = "dotfiles.main:app"
@@ -337,14 +341,58 @@ docs = [
 # pre-commit's mkdocs-strict hook, deploy-docs.yml and install/ops/docs.sh all
 # run a bare `uv run mkdocs`, so the docs group has to be synced by default.
 default-groups = ["dev", "docs"]
+# A new commit or tag changes the version, so it has to invalidate uv's cache.
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
-[tool.uv.build-backend]
-module-name = "dotfiles"
+[tool.semantic_release]
+# A feature release on 0.x stays on 0.x. python-semantic-release v10 defaults
+# this to false, which makes the next release of a 0.x project 1.0.0.
+allow_zero_version = true
+# 1.0 is a compatibility promise, so a breaking change on 0.x is a minor bump.
+major_on_zero = false
+
+# The release tag is the version, so python-semantic-release writes no release commit.
+[tool.hatch.version]
+source = "uv-dynamic-versioning"
+
+[tool.uv-dynamic-versioning]
+style = "semver"
+# pre-commit builds a hook's environment with the outer commit's GIT_INDEX_FILE
+# still exported, and git then cannot read this checkout.
+fallback-version = "0.0.0"
 
 [build-system]
-# Wider than a single minor series on purpose: the uv doing the build is the one
-# `install.sh` just installed, which is whatever astral publishes at bootstrap
-# time or whatever version the offline bundle happened to capture. A pin narrow
-# enough to name one series warns on every fresh machine.
-requires = ["uv_build>=0.9.13,<0.13.0"]
-build-backend = "uv_build"
+requires = ["hatchling", "uv-dynamic-versioning"]
+build-backend = "hatchling.build"
+
+# The base rides inside the package, so the installed engine deploys the trees it was built with.
+# `paths.PACKAGED_BASE` reads them from there.
+[tool.hatch.build.targets.wheel]
+packages = ["src/dotfiles"]
+# Gitignored, and written only into the scratch clone `installed_engine.install_from` builds from.
+artifacts = ["src/dotfiles/built_from.txt"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"apps" = "dotfiles/base/apps"
+"configs" = "dotfiles/base/configs"
+"install" = "dotfiles/base/install"
+"schemas" = "dotfiles/base/schemas"
+"shell" = "dotfiles/base/shell"
+"pyproject.toml" = "dotfiles/base/pyproject.toml"
+".pre-commit-config.yaml" = "dotfiles/base/.pre-commit-config.yaml"
+"uv.lock" = "dotfiles/base/uv.lock"
+
+# `uv build` builds the wheel from the sdist, so the sdist carries each tree in the force-include table.
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "src/dotfiles",
+    "apps",
+    "configs",
+    "install",
+    "schemas",
+    "shell",
+    "pyproject.toml",
+    ".pre-commit-config.yaml",
+    "uv.lock",
+    "README.md",
+]

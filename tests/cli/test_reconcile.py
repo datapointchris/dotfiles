@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses as dc
 from collections.abc import Iterable
+from pathlib import Path
 
 import pytest
 
@@ -426,8 +427,9 @@ CLONE = '/w/dotfiles is up to date with origin/main'
 @pytest.fixture
 def steady_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
     """One answer and no git, so these assert on the block and not on this clone."""
-    monkeypatch.setattr(reconcile.checkout, 'standing', lambda now: (CLONE, False))
-    monkeypatch.setattr(reconcile.checkout, 'report_stray_branch', lambda: None)
+    monkeypatch.setattr(reconcile.paths, 'clone', lambda: Path('/w/dotfiles'))
+    monkeypatch.setattr(reconcile.checkout, 'standing', lambda now, repo: (CLONE, False))
+    monkeypatch.setattr(reconcile.checkout, 'report_stray_branch', lambda repo=None: None)
 
 
 def summarized(results: list[ResourceResult], capsys: pytest.CaptureFixture) -> list[str]:
@@ -461,6 +463,18 @@ def test_the_checkout_row_names_the_clone_and_sits_above_the_verdict(steady_chec
     assert [position for position, line in enumerate(lines) if CLONE in line] < [
         position for position, line in enumerate(lines) if line.startswith('✗ archlinux')
     ]
+
+
+def test_a_box_with_no_clone_names_its_engine_and_how_to_compare_it(
+    steady_checkout, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setattr(reconcile.paths, 'clone', lambda: None)
+    monkeypatch.setattr(reconcile.installed_engine, 'version', lambda: '0.3.0')
+
+    block = ' '.join(summarized([], capsys))
+
+    assert 'engine' in block and 'dotfiles 0.3.0' in block
+    assert 'dotfiles update --check' in block
 
 
 def test_a_row_no_longer_says_unmeasurable_beside_a_tally_that_says_unmeasured() -> None:

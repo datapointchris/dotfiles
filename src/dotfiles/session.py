@@ -200,9 +200,6 @@ class Session:
     generation: int | None = None
     """A kept generation to switch `~` to rather than writing one, which is the rollback."""
 
-    remove_clone: bool = False
-    """Remove `~/dotfiles` without asking once the first offline apply has switched `~`, for a run off a terminal."""
-
     held: generations.HeldLock | None = None
     """The apply lock, where this run writes a generation and holds the lock from measuring to the switch."""
 
@@ -226,7 +223,6 @@ class Session:
         reinstall: bool = False,
         discard_drift: bool = False,
         generation: int | None = None,
-        remove_clone: bool = False,
     ) -> Session:
         """Read the profile that `--profile` names, else `~/.config/dotfiles/profile.yml`.
 
@@ -252,7 +248,7 @@ class Session:
         that affordance, and are set by naming the class.
         """
         chosen = profile_path or profiles.default_path()
-        refuse_retired_machine(chosen, paths.REPO_ROOT)
+        refuse_retired_machine(chosen, paths.clone() or paths.REPO_ROOT)
         session = cls(
             profile_path=chosen,
             owner=owner,
@@ -263,7 +259,6 @@ class Session:
             reinstall=reinstall,
             discard_drift=discard_drift,
             generation=generation,
-            remove_clone=remove_clone,
         )
         _ = session.machine
         if refresh and session.routes.everything:

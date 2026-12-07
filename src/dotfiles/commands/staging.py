@@ -98,7 +98,7 @@ is."""
 BundleEntryOption = typer.Option(
     None,
     '--entry',
-    help='Carry only this declared entry, plus uv and the wheelhouse (repeatable)',
+    help='Carry only this declared entry, plus uv (repeatable)',
     autocompletion=resources.declared_names,
 )
 
@@ -202,8 +202,8 @@ def create(
     measured, so the machine reading the bundle can tell that omission from a
     failure to carry it.
 
-    `--entry` carries only the named entries, plus uv and the wheelhouse, which the
-    bootstrap needs whatever was asked for. The rest of the plan is recorded in
+    `--entry` carries only the named entries, plus uv, which the toolchain
+    resource needs whatever was asked for. The rest of the plan is recorded in
     `bundle.json` as `left_out`, and the archive is named and described as sparse.
     """
     verbosity(verbose, quiet)
@@ -249,8 +249,7 @@ def stage(
 
     Named only where the default is wrong. A bundle's name carries a stamp nobody
     types, and the three directories searched are the ones a tarball is ever found
-    in — the download cache, beside the checkout, and `$HOME`. That is the same
-    discovery the bootstrap does, for the same reason.
+    in — the download cache, beside the checkout, and `$HOME`.
     """
     verbosity(verbose, quiet)
     # Filtered to this machine, because a peer's archive downloaded to look at

@@ -12,6 +12,7 @@ answer a reader took, and the age beside it in parentheses was read as trim.
 from __future__ import annotations
 
 import datetime as dt
+from pathlib import Path
 
 from dotfiles import checkout
 
@@ -62,11 +63,11 @@ def test_a_stale_reading_does_not_support_a_converged_mark(monkeypatch) -> None:
     alone — so the one reading that could not be trusted was the one shown as
     fine."""
     monkeypatch.setattr(checkout, 'read', lambda repo: position(fetched=NOW - dt.timedelta(days=2)))
-    line, drifted = checkout.standing(NOW)
+    line, drifted = checkout.standing(NOW, Path('/w/dotfiles'))
     assert drifted, line
 
 
 def test_a_fresh_level_reading_supports_a_converged_mark(monkeypatch) -> None:
     monkeypatch.setattr(checkout, 'read', lambda repo: position(fetched=NOW))
-    _, drifted = checkout.standing(NOW)
+    _, drifted = checkout.standing(NOW, Path('/w/dotfiles'))
     assert not drifted
