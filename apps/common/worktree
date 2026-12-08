@@ -208,13 +208,15 @@ class Kept(StrEnum):
     Every member names something that could still be lost, or something that could
     not be measured. `held_by` ends in a bare "remove", so an unanswerable check
     resolving to a falsy value is a deletion authorized by a question nobody asked.
-    Five members exist only to stop that: SESSIONS_UNREADABLE, UNFETCHED_REMOTE,
-    UNFETCHED_BASE, UNREADABLE_LANDING and REMOTE_UNREADABLE.
+    Six members exist only to stop that: SESSIONS_UNREADABLE, PROCESSES_UNREADABLE,
+    UNFETCHED_REMOTE, UNFETCHED_BASE, UNREADABLE_LANDING and REMOTE_UNREADABLE.
     """
 
     DIRTY = 'uncommitted changes'
     SESSION = 'a session is standing in it'
     SESSIONS_UNREADABLE = 'claude-sessions could not say whether anyone is in it'
+    PROCESS = 'a running process works in it'
+    PROCESSES_UNREADABLE = 'the machine could not say which processes work in it'
     LANDING_STOPPED = "a landing stopped here, and 'worktree land' finishes it"
     DETACHED = 'a detached HEAD, so it has no branch to have merged'
     UNFETCHED_REMOTE = 'its origin could not be reached, so nothing about the remote is known'
@@ -729,6 +731,46 @@ def live_sessions() -> tuple[Session, ...] | None:
     )
 
 
+def process_directories() -> tuple[Path, ...] | None:
+    """The working directory of every other process this user runs, or None when the machine cannot say.
+
+    A wait or a build running under a service manager is no session, yet removing the
+    directory it stands in leaves each of its later commands failing there. None, as
+    `live_sessions` returns, so an unreadable machine keeps every worktree.
+    """
+    proc = Path('/proc')
+    if proc.is_dir():
+        found = []
+        for entry in proc.iterdir():
+            if not entry.name.isdigit() or int(entry.name) == os.getpid():
+                continue
+            try:
+                found.append(Path(os.readlink(entry / 'cwd')))
+            except OSError:
+                continue  # another user's process, or one that ended during the scan
+        return tuple(found)
+    lsof = shutil.which('lsof')
+    if lsof is None:
+        return None
+    listed = run([lsof, '-a', '-d', 'cwd', '-u', str(os.getuid()), '-Fpn'])
+    if listed.returncode not in (0, 1):
+        return None
+    directories = []
+    pid = None
+    for line in listed.stdout.splitlines():
+        if line.startswith('p'):
+            pid = int(line[1:])
+        elif line.startswith('n') and pid != os.getpid():
+            directories.append(Path(line[1:]))
+    return tuple(directories)
+
+
+def works_in(directories: Sequence[Path], path: Path) -> bool:
+    """Whether any of these working directories is the worktree or lies below it."""
+    root = path.resolve()
+    return any(directory == root or root in directory.parents for directory in directories)
+
+
 def sessions_at(sessions: Sequence[Session] | None, path: Path) -> tuple[Session, ...] | None:
     """The sessions standing in one worktree, or None when nobody could be asked.
 
@@ -956,6 +998,7 @@ class Evidence:
     fetched: bool
     remote: frozenset[str] | None
     landed: bool | None
+    occupied: bool | None
 
 
 def held_by(worktree: Worktree, evidence: Evidence) -> Kept | None:
@@ -980,6 +1023,10 @@ def held_by(worktree: Worktree, evidence: Evidence) -> Kept | None:
         return Kept.SESSIONS_UNREADABLE
     if worktree.sessions:
         return Kept.SESSION
+    if evidence.occupied is None:
+        return Kept.PROCESSES_UNREADABLE
+    if evidence.occupied:
+        return Kept.PROCESS
     if worktree.landing:
         return Kept.LANDING_STOPPED
     if worktree.detached:
@@ -2250,6 +2297,7 @@ def cmd_sweep(repo_filter: str | None, assume_yes: bool) -> int:
         return 0
     unreached = fetch_checkouts(rows)
     worktrees = describe_all(rows, live_sessions())
+    directories = process_directories()
 
     # Owner by path rather than by `repo`, which is a directory basename and so is not
     # unique across a machine: ~/code/thing and ~/tools/thing are two repos with one
@@ -2278,6 +2326,7 @@ def cmd_sweep(repo_filter: str | None, assume_yes: bool) -> int:
             fetched=owner not in unreached,
             remote=remotes[owner],
             landed=landed(worktree.path, worktree.base),
+            occupied=None if directories is None else works_in(directories, worktree.path),
         )
         reason = held_by(worktree, evidence)
         if reason is None:

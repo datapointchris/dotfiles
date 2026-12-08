@@ -283,7 +283,7 @@ def fake_evidence(app: Any, **overrides: Any) -> Any:
     An empty `remote` means origin carries no branch of this name, which with
     `published` is the pair that says *pushed once, deleted since*.
     """
-    fields: dict[str, Any] = {'published': True, 'fetched': True, 'remote': frozenset(), 'landed': True}
+    fields: dict[str, Any] = {'published': True, 'fetched': True, 'remote': frozenset(), 'landed': True, 'occupied': False}
     return app.Evidence(**(fields | overrides))
 
 
@@ -298,6 +298,8 @@ def held_by_cases(app: Any) -> list[tuple[Any, dict[str, Any], dict[str, Any]]]:
         (app.Kept.DIRTY, {'state': app.State.DIRTY}, {}),
         (app.Kept.SESSIONS_UNREADABLE, {'sessions': None}, {}),
         (app.Kept.SESSION, {'sessions': (occupant,)}, {}),
+        (app.Kept.PROCESSES_UNREADABLE, {}, {'occupied': None}),
+        (app.Kept.PROCESS, {}, {'occupied': True}),
         (app.Kept.LANDING_STOPPED, {'landing': True}, {}),
         (app.Kept.DETACHED, {'branch': 'HEAD', 'detached': True}, {}),
         (app.Kept.UNFETCHED_REMOTE, {}, {'fetched': False}),
