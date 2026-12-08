@@ -1919,6 +1919,12 @@ go_tools:
     checksum: unpublished
     description: Stricter gofmt formatter for Go code
 
+  # golang.org/x/tools publishes no release assets, so like gopls the row declares
+  # no binary_pattern and the offline bundler skips it with a warning.
+  - name: goimports
+    package: golang.org/x/tools/cmd/goimports
+    description: Add and remove a Go file's imports, then format it like gofmt
+
   - name: golangci-lint
     package: github.com/golangci/golangci-lint/v2/cmd/golangci-lint
     github_repo: golangci/golangci-lint
