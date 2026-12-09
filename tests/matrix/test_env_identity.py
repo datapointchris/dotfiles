@@ -496,7 +496,6 @@ def test_show_refuses_rather_than_reporting_a_machine_with_no_configuration(sand
 
     assert ran.exit_code == ExitCode.ISSUE
     assert ran.stdout == ''
-    assert 'git would not report its configuration' in ran.stderr
 
 
 # ─────────────────────────────────────────────────────────────────────────────

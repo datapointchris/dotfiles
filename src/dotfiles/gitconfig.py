@@ -215,6 +215,8 @@ class Layering:
     """Whether git answered at all. False leaves every finding below empty rather
     than reporting a machine with no configuration, which is what a git that could
     not be run would otherwise look like."""
+    reason: str = ''
+    """What git said when it would not answer, or '' where it answered."""
 
     @property
     def files(self) -> tuple[Path, ...]:
@@ -298,7 +300,7 @@ def read(scope: str = '--global') -> Layering:
     """
     result = run(['git', 'config', scope, '--list', '--show-origin', '--includes', '-z'], output=Output.QUIET)
     if not result.ok:
-        return Layering((), read=False)
+        return Layering((), read=False, reason=result.transcript.strip() or f'git exited {result.returncode}')
     return Layering(tuple(parse(result.stdout)))
 
 

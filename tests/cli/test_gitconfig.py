@@ -177,6 +177,7 @@ def test_a_git_that_will_not_answer_reports_nothing_rather_than_raising(tmp_path
     layering = gitconfig.read(scope=f'--file={tmp_path / "absent.cfg"}')
 
     assert not layering.read
+    assert 'absent.cfg' in layering.reason
     assert layering.conflicts == ()
     assert layering.files == ()
 

@@ -11,6 +11,7 @@ browsing — `list`, `show`, `search` — goes through `bridge.py`.
 from __future__ import annotations
 
 import datetime as dt
+import shutil
 from collections.abc import Sequence
 from itertools import chain
 from pathlib import Path
@@ -1213,7 +1214,15 @@ def identity_show(as_json: bool = JsonOption) -> None:
     """
     layering = gitconfig.read()
     if not layering.read:
-        error('git would not report its configuration')
+        # Both global files absent is the state `symlinks apply` repairs, by writing
+        # the entry point. Any other refusal is git's to explain, so its words pass
+        # through. A missing git is one of those, which `shutil.which` tells apart.
+        entry, home_file = gitconfig.entry_point(), gitconfig.home_config()
+        if shutil.which('git') and not entry.exists() and not home_file.exists():
+            error(f'no global git config on this machine: neither {paths.under_home(entry)} nor {paths.under_home(home_file)} exists')
+            hint('write the entry point with: dotfiles symlinks apply')
+        else:
+            error(f'git would not report its global configuration: {layering.reason}')
         raise typer.Exit(ExitCode.ISSUE)
 
     masking = gitconfig.masking()
