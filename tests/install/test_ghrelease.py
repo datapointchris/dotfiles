@@ -349,6 +349,30 @@ class TestTreeInstall:
         assert not (home / '.local' / 'nvim-linux' / 'share' / 'from-the-old-release').exists()
 
 
+class TestStagedRelease:
+    def test_an_online_install_downloads_a_release_newer_than_the_staged_copy(self, home, bundle, monkeypatch):
+        """Many asset names carry no version, so a bundle staged at an older release
+        holds the very file a newer one asks for, and those bytes fail its checksum."""
+        stage(bundle, 'demo', 'demo', 'v1.2.3', b'the older release')
+        fetched = []
+
+        def download(url, destination, **_):
+            fetched.append(url)
+            destination.write_bytes(PAYLOAD)
+            return True
+
+        monkeypatch.setattr(effects, 'fetch', download)
+        monkeypatch.setattr(github_release, 'verify_release_checksum', lambda *args, **kwargs: github_release.Verification.VERIFIED)
+
+        with registered(ReleaseArtifact('demo', Archive.RAW), entry()):
+            result = ghrelease.install(entry(), LINUX, tag='v1.3.0')
+
+        assert result.ok, result.detail
+        assert fetched == ['https://github.com/someone/demo/releases/download/v1.3.0/demo']
+        assert (home / '.local' / 'bin' / 'demo').read_bytes() == PAYLOAD
+        assert (bundle / 'binaries' / 'demo').read_bytes() == b'the older release'
+
+
 class TestCompanions:
     """fzf-tmux: fetched at the tag, not optional, and now measurable."""
 
@@ -418,7 +442,7 @@ class TestChecksumPolicy:
     @staticmethod
     def refusal(outcome: github_release.Verification, declared: str, monkeypatch) -> str:
         monkeypatch.setattr(github_release, 'verify_release_checksum', lambda *args, **kwargs: outcome)
-        return ghrelease.verify(Path('unused'), 'demo.tar.gz', entry(checksum=declared), 'v1', from_bundle=False, offline=False)
+        return ghrelease.verify(Path('unused'), 'demo.tar.gz', entry(checksum=declared), 'v1', bundled=None, offline=False)
 
     def test_a_verified_asset_installs_whatever_it_declares(self, monkeypatch):
         for declared in sorted(catalog.CHECKSUM_STATES):

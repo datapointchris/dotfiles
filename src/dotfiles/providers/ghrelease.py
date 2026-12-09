@@ -32,7 +32,6 @@ disagree with the report the user was just shown.
 
 from __future__ import annotations
 
-import enum
 import shutil
 import tempfile
 from collections.abc import Callable
@@ -52,10 +51,9 @@ from dotfiles.providers import Located
 from dotfiles.providers import Result
 from dotfiles.providers import bin_dir
 from dotfiles.providers import bundle
-from dotfiles.providers import bundle_file
 from dotfiles.providers import launchd
 from dotfiles.providers import local_dir
-from dotfiles.providers import locate
+from dotfiles.providers import staged_bundles
 from dotfiles.providers import systemd
 from dotfiles.providers import unreadable_kind
 from dotfiles.providers.releases import AGENTS
@@ -74,12 +72,10 @@ BUNDLE_BINARIES = 'binaries'
 __all__ = [
     'Result',
     'bin_dir',
-    'bundle_file',
     'declared_unit',
     'install',
     'installed_at',
     'local_dir',
-    'locate',
     'missing_companions',
     'resolve_tag',
     'supervise',
@@ -128,6 +124,7 @@ def install(
 
     asset = build(tag, target)
     url = f'https://github.com/{entry.repo}/releases/download/{tag}/{asset.name}'
+    bundled = staged_release(entry, tag, asset.name)
 
     with tempfile.TemporaryDirectory(prefix=f'dotfiles-{entry.name}-') as scratch:
         staging = Path(scratch)
@@ -137,11 +134,10 @@ def install(
         # inserts real newlines, and a download URL is the first thing anyone
         # copies out of a failed install.
         err_console.print(f'{entry.name} {tag}: {url}{", from the bundle" if offline else ""}', soft_wrap=True)
-        staged = stage(download, url, entry.repo, tag, asset.name, offline=offline)
-        if staged is None:
+        if not stage(download, url, entry.repo, tag, asset.name, bundled, offline=offline):
             return Result(False, f'could not download {asset.name}', kind=Kind.DOWNLOAD_FAILED)
 
-        refused = verify(download, asset.name, entry, tag, from_bundle=staged is Staged.BUNDLE, offline=offline)
+        refused = verify(download, asset.name, entry, tag, bundled=bundled, offline=offline)
         if refused:
             return Result(False, refused, kind=Kind.UNVERIFIED)
 
@@ -154,7 +150,7 @@ def install(
         if not placed.ok:
             return placed
 
-    missing = companions(entry.name, tag, locate(f'{BUNDLE_BINARIES}/{asset.name}'), offline=offline)
+    missing = companions(entry.name, tag, bundled, offline=offline)
     if missing:
         return Result(False, missing, kind=Kind.NOT_IN_BUNDLE if offline else Kind.DOWNLOAD_FAILED)
 
@@ -252,32 +248,41 @@ def unresolved(entry: catalog.GithubRelease, *, offline: bool) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-class Staged(enum.StrEnum):
-    """Where the asset came from, which decides what it is verified against."""
+def staged_release(entry: catalog.GithubRelease, tag: str, asset_name: str) -> Located | None:
+    """The newest staged copy of this release's asset, where its own bundle recorded it at `tag`.
 
-    BUNDLE = 'bundle'
-    NETWORK = 'network'
-
-
-def stage(download: Path, url: str, repo: str, tag: str, asset_name: str, *, offline: bool) -> Staged | None:
-    """Get the asset onto disk, or None if it could not be got.
-
-    The bundle is preferred over the network whenever it holds the asset, not only
-    when offline: a staged file was verified against its release when the bundle
-    was built, and re-downloading it would spend a request to arrive at the same
-    bytes.
+    Many asset names carry no version, `nvim-linux-x86_64.tar.gz` among them, so
+    the file alone cannot say which release it is. The bundle's manifest row can,
+    because `create_bundle` records the tag without its prefix beside the file name.
+    A copy from any other release is passed over, and an online install downloads.
     """
-    cached = locate(f'{BUNDLE_BINARIES}/{asset_name}')
-    if cached is not None and cached.path.is_file():
-        shutil.copy2(cached.path, download)
-        return Staged.BUNDLE
+    version = tag.removeprefix(entry.release_tag_prefix)
+    for root in staged_bundles():
+        found = root / BUNDLE_BINARIES / asset_name
+        row = bundle.row_in(root, entry.name, *bundle.categories_of(entry))
+        if found.is_file() and row is not None and row.version == version and row.filename == asset_name:
+            return Located(found, root)
+    return None
+
+
+def stage(download: Path, url: str, repo: str, tag: str, asset_name: str, bundled: Located | None, *, offline: bool) -> bool:
+    """Get the asset onto disk, and say whether it arrived.
+
+    The bundle is preferred over the network whenever it holds this release's
+    asset, not only when offline: a staged file was verified against its release
+    when the bundle was built, and re-downloading it would spend a request to
+    arrive at the same bytes.
+    """
+    if bundled is not None:
+        shutil.copy2(bundled.path, download)
+        return True
 
     if offline:
-        return None
-    return Staged.NETWORK if effects.fetch(url, download, repo=repo, tag=tag, asset_name=asset_name) else None
+        return False
+    return bool(effects.fetch(url, download, repo=repo, tag=tag, asset_name=asset_name))
 
 
-def verify(download: Path, asset_name: str, entry: catalog.GithubRelease, tag: str, *, from_bundle: bool, offline: bool) -> str:
+def verify(download: Path, asset_name: str, entry: catalog.GithubRelease, tag: str, *, bundled: Located | None, offline: bool) -> str:
     """'' when the asset may be installed, else why it may not.
 
     `required` is the default and the only state that installs on proof. The two
@@ -291,14 +296,15 @@ def verify(download: Path, asset_name: str, entry: catalog.GithubRelease, tag: s
     file with an older bundle's binary fails verification on a machine where
     nothing is wrong.
     """
-    staged_asset = locate(f'{BUNDLE_BINARIES}/{asset_name}')
-    checksums = staged_asset.beside(BUNDLE_CHECKSUMS) if staged_asset else bundle_file(BUNDLE_CHECKSUMS)
+    checksums = bundled.beside(BUNDLE_CHECKSUMS) if bundled else None
+    if checksums is not None and not checksums.is_file():
+        checksums = None
     if offline:
         # No fallthrough to the network: it is unreachable by definition, and
         # `verify_release_checksum` would spend its timeout arriving at
         # UNPUBLISHED, which reads as "upstream publishes nothing" and is a lie
         # about why nothing could be checked.
-        outcome = github_release.verify_from_bundle(download, asset_name, checksums) if checksums.is_file() else None
+        outcome = github_release.verify_from_bundle(download, asset_name, checksums) if checksums else None
         if outcome is None:
             # Either exception excuses this, and the bundle cannot say which:
             # `create_bundle` records only digests it verified upstream, so an
@@ -315,7 +321,7 @@ def verify(download: Path, asset_name: str, entry: catalog.GithubRelease, tag: s
         asset_name,
         entry.repo,
         tag,
-        bundle_checksums=checksums if from_bundle and checksums.is_file() else None,
+        bundle_checksums=checksums,
     )
 
     if outcome is github_release.Verification.VERIFIED:
