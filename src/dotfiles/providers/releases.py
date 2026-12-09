@@ -363,11 +363,6 @@ def mermaid_ascii(tag: str, target: Target) -> ReleaseArtifact:
     return ReleaseArtifact(f'mermaid-ascii_{system}_{arch}.tar.gz', Archive.TARBALL, path='mermaid-ascii')
 
 
-def msg(tag: str, target: Target) -> ReleaseArtifact:
-    """One GNU triple, x86_64 Linux alone, with the binary at the tarball's root."""
-    return ReleaseArtifact(f'msg-{bare(tag)}-x86_64-unknown-linux-gnu.tar.gz', Archive.TARBALL, path='msg')
-
-
 def neovim(tag: str, target: Target) -> ReleaseArtifact:
     """Installs a tree rather than a binary: `bin/nvim` plus its runtime."""
     if target.is_darwin:
@@ -553,7 +548,6 @@ ASSETS: dict[str, Callable[[str, Target], ReleaseArtifact]] = {
     'life': go_release_cli('life'),
     'mermaid-ascii': mermaid_ascii,
     'meso': go_release_cli('meso'),
-    'msg': msg,
     'neovim': neovim,
     'nomad': go_release_cli('nomad'),
     'ntfy': ntfy,
