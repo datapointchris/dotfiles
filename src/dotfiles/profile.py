@@ -24,6 +24,7 @@ import inspect
 import json
 import os
 import re
+import shlex
 import tempfile
 import textwrap
 import types
@@ -462,12 +463,24 @@ def load(path: Path | None = None) -> Profile:
     """The profile at `path`, or at `default_path()` where no path is named."""
     source = path or default_path()
     shown = paths.under_home(source)
+    # A path other than the default that is not there is most often a mistyped
+    # one, so the reply says the file is missing before it offers to write a
+    # profile there. The default path is the one a box that never ran `init`
+    # leaves empty. Compared by value, because a session passes the default in.
+    if source != default_path() and not source.exists():
+        raise NoProfile(
+            shown,
+            ['no such file'],
+            advice='check the path, or run '
+            f'`dotfiles profile init --profile {shlex.quote(str(source))} --machine <name> --platform <platform>` '
+            'to write one there',
+        )
     if not source.is_file():
         raise NoProfile(
             shown,
             ['holds no profile'],
             advice='`dotfiles profile init --from-manifest <manifest>` writes one from a manifest, '
-            'and `dotfiles profile init --machine <name> --platform <bundle>` writes one from nothing',
+            'and `dotfiles profile init --machine <name> --platform <platform>` writes one from nothing',
         )
     try:
         data = catalog.parse_yaml(source.read_text())

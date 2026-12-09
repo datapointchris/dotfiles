@@ -122,6 +122,14 @@ def test_init_replaces_a_profile_only_with_force(written: Path) -> None:
     assert profile.load().machine == 'second-box'
 
 
+def test_init_with_an_unknown_platform_is_a_usage_error(written: Path) -> None:
+    """The caller mistyped, so the exit is the one a script branches on for that, and nothing is written."""
+    ran = runner.invoke(app, ['profile', 'init', '--machine', 'a-box', '--platform', 'solaris'])
+
+    assert ran.exit_code == ExitCode.USAGE, ran.output
+    assert not written.exists()
+
+
 VALID = {'schema_version': 1, 'machine': 'a-box', 'platform': 'archlinux'}
 
 REFUSED = {

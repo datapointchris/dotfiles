@@ -633,7 +633,7 @@ WIDE_WORD_COLUMN = len(EVIDENCE_INDENT) + VERDICT_COLUMN + 1
 """Where a word too wide for the detail column hangs: under the subject, still inside the row."""
 
 
-def hang(lead: Text, detail: Text) -> None:
+def hang(lead: Text, detail: Text, target: Console | None = None) -> None:
     """Print `lead`, then `detail` wrapped to the terminal inside the column it starts in.
 
     A long path left to the terminal wraps back to column 0 and lands under the
@@ -644,24 +644,29 @@ def hang(lead: Text, detail: Text) -> None:
     path, takes a line of its own at `WIDE_WORD_COLUMN`, where the terminal has
     room for it. A path cut mid-name is a different path once copied out of the
     terminal. Only a word too wide even there is cut.
+
+    `target` is stderr for evidence rows, and stdout for a listing that is the
+    command's answer, such as `profile requirements` or `config show`. It is
+    read at the call, so a console swapped in for `err_console` is the one used.
     """
+    target = target or err_console
     column = lead.cell_len
-    room = max(err_console.width - column, DETAIL_FLOOR)
+    room = max(target.width - column, DETAIL_FLOOR)
     lines: list[tuple[int, Text]] = []
     for piece, wide in pieces(detail, room):
         if wide:
             indent = min(column, WIDE_WORD_COLUMN)
-            lines.extend((indent, line) for line in piece.wrap(err_console, max(err_console.width - indent, DETAIL_FLOOR)))
+            lines.extend((indent, line) for line in piece.wrap(target, max(target.width - indent, DETAIL_FLOOR)))
         else:
-            lines.extend((column, line) for line in piece.wrap(err_console, room))
+            lines.extend((column, line) for line in piece.wrap(target, room))
     beside = bool(lines) and lines[0][0] == column
     if not beside:
         head = lead.copy()
         head.rstrip()
-        err_console.print(head, soft_wrap=True, highlight=False)
+        target.print(head, soft_wrap=True, highlight=False)
     for index, (indent, line) in enumerate(lines):
         line.rstrip()
-        err_console.print(Text.assemble(lead if beside and index == 0 else ' ' * indent, line), soft_wrap=True, highlight=False)
+        target.print(Text.assemble(lead if beside and index == 0 else ' ' * indent, line), soft_wrap=True, highlight=False)
 
 
 def pieces(detail: Text, room: int) -> list[tuple[Text, bool]]:

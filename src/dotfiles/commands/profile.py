@@ -15,8 +15,10 @@ from typing import Any
 
 import typer
 import yaml
+from rich.text import Text
 
 from dotfiles import catalog
+from dotfiles import coordinates
 from dotfiles import local_overlay
 from dotfiles import machine as machines
 from dotfiles import paths
@@ -32,6 +34,7 @@ from dotfiles.output import EVIDENCE_INDENT
 from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.output import emit_text
+from dotfiles.output import hang
 from dotfiles.output import hint
 from dotfiles.output import section_line
 from dotfiles.output import success
@@ -51,6 +54,9 @@ app = typer.Typer(
 )
 
 OverlayOption = typer.Option(None, '--overlay', help='An overlay path for the profile to name, in order; repeat it for more')
+
+PLATFORM_NAMES = ', '.join(coordinates.PLATFORM_BUNDLES)
+"""The names `--platform` takes, so its help and its refusals list the same ones."""
 
 
 def precondition_note(precondition: planning.Precondition) -> str:
@@ -251,27 +257,27 @@ def render_requirements(machine: machines.Machine) -> None:
         section('values', f'{len(values)} set by hand below the OVERRIDES marker in ~/.env')
         width = max(len(entry.name) for entry in values)
         for entry in values:
-            console.print(f'{EVIDENCE_INDENT}{entry.name:<{width}}  {entry.description}', markup=False, highlight=False)
+            requirement_row(entry.name, entry.description, width)
             # A rebuild that sets the value and never puts the file there has a
             # machine that answers and cannot work, which is what `dotfiles check`
             # reports and what this listing owes a person doing it by hand.
             if entry.file_must_exist:
-                console.print(f'{EVIDENCE_INDENT}{"":<{width}}  the file it names has to be there too', markup=False, highlight=False)
+                requirement_row('', 'the file it names has to be there too', width)
 
     if files := machine.required_files:
         section('files', f'{len(files)} restored by hand, never written by apply')
         width = max(len(entry.path) for entry in files)
         for entry in files:
-            console.print(f'{EVIDENCE_INDENT}{entry.path:<{width}}  {entry.description}', markup=False, highlight=False)
+            requirement_row(entry.path, entry.description, width)
             # Only where it is not the default, so the one entry safekeep cannot
             # restore is the one that stands out rather than the one that blends in.
             if entry.restore:
-                console.print(f'{EVIDENCE_INDENT}{"":<{width}}  {entry.restore}', markup=False, highlight=False)
+                requirement_row('', entry.restore, width)
             # Restoring the file is half the job where it reads a value: a rebuild
             # that puts every file back and none of the values still has a machine
             # that cannot run them.
             if needed := [name for name in entry.requires_values if name in {value.name for value in machine.required_values}]:
-                console.print(f'{EVIDENCE_INDENT}{"":<{width}}  needs {", ".join(needed)} set first', markup=False, highlight=False)
+                requirement_row('', f'needs {", ".join(needed)} set first', width)
 
     if not machine.requirements:
         # A section and an indented row, like the two groups above, rather than a
@@ -280,6 +286,15 @@ def render_requirements(machine: machines.Machine) -> None:
         # the name column for it finds nothing where a heading should be.
         section('by hand', 'nothing')
         console.print(f'{EVIDENCE_INDENT}every file and value this machine needs is written by an apply')
+
+
+def requirement_row(subject: str, detail: str, width: int) -> None:
+    """One register row on stdout, its detail wrapped under its own column.
+
+    Plain text rather than markup, because a description or a path may hold
+    square brackets that are meant literally.
+    """
+    hang(Text(f'{EVIDENCE_INDENT}{subject:<{width}}  '), Text(detail), console)
 
 
 SAFEKEEP_TAG = 'dotfiles'
@@ -404,7 +419,7 @@ def init_profile(
     machine: str = typer.Option(
         None, '--machine', help="The box's name. Required without --from-manifest, and fills in a manifest that names none"
     ),
-    platform: str = typer.Option(None, '--platform', help="The platform bundle's name, without --from-manifest"),
+    platform: str = typer.Option(None, '--platform', help=f"The box's platform, one of {PLATFORM_NAMES}. Required without --from-manifest"),
     overlays: list[str] = OverlayOption,
     local_overlay_from: str = typer.Option(
         None,
@@ -457,8 +472,12 @@ def init_profile(
         )
         comments = profile_from_manifest.carried_comments(text, parsed)
     else:
-        if not machine or not platform:
+        if not machine:
             raise typer.BadParameter('name the box with --machine and --platform, or convert a manifest with --from-manifest')
+        if not platform:
+            raise typer.BadParameter(f'--platform is required without --from-manifest; one of: {PLATFORM_NAMES}')
+        if platform not in coordinates.PLATFORM_BUNDLES:
+            raise typer.BadParameter(f'{platform!r} names no platform; one of: {PLATFORM_NAMES}', param_hint='--platform')
         source = 'the command line'
         built = profile_from_manifest.blank(machine=machine, platform=platform, overlays=named_overlays)
 

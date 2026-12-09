@@ -15,6 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import typer
+from rich.text import Text
 
 from dotfiles import bundle_service
 from dotfiles import machine as machines
@@ -25,6 +26,7 @@ from dotfiles import session
 from dotfiles import settings
 from dotfiles.output import console
 from dotfiles.output import emit_json
+from dotfiles.output import hang
 from dotfiles.providers import schedule
 from dotfiles.refusal import Refusal
 
@@ -118,39 +120,44 @@ def show(as_json: bool = typer.Option(False, '--json', help='Emit machine-readab
     console.print()
 
     width = max([len('BUNDLE SERVICE'), *(len(entry.name) for entry in described)])
+
+    def row(name: str, detail: str) -> None:
+        """One setting's line, its detail wrapped under its own column rather than at column 0."""
+        hang(Text(f'  {name:<{width}}  '), Text.from_markup(detail), console)
+
     for entry in described:
         if not entry.answered:
-            console.print(f'  {entry.name:<{width}}  [yellow]nothing names it[/]')
-            console.print(f'  {"":<{width}}  {entry.advice}')
+            row(entry.name, '[yellow]nothing names it[/]')
+            row('', entry.advice)
             continue
         missing = '' if entry.exists else '  [yellow](no file there)[/]'
-        console.print(f'  {entry.name:<{width}}  {entry.value}{missing}')
-        console.print(f'  {"":<{width}}  from {entry.source}')
+        row(entry.name, f'{entry.value}{missing}')
+        row('', f'from {entry.source}')
 
     console.print()
-    console.print(f'  {"BUNDLE SERVICE":<{width}}  {service_line(service)}')
+    row('BUNDLE SERVICE', service_line(service))
     if service.service:
         # Every setting in the table, read from the one list that names them. Each
         # decides whether a document leaves the machine unasked.
         for name in bundle_service.FLAGS:
-            console.print(f'  {"":<{width}}  {name} {"on" if getattr(service.service, name) else "off"} ({layer(service.service, name)})')
+            row('', f'{name} {"on" if getattr(service.service, name) else "off"} ({layer(service.service, name)})')
         held = bool(bundle_service.key_of(bundle_service.held_secret()))
         secret = paths.under_home(bundle_service.secret_path())
-        console.print(f'  {"":<{width}}  {"signs with" if held else "[yellow]holds no secret at[/]"} {secret}')
+        row('', f'{"signs with" if held else "[yellow]holds no secret at[/]"} {secret}')
     if bundle_service.RETIRED_TABLE in config.values:
-        console.print(f'  {"":<{width}}  [yellow]{bundle_service.RETIRED_ADVICE}[/]')
+        row('', f'[yellow]{bundle_service.RETIRED_ADVICE}[/]')
 
     console.print()
-    console.print(f'  {"NETWORK":<{width}}  {"blocks " + ", ".join(sorted(routes.blocked)) if routes.blocked else "blocks no host"}')
-    console.print(f'  {"":<{width}}  {"from " + routes.source if routes.source else "no config declares network.blocked"}')
+    row('NETWORK', 'blocks ' + ', '.join(sorted(routes.blocked)) if routes.blocked else 'blocks no host')
+    row('', 'from ' + routes.source if routes.source else 'no config declares network.blocked')
     if routes.dropped:
-        console.print(f'  {"":<{width}}  [yellow]not hostnames, so they route nothing[/] — {", ".join(routes.dropped)}')
+        row('', f'[yellow]not hostnames, so they route nothing[/] — {", ".join(routes.dropped)}')
 
     console.print()
-    console.print(f'  {"SCHEDULE":<{width}}  {"a check every " + schedule.cadence() if decided.wanted else "no periodic check"}')
-    console.print(f'  {"":<{width}}  {decided.because()}')
+    row('SCHEDULE', 'a check every ' + schedule.cadence() if decided.wanted else 'no periodic check')
+    row('', decided.because())
     if unread:
-        console.print(f'  {"":<{width}}  [yellow]the profile could not be read[/] — {unread}')
+        row('', f'[yellow]the profile could not be read[/] — {unread}')
 
 
 def this_machine() -> tuple[machines.Machine | None, str]:
