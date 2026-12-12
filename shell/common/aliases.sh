@@ -13,9 +13,6 @@ alias move_all_to_parent='find . -maxdepth 1 -exec mv {} .. \;'
 # tree should not display any gitignored files or directories
 alias tree='tree --gitignore'
 
-# Open shared network todo with neovim
-alias pp='ssh app-ops -t "nvim ~/todo.md"'
-
 # ---------- Directory Navigation ---------- #
 
 # Use zoxide for smart directory navigation
