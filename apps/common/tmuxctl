@@ -1011,6 +1011,8 @@ def pane_state(pane_id: str) -> tuple[PaneState, int | None]:
         if found != pane_id:
             continue
         if exited:
+            if runs_a_new_command(pane_id):
+                return PaneState.RUNNING, None
             return PaneState.DEAD, int(exited) if exited.isdigit() else None
         if dead != '1':
             return PaneState.RUNNING, None
@@ -1019,6 +1021,18 @@ def pane_state(pane_id: str) -> tuple[PaneState, int | None]:
             return PaneState.RUNNING, None
         return PaneState.DEAD, int(status) if status.isdigit() else None
     return PaneState.GONE, None
+
+
+def runs_a_new_command(pane_id: str) -> bool:
+    """Whether the shell a placed command fell back to has started another program in the pane."""
+    found = tmux_read('display-message', '-p', '-t', pane_id, '#{pane_pid}\t#{pane_current_command}')
+    pid, _, current = (found or '').strip().partition('\t')
+    if not pid.isdigit() or not current:
+        return False
+    # The wrapper execs the shell in its own pid, so tmux's foreground command differs from it only while the shell runs one.
+    named = subprocess.run(['ps', '-o', 'comm=', '-p', pid], capture_output=True, text=True)
+    shell = os.path.basename(named.stdout.strip()).lstrip('-')
+    return bool(shell) and current != shell
 
 
 def nudge_reaper(server: str) -> None:

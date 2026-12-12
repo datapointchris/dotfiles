@@ -1475,6 +1475,14 @@ def test_status_tells_running_from_dead_from_gone(tmuxctl, server):
     assert (state, code) == (tmuxctl.PaneState.DEAD, 3), 'the wrapper did not record the exit status'
     assert server.run('display-message', '-p', '-t', doomed.pane, '#{pane_dead}') == '0', 'the pane did not fall back to a shell'
 
+    # The exit mark outlives its command, as when a person resumes a session in the shell left behind.
+    server.run('send-keys', '-t', doomed.pane, 'sleep 30', 'Enter')
+    for _ in range(60):
+        if tmuxctl.pane_state(doomed.pane)[0] is tmuxctl.PaneState.RUNNING:
+            break
+        time.sleep(0.1)
+    assert tmuxctl.pane_state(doomed.pane) == (tmuxctl.PaneState.RUNNING, None), 'a program started in the fallback shell read as dead'
+
     # A pane that was never there is an answer, not a refusal, and it is read
     # without a traceback -- `display-message` exits 0 for one, so the size read
     # has to check its output rather than its status.
