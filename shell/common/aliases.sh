@@ -14,7 +14,7 @@ alias move_all_to_parent='find . -maxdepth 1 -exec mv {} .. \;'
 alias tree='tree --gitignore'
 
 # Open shared network todo with neovim
-alias pp='ssh ops -t "nvim ~/todo.md"'
+alias pp='ssh app-ops -t "nvim ~/todo.md"'
 
 # ---------- Directory Navigation ---------- #
 
