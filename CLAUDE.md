@@ -1,7 +1,8 @@
 # Claude Code - Dotfiles Development Context
 
-Only what is specific to this repo. Universal conduct is `~/.claude/CLAUDE.md`; how the fleet builds
-things is `fleet standards search`.
+Cross-platform dotfiles for macOS, WSL Ubuntu and Arch Linux. The `dotfiles` CLI deploys the
+configs, shell libraries, apps and packages each machine declares, and checks the machine against
+them.
 
 ## An apply deploys the base packaged in the engine
 
