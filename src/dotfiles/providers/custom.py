@@ -24,7 +24,8 @@ what converging means:
     bashselfupdate           the install script is the update, so always run it
     claude-code              the install script is the update, so run it
     bats, terraform-ls       clone or download at the tag upstream reports
-    git                      clone the tag upstream reports, and build it
+    telegraf                 download the signed tarball at the tag upstream reports
+    git                    clone the tag upstream reports, and build it
     mount-s3                 the bucket serves `latest/`, so just fetch it
     awscli                   AWS's installer takes `--update`, so run it
 
@@ -224,6 +225,12 @@ def terraform_ls_sources(entry: catalog.CustomInstaller, target: Target) -> tupl
     return (Source(f'{HASHICORP}/{entry.name}/'),)
 
 
+def telegraf_sources(entry: catalog.CustomInstaller, target: Target) -> tuple[Source, ...]:
+    # The product's directory answers, where `url` and each unversioned path
+    # under it answer 404. The install also fetches the key file from its own host.
+    return (Source(f'{entry.url.rsplit("/", 1)[0]}/'), Source(TELEGRAF_KEY_URL))
+
+
 SOURCES: dict[str, Callable[[catalog.CustomInstaller, Target], tuple[Source, ...]]] = {
     'theme': script_and_clone,
     'font': script_and_clone,
@@ -234,6 +241,7 @@ SOURCES: dict[str, Callable[[catalog.CustomInstaller, Target], tuple[Source, ...
     'awscli': awscli_sources,
     'mount-s3': mount_s3_sources,
     'terraform-ls': terraform_ls_sources,
+    'telegraf': telegraf_sources,
 }
 
 
@@ -523,7 +531,8 @@ def mount_s3(request: Request) -> Result:
         binary = staging / 'unpacked' / 'bin' / 'mount-s3'
         if not binary.is_file():
             return Result(False, 'the mount-s3 tarball contains no bin/mount-s3', kind=Kind.ARCHIVE_INCOMPLETE)
-        place(binary, request.entry.executable)
+        if unplaced := place(binary, request.entry.executable):
+            return unplaced
 
     if not have_fuse():
         warn('libfuse2 is not installed, so mount-s3 can run but cannot mount (apt: libfuse2, pacman: fuse2)')
@@ -642,7 +651,8 @@ def terraform_ls(request: Request) -> Result:
         binary = staging / 'unpacked' / 'terraform-ls'
         if not binary.is_file():
             return Result(False, 'the terraform-ls zip contains no terraform-ls', kind=Kind.ARCHIVE_INCOMPLETE)
-        place(binary, entry.executable)
+        if unplaced := place(binary, entry.executable):
+            return unplaced
 
     return confirm_on_path(f'terraform-ls {latest}', entry.executable)
 
@@ -668,6 +678,71 @@ def verify_checksum(archive: Path, asset_name: str, checksums_url: str, staging:
     if not github_release.digests_match(expected, github_release.sha256_of(archive)):
         return f'checksum mismatch for {asset_name}'
     return ''
+
+
+TELEGRAF_KEYS = ('24C975CBA61A024EE1B631787C3D57159FC2F927',)
+"""InfluxData's package signing key, by its primary fingerprint.
+
+Pinned by the primary, so a signing subkey InfluxData adds under it verifies
+with no change here. Its 2023 subkey expired in January 2026, and the one
+added in July 2025 signs every release since.
+"""
+
+TELEGRAF_KEY_URL = 'https://repos.influxdata.com/influxdata-archive.key'
+"""Fetched on each install, so a rotated subkey arrives with the key file."""
+
+TELEGRAF_ARCHES = {'x86_64': 'amd64', 'arm64': 'arm64'}
+
+
+def telegraf(request: Request) -> Result:
+    """Released on GitHub with no assets, distributed from InfluxData's own host.
+
+    The version comes from the release API. The tarball and its detached `.asc`
+    come from `dl.influxdata.com`, and the signature is checked against the
+    pinned key before the binary is placed. The tarball lays the binary out as a
+    package would, under `telegraf-<version>/usr/bin/`.
+
+    macOS never reaches this: the entry excludes darwin, where Homebrew has it.
+    """
+    entry = request.entry
+    api = f'https://{routing.GITHUB_API}'
+    if kept := left_alone(request, evidence.reported_version(entry.executable) is not None, entry.url, TELEGRAF_KEY_URL, api):
+        return kept
+    if stopped := cannot_reach(request, 'telegraf', entry.url, TELEGRAF_KEY_URL, api):
+        return stopped
+
+    try:
+        latest = github_release.latest_version(entry.repo, '')
+    except github_release.Unreadable as unreachable:
+        return Result(False, str(unreachable), kind=unreadable_kind(unreachable.reached))
+    if latest is None:
+        return Result(False, f'{entry.repo} publishes no release', kind=Kind.VERSION_UNRESOLVED)
+
+    version = latest.lstrip('v')
+    tarball_url = f'{entry.url}/telegraf-{version}_linux_{TELEGRAF_ARCHES[request.target.arch]}.tar.gz'
+    inside = Path(f'telegraf-{version}') / 'usr' / 'bin' / 'telegraf'
+
+    with tempfile.TemporaryDirectory(prefix='dotfiles-telegraf-') as scratch:
+        staging = Path(scratch)
+        archive = staging / 'telegraf.tar.gz'
+        err_console.print(f'telegraf {latest}: {tarball_url}', soft_wrap=True)
+        arrived = effects.fetch(tarball_url, archive)
+        if not arrived:
+            return Result(False, f'could not download {tarball_url}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
+
+        refused = verify_signature('telegraf', archive, f'{tarball_url}.asc', TELEGRAF_KEY_URL, TELEGRAF_KEYS, staging)
+        if refused:
+            return Result(False, refused, kind=Kind.UNVERIFIED)
+
+        if not effects.unpack(archive, staging / 'unpacked'):
+            return Result(False, 'the telegraf tarball did not unpack', kind=Kind.ARCHIVE_UNREADABLE)
+        binary = staging / 'unpacked' / inside
+        if not binary.is_file():
+            return Result(False, f'the telegraf tarball contains no {inside}', kind=Kind.ARCHIVE_INCOMPLETE)
+        if unplaced := place(binary, entry.executable):
+            return unplaced
+
+    return confirm_on_path(f'telegraf {latest}', entry.executable)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -760,12 +835,17 @@ def git_repo(entry: catalog.CustomInstaller) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def place(binary: Path, executable: str) -> None:
-    """Move one unpacked binary into `~/.local/bin` under the name it is called by."""
+def place(binary: Path, executable: str) -> Result | None:
+    """Put one unpacked binary in `~/.local/bin` under the name it is called by, or say why not.
+
+    Through `effects.install`, which replaces a binary that is running, as a
+    service's is. A move from the tmpfs staging directory copies into the live
+    path instead, and the kernel refuses that with ETXTBSY.
+    """
     destination = bin_dir() / executable
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(binary), destination)
-    effects.make_executable(destination)
+    if effects.install(binary, destination):
+        return None
+    return Result(False, f'could not write {destination}', kind=Kind.WRITE_FAILED)
 
 
 def confirm_on_path(what: str, executable: str) -> Result:
@@ -784,6 +864,7 @@ INSTALLERS: dict[str, Installer] = {
     'awscli': awscli,
     'mount-s3': mount_s3,
     'terraform-ls': terraform_ls,
+    'telegraf': telegraf,
     'bats': bats,
 }
 """Which function installs which entry.
