@@ -89,6 +89,13 @@ alias reload-dns="dscacheutil -flushcache && sudo killall -HUP mDNSResponder"
 # Watch listening ports for changes
 alias watchports='watch -n 1 -d lsof -iTCP -sTCP:LISTEN -n -P'
 
+# jactionlint is the actionlint fork installed here, under its own binary name.
+# The alias answers to upstream's name, so `actionlint` lints a workflow too.
+# jactionlint v2 takes GNU-style flags only, such as --color.
+if command -v jactionlint &>/dev/null; then
+  alias actionlint=jactionlint
+fi
+
 # ---------- Miscellaneous ---------- #
 
 alias pj='projects tui'
