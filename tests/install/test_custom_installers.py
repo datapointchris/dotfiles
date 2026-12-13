@@ -678,6 +678,27 @@ class TestTerraformLs:
         assert 'could not be verified' in result.detail
 
 
+class TestTelegraf:
+    def test_a_behind_binary_is_replaced_from_the_signed_tarball_at_the_reported_tag(self, declared, home, bundle, effected, monkeypatch):
+        """The GitHub release carries no assets, so the tag names the tarball on
+        InfluxData's host, which lays the binary out as a package would."""
+        reports(monkeypatch, telegraf='1.40.3')
+        latest(monkeypatch, 'v1.40.4')
+        gpg_present(monkeypatch)
+        stub_binary(home, 'telegraf')
+        tarball = 'https://dl.influxdata.com/telegraf/releases/telegraf-1.40.4_linux_amd64.tar.gz'
+        _, fetches = effected(
+            Runs(**{'--list-keys': Completed(('gpg',), 0, f'pub:::::::::\nfpr:::::::::{custom.TELEGRAF_KEYS[0]}:\n')}),
+            Fetches({tarball: gzipped_tarball({'telegraf-1.40.4/usr/bin/telegraf': b'#!/bin/sh\necho 1.40.4\n'})}),
+        )
+
+        result = custom.install(declared.find('custom_installers', 'telegraf'), LINUX)
+
+        assert result.ok, result.detail
+        assert fetches.urls[:2] == [tarball, f'{tarball}.asc']
+        assert (home / '.local' / 'bin' / 'telegraf').read_bytes() == b'#!/bin/sh\necho 1.40.4\n'
+
+
 class TestBats:
     def test_a_missing_helper_is_named_rather_than_restored_blind(self, declared, home, bundle, effected):
         """The same reason release companions became measurable: nothing about
