@@ -532,6 +532,28 @@ class TestTheMergeRunsTheCommitHooks:
         assert rig.linked().count(merge) == rig.recorded().count(merge) == 1
 
 
+class TestALandingCheckSendsTheFilesItNamesToAPullRequest:
+    def test_a_named_file_pushes_the_branch_and_lands_nothing_until_the_check_is_unset(self, rig):
+        alpha = rig.new('alpha')
+        made = [rig.commit(alpha, 'a.txt'), rig.commit(alpha, 'granted/role.go')]
+        before = rig.main()
+        asked = rig.root / 'check-args'
+        check = rig.root / 'bin' / 'landing-check'
+        write_executable(check, f'#!/bin/sh\necho "$*" >{asked}\nfor f; do case $f in granted/*) echo "$f" ;; esac; done\n')
+
+        refused = rig.land(alpha, WORKTREE_LAND_CHECK=f'{check} --repo')
+
+        assert refused.returncode == 1, refused.stderr
+        assert 'granted/role.go' in refused.stderr
+        assert asked.read_text().split() == ['--repo', 'dotfiles', 'a.txt', 'granted/role.go']
+        assert rig.main() == before
+        assert rig.git(rig.origin, 'rev-parse', 'refs/heads/alpha') == made[-1]
+        assert alpha.exists()
+
+        assert_landed(rig.land(alpha))
+        assert rig.main() == made[-1]
+
+
 class TestThePrimaryCheckoutCatchesUpByFastForward:
     def test_a_clean_checkout_on_main_fast_forwards(self, rig):
         alpha = rig.new('alpha')

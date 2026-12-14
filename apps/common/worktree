@@ -162,6 +162,12 @@ what origin holds. A landing that loses fetches, makes its merge again on the ne
 main and pushes again. Losing every try means main is busy enough that a person
 should look, rather than a loop."""
 
+LANDING_CHECK = 'WORKTREE_LAND_CHECK'
+"""The variable naming a command that `land` asks which changed files need a pull request.
+
+A caller that lets some files land only through review sets it, so this tool asks
+the caller's own command rather than knowing what makes a file need one."""
+
 LANDING_RECORD = 'worktree-landing'
 """The file in a worktree's own git directory that says a landing is under way.
 
@@ -1883,7 +1889,7 @@ def cmd_land() -> int:
     branch = resume_landing(cwd, base)
     require_clean(cwd)
 
-    landed = land_branch(cwd, branch, base)
+    landed = land_branch(cwd, branch, base, checkout.name)
     how = f'merged as {landed.sha}' if landed.merge else f'at {landed.sha}'
     say_ok(f'Landed {landed.commits} commit(s) on {base}, {how}')
     outcome, detail = dispose(checkout, path, branch, force=False)
@@ -2117,7 +2123,7 @@ def leads_with(cwd: Path, main: str, tip: str) -> bool:
     return bool(line) and git(cwd, 'rev-parse', f'{line}^') == main
 
 
-def land_branch(cwd: Path, branch: str, base: str) -> Landed:
+def land_branch(cwd: Path, branch: str, base: str, repo: str) -> Landed:
     """Push the branch onto origin/<base>, by fast-forward or by a merge with main first.
 
     The branch ref, never HEAD, is what lands, since HEAD may hold a merge from a run
@@ -2126,6 +2132,7 @@ def land_branch(cwd: Path, branch: str, base: str) -> Landed:
     stood still failed for another reason, and that is git's to explain.
     """
     main = fetch_base(cwd, base)
+    refuse_what_the_landing_check_names(cwd, repo, branch, main)
     for _ in range(PUSH_TRIES):
         tip = git(cwd, 'rev-parse', f'refs/heads/{branch}')
         merging = not leads_with(cwd, main, tip)
@@ -2154,6 +2161,48 @@ def land_branch(cwd: Path, branch: str, base: str) -> Landed:
             )
         main = moved
     raise Refused(f'origin/{base} moved again during each of {PUSH_TRIES} pushes, so nothing was pushed', "Run 'worktree land' again")
+
+
+def refuse_what_the_landing_check_names(cwd: Path, repo: str, branch: str, main: str) -> None:
+    """Send the branch to a pull request where the command in $WORKTREE_LAND_CHECK names a file.
+
+    The command gets the repo's name, then each file the branch changes since it left
+    main, and prints each file that may land only through review. What it asks is its
+    own business, so this tool knows nothing of it. A printed file pushes the branch
+    under its own name, for the pull request to open from, and lands nothing. A check
+    that cannot answer lands nothing too, because a gate that fails open is no gate.
+    """
+    check = os.environ.get(LANDING_CHECK, '').strip()
+    if not check:
+        return
+    listing = git_effect(cwd, 'diff', '--name-only', '-z', f'{main}...refs/heads/{branch}')
+    if listing.returncode != 0:
+        raise Refused(f'git could not list the files {branch} changes, so ${LANDING_CHECK} could not run\n{git_said(listing)}')
+    changed = [name for name in listing.stdout.split('\0') if name]
+    if not changed:
+        return
+    try:
+        asked = run([*shlex.split(check), repo, *changed])
+    except (OSError, ValueError) as unrunnable:
+        raise Refused(f'${LANDING_CHECK} ({check}) could not run, so nothing was pushed: {unrunnable}') from unrunnable
+    if asked.returncode != 0:
+        raise Refused(
+            f'${LANDING_CHECK} ({check}) exited {asked.returncode}, so nothing was pushed\n{(asked.stderr or asked.stdout).strip()}',
+            "Fix what it says, then run 'worktree land' again",
+        )
+    named = [line.strip() for line in asked.stdout.splitlines() if line.strip()]
+    if not named:
+        return
+    pushed = git_effect(cwd, 'push', '--quiet', '--set-upstream', 'origin', branch)
+    if pushed.returncode != 0:
+        raise Refused(
+            f'{", ".join(named)} land only through a pull request, and pushing {branch} for one failed\n{git_said(pushed)}',
+            "Nothing landed. Fix what git says above, then run 'worktree land' again",
+        )
+    raise Refused(
+        f'Landed nothing: ${LANDING_CHECK} named {", ".join(named)}, which land only through a pull request',
+        f'Pushed {branch} to origin. Open a pull request from it, and leave this worktree until it merges',
+    )
 
 
 def nothing_to_land(base: str) -> Refused:
@@ -2507,6 +2556,10 @@ def build_parser() -> argparse.ArgumentParser:
             'Put the worktree you are standing in onto the default branch, with no pull request. '
             f'It refuses outside a worktree, on a dirty tree, on a git older than {".".join(map(str, GIT_FLOOR))}, '
             'and when the work is already on origin/<base>. '
+            f"Where ${LANDING_CHECK} names a command, it runs that command with the repo's name and each file "
+            'the branch changes. A file the command prints lands through a pull request instead: land pushes '
+            'the branch under its own name, lands nothing and exits 1 naming the files. '
+            'A command that fails lands nothing either. '
             'It fetches, then pushes the branch to <base> as a fast-forward where origin/<base> has not moved. '
             'Where it has, it pushes a merge whose first parent is origin/<base>, with the subject '
             '`chore: merge <branch> into <base>`, so no commit changes its sha. '
