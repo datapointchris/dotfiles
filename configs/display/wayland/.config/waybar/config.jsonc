@@ -92,7 +92,7 @@
     },
 
     "custom/fleet-budget": {
-        "exec": "~/.config/waybar/fleet-budget.sh",
+        "exec": "~/.config/waybar/fleet-budget.py",
         "exec-if": "command -v fleet",
         "return-type": "json",
         "interval": 60,
