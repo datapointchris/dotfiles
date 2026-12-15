@@ -64,5 +64,8 @@ uv_tools:
   - git-filter-repo
   - tldr
 
+user_timers:
+  - go-build-cache-trim  # Go's own trim keeps five days of builds
+
 logged_in_clis:
   - aws

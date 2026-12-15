@@ -1013,6 +1013,15 @@ user_timers:
     excludes_os_family: windows
     opt_in: true
 
+  # Go's own trim keeps five days of builds. On a desk where sessions rebuild one
+  # repo all day, five days of builds filled a 490 GB /home.
+  - name: go-build-cache-trim
+    description: Delete the Go build cache entries that no build has used for a day
+    argv: [go-build-cache-trim]
+    every: 1h
+    excludes_os_family: windows
+    opt_in: true
+
 
 # Commands this account keeps running, each started again whenever it exits.
 # `providers/user_services.py` installs them. A row applies only where the plan
