@@ -11,15 +11,21 @@
 #
 # Only the entry files, <hash>-a and <hash>-d, are deleted. A missing entry is
 # a cache miss to Go, so a build running beside this rebuilds what it lacks.
+#
+# Prints one JSON object, which the timer's run report keeps: the entries
+# deleted and the cache's size before and after, in KiB.
 set -euo pipefail
 
 cache="$(go env GOCACHE)"
 # `go env` prints "off" where caching is disabled. Go writes README into every
 # cache it opens, so a directory without one is not a Go cache.
 if [[ ! -f "$cache/README" ]]; then
-  echo "go-build-cache-trim: no Go build cache at '$cache'"
+  printf '{"summary": "no Go build cache at %s", "cache": "%s"}\n' "$cache" "$cache"
   exit 0
 fi
 
+before_kib="$(du -sk "$cache" | cut -f1)"
 deleted="$(find "$cache" -type f -name '*-[ad]' -mtime +0 -print -delete | wc -l | tr -d ' ')"
-echo "go-build-cache-trim: deleted $deleted entries unused for a day from $cache"
+after_kib="$(du -sk "$cache" | cut -f1)"
+printf '{"summary": "deleted %d entries unused for a day, %d MiB freed, %d MiB left", "cache": "%s", "deleted": %d, "before_kib": %d, "after_kib": %d}\n' \
+  "$deleted" $(((before_kib - after_kib) / 1024)) $((after_kib / 1024)) "$cache" "$deleted" "$before_kib" "$after_kib"
