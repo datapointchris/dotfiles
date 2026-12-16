@@ -17,4 +17,8 @@ set -euo pipefail
 
 : "${FRESHRSS_URL:?set FRESHRSS_URL in ~/.env; install/flags.yml declares it}"
 
-exec "$HOME/.cargo/bin/webviewrs" -n rss -t RSS --dark "$FRESHRSS_URL"
+webview=("$HOME/.cargo/bin/webviewrs" -n rss -t RSS --dark "$FRESHRSS_URL")
+
+# The app menu drops stderr. systemd-cat keeps it in the journal, renderer restarts included.
+[[ -t 2 ]] && exec "${webview[@]}"
+exec systemd-cat -t webviewrs-rss "${webview[@]}"

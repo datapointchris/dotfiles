@@ -1,7 +1,8 @@
 [Desktop Entry]
 Name=iChrisBirch
 Comment=Personal website
-Exec=/home/chris/.cargo/bin/webviewrs -n ichrisbirch -t iChrisBirch --dark https://www.ichrisbirch.com
+# The launcher drops stderr. systemd-cat keeps it in the journal, renderer restarts included.
+Exec=systemd-cat -t webviewrs-ichrisbirch /home/chris/.cargo/bin/webviewrs -n ichrisbirch -t iChrisBirch --dark https://www.ichrisbirch.com
 Icon=web-browser
 Terminal=false
 Type=Application
