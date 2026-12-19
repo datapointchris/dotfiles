@@ -140,6 +140,31 @@ window#waybar {
     color: @fg-dark;
 }
 
+/* Weather. The class is the condition, plus stale while the last request failed. */
+#custom-weather {
+    padding: 0 10px;
+    margin: 6px 2px;
+    background: @bg-highlight;
+    border-radius: 4px;
+    color: @fg;
+}
+
+#custom-weather.clear {
+    color: @yellow;
+}
+
+#custom-weather.rain {
+    color: @cyan;
+}
+
+#custom-weather.storm {
+    color: @red;
+}
+
+#custom-weather.stale {
+    color: @fg-dark;
+}
+
 /* Right side modules */
 #clock,
 #cpu,
