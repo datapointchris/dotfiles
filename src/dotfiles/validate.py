@@ -93,7 +93,8 @@ def declaration(
     try:
         declared = catalog() if catalog else catalogs.load(root / 'install' / 'packages.yml')
     except catalogs.CatalogError as refused:
-        return tuple(Finding(issue.section, Severity.ERROR, issue.message) for issue in refused.issues)
+        found = tuple(Finding(issue.section, Severity.ERROR, issue.message) for issue in refused.issues)
+        return (*found, Finding('versions', Severity.WARNING, refused.versions)) if refused.versions else found
 
     findings: list[Finding] = []
     flag_data = machines.flags_declared(root)

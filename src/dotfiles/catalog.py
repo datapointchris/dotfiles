@@ -51,11 +51,17 @@ class DeclarationIssue:
 
 
 class CatalogError(Refusal):
-    """`packages.yml` declares something no reader can consume."""
+    """`packages.yml` declares something no reader can consume.
 
-    def __init__(self, issues: tuple[DeclarationIssue, ...]) -> None:
+    `versions` names the engine's version and each overlay's commit, which the
+    caller that read the overlays fills in. It is printed after the issues as
+    one more line, under `versions:`.
+    """
+
+    def __init__(self, issues: tuple[DeclarationIssue, ...], *, versions: str = '') -> None:
         self.issues = issues
-        super().__init__('\n'.join(str(issue) for issue in issues))
+        self.versions = versions
+        super().__init__('\n'.join([*(str(issue) for issue in issues), *([f'versions: {versions}'] if versions else [])]))
 
 
 class EntryError(ValueError):

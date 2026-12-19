@@ -23,6 +23,7 @@ from dotfiles import checkout
 from dotfiles import envfile
 from dotfiles import evidence
 from dotfiles import generations
+from dotfiles import installed_engine
 from dotfiles import machine as machines
 from dotfiles import paths
 from dotfiles import plan as planning
@@ -120,6 +121,12 @@ def machine_or_this_machine(named: str | None = None) -> str:
         return profiles.load().machine
     except profiles.ProfileError:
         return 'this machine'
+
+
+def overlay_versions(overlays: tuple[Path, ...]) -> str:
+    """The engine's version and each overlay's commit, each as that side reports it, or `unread` where it cannot be read."""
+    named = [f'{overlay.name} {(generations.commit_of(overlay)[0] or "unread")[:12]}' for overlay in overlays]
+    return f'dotfiles {installed_engine.version() or "unread"}, ' + ', '.join(named)
 
 
 @dc.dataclass(frozen=True)
@@ -272,7 +279,20 @@ class Session:
 
     @functools.cached_property
     def catalog(self) -> catalogs.Catalog:
-        return catalogs.load(self.repo / 'install' / 'packages.yml', overlays=self.overlays)
+        """The declaration, base and overlays together.
+
+        An overlay checkout and the engine that reads it are updated apart, so a
+        refusal of a load that read overlays ends with the engine's version and
+        each overlay's commit. It draws nothing from them, because which side is
+        behind depends on what this run cannot see, such as an overlay held to an
+        older commit on purpose.
+        """
+        try:
+            return catalogs.load(self.repo / 'install' / 'packages.yml', overlays=self.overlays)
+        except catalogs.CatalogError as refused:
+            if not self.overlays or refused.versions:
+                raise
+            raise catalogs.CatalogError(refused.issues, versions=overlay_versions(self.overlays)) from refused
 
     @functools.cached_property
     def profile(self) -> profiles.Profile:
