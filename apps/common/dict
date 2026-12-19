@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# dict - Look a word up on dict.org: the Collaborative International Dictionary of English,
-# WordNet's senses with their synonyms and antonyms, and the Moby Thesaurus
+# dict - Look a word up and read it as a markdown page: Wiktionary's pronunciation, senses,
+# examples, synonyms and antonyms from the Free Dictionary API, then the Moby Thesaurus
+# from dict.org
 #
 # Typed into the rofi launcher, it has no terminal, so it opens itself in a Ghostty window
-# that a Hyprland rule floats. q quits the pager, and the window closes with it.
+# that a Hyprland rule floats. q quits the reader, and the window closes with it.
 #
 # Usage:
 #   dict <word or phrase>
@@ -19,20 +20,40 @@ if [[ ! -t 0 && ! -t 1 ]]; then
   exec ghostty --class=dict.lookup --title="dict $*" -e "$0" "$@"
 fi
 
-server=dict://dict.org
 word="$*"
 word=${word// /%20}
 
-# Drops the DICT protocol's status lines and turns each definition's header into a heading.
-lookup() {
-  curl -sS --max-time 10 "$@" 2>&1 | tr -d '\r' | sed -E \
-    -e 's/^151 "[^"]*" [^ ]+ "(.*)"$/\n── \1 ──\n/' \
-    -e '/^[0-9]{3} /d' -e '/^\.$/d' -e 's/[{}]//g'
+# Each part of speech becomes a heading over its numbered senses, examples and word lists.
+definitions() {
+  curl -sS --max-time 10 "https://api.dictionaryapi.dev/api/v2/entries/en/$word" | jq -r '
+    def words($label; $list): if ($list | length) > 0 then "\n**\($label):** \($list | join(", "))" else empty end;
+    if type != "array" then empty else
+      "# \(.[0].word)",
+      ([.[].phonetic // empty, (.[].phonetics[].text // empty)] | first // empty | "\n*\(.)*"),
+      ([.[].meanings[]] | group_by(.partOfSpeech)[] |
+        "\n## \(.[0].partOfSpeech)\n",
+        ([.[].definitions[]] | to_entries[] |
+          "\(.key + 1). \(.value.definition)" + (if .value.example then "  \n   *\(.value.example)*" else "" end)),
+        words("Synonyms"; [.[] | .synonyms[], .definitions[].synonyms[]] | unique),
+        words("Antonyms"; [.[] | .antonyms[], .definitions[].antonyms[]] | unique))
+    end'
 }
 
-entry=$(lookup "$server/d:$word:gcide" "$server/d:$word:wn" "$server/d:$word:moby-thesaurus")
-if [[ -z "$entry" ]]; then
-  nearest=$(lookup "$server/m:$word:wn:lev" | sed -E 's/^wn "(.*)"$/  \1/')
-  entry="No entry for \"$*\".${nearest:+$'\n\nNearest spellings:\n'$nearest}"
+# dict.org answers in the DICT protocol, so its numbered status lines are dropped.
+dict_org() {
+  curl -sS --max-time 10 "dict://dict.org/$1" | tr -d '\r' | sed -E '/^[0-9]{3} /d; /^\.$/d'
+}
+
+page=$(definitions || true)
+if [[ -z "$page" ]]; then
+  nearest=$(dict_org "m:$word:wn:lev" | sed -E 's/^wn "(.*)"$/\1/' | paste -sd, | sed 's/,/, /g')
+  page="# $*"$'\n\n'"No entry found.${nearest:+ Nearest spellings: $nearest.}"
 fi
-printf '%s\n' "$entry" | less
+thesaurus=$(dict_org "d:$word:moby-thesaurus" | sed '/Moby Thesaurus words for/d' | tr -s ' \n' ' ' | sed 's/^ //')
+if [[ -n "$thesaurus" ]]; then
+  page+=$'\n\n## Thesaurus\n\n'"$thesaurus"
+fi
+
+reader=read-markdown
+command -v read-markdown >/dev/null || reader=less
+printf '%s\n' "$page" | "$reader"
