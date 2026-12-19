@@ -1959,6 +1959,13 @@ go_tools:
     binary_pattern: "prs_{version_num}_{os}_{go_arch}.tar.gz"
     description: Every open pull request across a registry's repos on one self-refreshing terminal board, with a key per action
 
+  # The waybar weather pill runs it, and hides the pill when it is missing.
+  - name: weatherboard
+    package: github.com/datapointchris/weatherboard/cmd/weatherboard
+    github_repo: datapointchris/weatherboard
+    binary_pattern: "weatherboard_{version_num}_{os}_{go_arch}.tar.gz"
+    description: The weather from Open-Meteo as a waybar pill with a forecast card, and the forecast in a native window
+
   # `supersedes` deletes the glow binary this took over from.
   - name: read-markdown
     package: github.com/datapointchris/gotermboard/cmd/read-markdown

@@ -117,12 +117,12 @@
         "on-click": "~/.config/waybar/doit-panel-window.sh"
     },
 
-    // Hidden until ~/.config/waybar/weather.env names a latitude and a longitude.
+    // Hidden until ~/.config/weatherboard/config.toml names a latitude and a longitude.
     "custom/weather": {
-        "exec": "~/.config/waybar/weather.sh",
+        "exec": "weatherboard bar",
         "return-type": "json",
         "interval": 900,
-        "on-click": "ghostty --class=waybar.weather --wait-after-command=true -e ~/.config/waybar/weather.sh --forecast"
+        "on-click": "weatherboard open"
     },
 
     "custom/spacer": {
