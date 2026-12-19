@@ -45,6 +45,10 @@
       "type": "string",
       "pattern": "^[0-9a-f]{0,40}$"
     },
+    "dotfiles_version": {
+      "description": "The version the box's dotfiles engine reports, empty where it could not tell. A refused request names it beside the build's own.",
+      "type": "string"
+    },
     "entries": {
       "description": "The entry names wanted. Empty asks for every bundled entry the status shows behind.",
       "type": "array",
@@ -297,6 +301,7 @@
       },
       "requested_at": "2025-12-03T19:26:41Z",
       "dotfiles_commit": "37a0f01e5c2b",
+      "dotfiles_version": "0.42.0",
       "entries": [
         "ripgrep"
       ],

@@ -92,7 +92,9 @@ def test_each_fact_the_hand_written_schemas_copy_is_what_the_python_owning_it_ho
     patterns = set(machine_patterns([PUBLISHED[f'{name}.schema.json'] for name in PROTOCOL]))
     assert patterns == {profile.MACHINE_NAME.pattern}
     assert request['properties']['arch']['enum'] == [str(arch) for arch in axes.Arch]
-    assert set(request['required']) == {field.name for field in dc.fields(bundle_requests.Request)} | {'status', 'profile'}
+    fields = dc.fields(bundle_requests.Request)
+    assert set(request['required']) == {field.name for field in fields if field.default is dc.MISSING} | {'status', 'profile'}
+    assert {field.name for field in fields} <= set(request['properties'])
     assert request['$defs']['StatusDocument']['required'] == list(bundle_requests.STATUS_REQUIRED)
     assert request['$defs']['Resource']['required'] == list(bundle_requests.RESOURCE_REQUIRED)
     assert status_document['version']['const'] == status.VERSION

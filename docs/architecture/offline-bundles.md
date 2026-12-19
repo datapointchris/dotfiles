@@ -219,7 +219,8 @@ transfer as collected at its window.
 - *The build fails.* The build fails when it stages none of the entries, or when
   the request document fails its check. The request reads `failed` with the
   error and the build log's last lines, and the box prints both. The failed
-  request is not retried.
+  request is not retried. A refused document's error ends with the box's
+  dotfiles version and the build's, each as that side reports it.
 - *The build's checkout does not declare an entry.* `bundle create --entry`
   refuses the name. The box sees that as a failed request. The usual cause is a
   build checkout behind the box's, and both commits are in the build's log.

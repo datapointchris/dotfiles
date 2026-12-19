@@ -133,6 +133,7 @@ def composed(profile: Path | None, entries: Sequence[str]) -> Composed:
         'status': screen.document,
         'requested_at': now(),
         'dotfiles_commit': dotfiles_commit(),
+        'dotfiles_version': installed_engine.version(),
         'entries': list(entries),
         'profile': dc.replace(session.profile, overlays=()).as_dict(),
     }
@@ -160,6 +161,7 @@ class Request:
     requested_at: str
     dotfiles_commit: CommitText
     entries: tuple[EntryName, ...]
+    dotfiles_version: str = ''
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -208,8 +210,22 @@ def requested(document: Any, signer: str) -> Requested:
     if declared is not None and declared.machine != signer:
         problems.append(f'the profile in the request names {declared.machine}, and {signer} signed it')
     if problems or request is None or declared is None or not isinstance(status, Mapping):
-        raise MalformedRequest('the request document is not one the bundle request schema accepts:\n' + '\n'.join(problems))
+        raise MalformedRequest(
+            'the request document is not one the bundle request schema accepts:\n' + '\n'.join(problems) + '\n' + versions(document)
+        )
     return Requested(request, declared, status)
+
+
+def versions(document: Mapping[str, Any]) -> str:
+    """The line a refused request ends with: the requesting box's dotfiles and this build's, each as that side reports it.
+
+    It draws nothing from the two. Which side a person would call behind depends
+    on what the build cannot see, such as a box held to an older release on
+    purpose. A version that cannot be read is `unread`.
+    """
+    sent = document.get('dotfiles_version') or document.get('dotfiles_commit')
+    box = sent if isinstance(sent, str) and sent else 'unread'
+    return f'versions: requesting box dotfiles {box}, build dotfiles {installed_engine.version() or "unread"}'
 
 
 def status_problems(status: Any, machine: str) -> list[str]:
