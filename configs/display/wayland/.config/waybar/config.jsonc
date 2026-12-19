@@ -117,7 +117,7 @@
         "on-click": "~/.config/waybar/doit-panel-window.sh"
     },
 
-    // Hidden until ~/.config/waybar/weather.env names a Pirate Weather key and a location.
+    // Hidden until ~/.config/waybar/weather.env names a latitude and a longitude.
     "custom/weather": {
         "exec": "~/.config/waybar/weather.sh",
         "return-type": "json",
