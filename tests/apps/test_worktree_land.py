@@ -47,6 +47,11 @@ UV_PYTHONS = os.environ.get('UV_PYTHON_INSTALL_DIR') or str(
 )
 UTF8_LOCALE = 'en_US.UTF-8' if sys.platform == 'darwin' else 'C.UTF-8'
 
+# Carried into each test's environment as the machine set them. A box that reaches
+# the network only through a proxy otherwise fails the commit-msg hook's
+# `uv tool run`, which fetches conventional-pre-commit.
+PASSED_THROUGH = ('TMPDIR', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy')
+
 SESSION = 'session-under-test'
 WORKLOG = '1.1'
 IDENTITY = ('-c', 'user.name=test', '-c', 'user.email=test@example.com')
@@ -282,8 +287,7 @@ def rig(tmp_path: Path) -> Rig:
         'RACES': str(tmp_path / 'races'),
         'PEER': str(tmp_path / 'peer'),
     }
-    if 'TMPDIR' in os.environ:
-        env['TMPDIR'] = os.environ['TMPDIR']
+    env |= {variable: os.environ[variable] for variable in PASSED_THROUGH if variable in os.environ}
 
     # Both hooks skip an origin with no host, so a fixture repo asks slate nothing.
     # git reads a path with a slash before its first colon as a local path, so this
