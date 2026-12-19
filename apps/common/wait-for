@@ -54,6 +54,9 @@ from dataclasses import dataclass
 READINGS = ('ready', 'pending', 'failed')
 UNREADABLE_IN_A_ROW = 3
 UNITS = {'s': 1, 'm': 60, 'h': 3600}
+# The summary, the synopsis and the table of readings a check prints print above the options in
+# --help, because a reader who cuts the help to its first screen needs the table to write a check.
+HELP_PARAGRAPHS_ABOVE_OPTIONS = 4
 DURATION_PART = re.compile(r'(\d+(?:\.\d+)?)([smh])')
 
 
@@ -175,10 +178,11 @@ def wait(check: list[str], timeout: float, every: float, stall: float | None = N
 
 
 def main() -> int:
+    paragraphs = __doc__.split('\n\n')
     parser = argparse.ArgumentParser(
         prog='wait-for',
-        description=__doc__.split('\n\n', 2)[0],
-        epilog=__doc__.split('\n\n', 2)[2],
+        description='\n\n'.join(paragraphs[:HELP_PARAGRAPHS_ABOVE_OPTIONS]),
+        epilog='\n\n'.join(paragraphs[HELP_PARAGRAPHS_ABOVE_OPTIONS:]),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument('--timeout', type=duration, required=True, help='how long to wait before ending at the deadline')
