@@ -93,3 +93,12 @@ element-icon {
 element-text {
     vertical-align: 0.5;
 }
+
+/* The error dialog's text, which rofi's built-in theme colors with its own dark `foreground` */
+textbox {
+    text-color: @fg;
+}
+
+error-message {
+    padding: 12px;
+}
