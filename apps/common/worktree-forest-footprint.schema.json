@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/datapointchris/dotfiles/apps/common/worktree-forest-footprint.schema.json",
+  "title": "worktree forest footprint",
+  "description": "The `.footprint.json` at a workforest's root: the repos one change spans, each by the checkout its worktree is cut from. `worktree forest new` reads one from a file or stdin and writes the grown footprint back at the root, where every other forest verb reads it. `worktree` checks the file with its own code, which refuses all that this schema refuses and also two members sharing a name or a checkout.",
+  "type": "object",
+  "required": [
+    "schema",
+    "members"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "description": "The shape's version. A reader refuses any other.",
+      "const": 1
+    },
+    "label": {
+      "description": "The caller's name for the change, such as an issue number. `worktree` writes it into the root's CLAUDE.md heading and reads nothing from it.",
+      "type": "string"
+    },
+    "members": {
+      "description": "Each repo the change spans, in the order a reader lists them. `worktree forest order` reorders them by their go.mod and pyproject.toml requirements and keeps this order where none joins two.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "checkout"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The member's directory under the root, usually the repo's name. It holds no separator, no leading dot, and is none of the root's own files.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "not": {
+              "enum": [
+                "CLAUDE.md",
+                "go.work",
+                "go.work.sum"
+              ]
+            }
+          },
+          "checkout": {
+            "description": "The absolute path of a clone of the member repo. Its worktree is cut from there, off origin's default branch.",
+            "type": "string",
+            "pattern": "^/"
+          },
+          "paths": {
+            "description": "The paths the change touches in the member, relative to its root. `worktree` carries them and reads none.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}
