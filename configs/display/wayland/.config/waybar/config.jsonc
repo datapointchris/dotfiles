@@ -6,7 +6,7 @@
 
     "modules-left": ["hyprland/workspaces", "custom/fleet-budget", "custom/fleet-notifications", "custom/doit-desk-nudge", "hyprland/submap", "mpris"],
     "modules-center": [],
-    "modules-right": ["tray", "pulseaudio", "temperature", "cpu", "memory", "network", "clock", "privacy", "custom/spacer"],
+    "modules-right": ["tray", "pulseaudio", "temperature", "cpu", "memory", "network", "custom/weather", "clock", "privacy", "custom/spacer"],
 
     "hyprland/workspaces": {
         "format": "{name}",
@@ -115,6 +115,14 @@
         "interval": 15,
         "tooltip": false,
         "on-click": "~/.config/waybar/doit-panel-window.sh"
+    },
+
+    // Hidden until ~/.config/waybar/weather.env names a Pirate Weather key and a location.
+    "custom/weather": {
+        "exec": "~/.config/waybar/weather.sh",
+        "return-type": "json",
+        "interval": 900,
+        "on-click": "ghostty --class=waybar.weather --wait-after-command=true -e ~/.config/waybar/weather.sh --forecast"
     },
 
     "custom/spacer": {

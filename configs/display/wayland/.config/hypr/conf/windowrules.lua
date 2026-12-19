@@ -88,6 +88,15 @@ hl.window_rule({
   dim_around = true,
 })
 
+-- The forecast table that a click on the weather pill opens.
+hl.window_rule({
+  name = 'weather-forecast',
+  match = { class = '^(waybar\\.weather)$' },
+  float = true,
+  center = true,
+  size = 'monitor_w*0.4 monitor_h*0.45',
+})
+
 -- Rofi already floats; this keeps keyboard focus on it
 hl.window_rule({
   name = 'rofi',
