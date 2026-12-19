@@ -562,6 +562,7 @@ ASSETS: dict[str, Callable[[str, Target], ReleaseArtifact]] = {
     'tree-sitter': tree_sitter,
     'trivy': trivy,
     'tuidrive': go_release_cli('tuidrive'),
+    'weatherboard': go_release_cli('weatherboard'),
     'win32yank': win32yank,
     'yazi': yazi,
     'yq': yq,

@@ -1164,6 +1164,16 @@ github_releases:
     description: Drive a terminal program's real binary on a pty, wait on its screen and compare frames as text
     tags: [cli, development]
 
+  # The waybar weather pill runs it, and hides the pill when it is missing. The
+  # release, never `go install`: the release embeds the forecast page that npm
+  # builds, and a source build carries only a placeholder. `supersedes` deletes
+  # the `~/go/bin` copy that a `go_tools` entry installed.
+  - name: weatherboard
+    repo: datapointchris/weatherboard
+    description: The weather from Open-Meteo as a waybar pill with a forecast card, and the forecast in a native window
+    tags: [cli, gui]
+    supersedes: ['go:weatherboard']
+
   # dectl releases its board on a `tui/vX.Y.Z` stream beside its own, and bare
   # `dectl` opens the board on a terminal.
   - name: dectl-tui
@@ -1958,13 +1968,6 @@ go_tools:
     github_repo: datapointchris/prs
     binary_pattern: "prs_{version_num}_{os}_{go_arch}.tar.gz"
     description: Every open pull request across a registry's repos on one self-refreshing terminal board, with a key per action
-
-  # The waybar weather pill runs it, and hides the pill when it is missing.
-  - name: weatherboard
-    package: github.com/datapointchris/weatherboard/cmd/weatherboard
-    github_repo: datapointchris/weatherboard
-    binary_pattern: "weatherboard_{version_num}_{os}_{go_arch}.tar.gz"
-    description: The weather from Open-Meteo as a waybar pill with a forecast card, and the forecast in a native window
 
   # `supersedes` deletes the glow binary this took over from.
   - name: read-markdown
