@@ -24,6 +24,18 @@ window#waybar {
     color: @fg;
 }
 
+/* Every module's tooltip, framed in the theme rather than GTK's default. */
+tooltip {
+    background: @bg;
+    border: 1px solid @border;
+    border-radius: 8px;
+}
+
+tooltip label {
+    color: @fg;
+    padding: 6px 8px;
+}
+
 /* Workspaces */
 #workspaces {
     margin: 6px 4px;
