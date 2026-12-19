@@ -66,6 +66,15 @@ hl.window_rule({
   dim_around = true,
 })
 
+-- The dictionary page that `dict <word>` opens from the rofi launcher.
+hl.window_rule({
+  name = 'dict-lookup',
+  match = { class = '^(dict\\.lookup)$' },
+  float = true,
+  center = true,
+  size = 'monitor_w*0.45 monitor_h*0.7',
+})
+
 -- doit's panel, which the desk nudge pill and SUPER+N open, raised the same way as the capture note.
 -- Nine tenths of the height holds the whole panel at half the width, so it opens without a scrollbar.
 hl.window_rule({
