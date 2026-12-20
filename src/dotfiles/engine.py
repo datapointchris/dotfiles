@@ -227,8 +227,12 @@ def stage_named(name: str) -> Stage:
     for stage in Stage:
         if stage.name.lower() == wanted:
             return stage
-    known = ', '.join(stage.name.lower() for stage in Stage)
-    raise UnknownAddress(f'unknown stage {name}. Valid: {known}')
+    raise UnknownAddress(f'unknown stage {name}. Valid: {", ".join(stage_names())}')
+
+
+def stage_names() -> tuple[str, ...]:
+    """Every spelling `stage_named` accepts, in execution order."""
+    return tuple(stage.name.lower() for stage in Stage)
 
 
 def valid(address: str) -> str:

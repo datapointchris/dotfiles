@@ -365,7 +365,7 @@ def apply_command(
     request_bundle: bool = RequestBundleOption,
     discard_drift: bool = resources.DiscardDriftOption,
     generation: int | None = resources.GenerationOption,
-    through: str = typer.Option(None, '--through', help='Converge only as far as this stage (dotfiles profile show names them)'),
+    through: str = typer.Option(None, '--through', help=f'Converge only as far as this stage, one of: {", ".join(engine.stage_names())}'),
     as_json: bool = JsonOption,
     verbose: int = VerboseOption,
     quiet: bool = QuietOption,
