@@ -309,6 +309,7 @@ def held_by_cases(app: Any) -> list[tuple[Any, dict[str, Any], dict[str, Any]]]:
         (app.Kept.UNPUBLISHED, {}, {'published': False}),
         (app.Kept.REMOTE_UNREADABLE, {}, {'remote': None}),
         (app.Kept.REMOTE_LIVE, {}, {'remote': frozenset({'alpha'})}),
+        (app.Kept.FOREST_UNFINISHED, {}, {'siblings_finished': False}),
     ]
 
 

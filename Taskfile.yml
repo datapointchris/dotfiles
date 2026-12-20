@@ -180,6 +180,7 @@ tasks:
     cmds:
       - uv run python -c "import pathlib; from dotfiles import profile; pathlib.Path('schemas/profile.schema.json').write_text(profile.schema_text())"
       - uv run python -c "import pathlib; from dotfiles import bundle_request_signature_vectors as vectors; pathlib.Path('schemas/bundle-request-signature-vector.schema.json').write_text(vectors.schema_text())"
+      - uv run python -c "import pathlib, runpy; pathlib.Path('apps/common/worktree-forest-footprint.schema.json').write_text(runpy.run_path('apps/common/worktree', run_name='worktree')['footprint_schema_text']())"
 
   # ================================================================
   # DOCUMENTATION
