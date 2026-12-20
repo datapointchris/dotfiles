@@ -82,6 +82,9 @@ UV_HOOK_REPO = 'https://github.com/astral-sh/uv-pre-commit'
 
 UV_PIN = re.compile(r'v?(\d+(?:\.\d+)*)')
 
+FROZEN_REV = re.compile(r'rev:\s*(?P<sha>[0-9a-f]{40})\s+#\s*frozen:\s*(?P<release>\S+)')
+"""A rev pinned to a commit, as `pre-commit autoupdate --freeze` writes it, with the release it froze in a comment."""
+
 DEFAULT_PYTHON = '3.13'
 """The interpreter `uv run` and `uv tool install` resolve against when a project pins nothing.
 
@@ -130,18 +133,21 @@ def pinned_uv(config: Path | None = None) -> str:
     release flips the revision against theirs.
 
     Every scalar loads as a string, so a rev written `0.10` stays `0.10` rather
-    than becoming the float `0.1`.
+    than becoming the float `0.1`. A rev frozen to a commit names its release only
+    in the `# frozen:` comment, which YAML drops, so that comment is read from the text.
     """
     path = config or paths.PRE_COMMIT_CONFIG
     try:
-        declared = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+        text = path.read_text()
+        declared = yaml.load(text, Loader=yaml.BaseLoader)
     except (OSError, yaml.YAMLError) as error:
         raise UnpinnedUv(f'could not read the uv pin from {path}: {error}') from error
     hooks = declared.get('repos', []) if isinstance(declared, dict) else []
     revs = [hook.get('rev') for hook in hooks if isinstance(hook, dict) and hook.get('repo') == UV_HOOK_REPO]
     if not revs:
         raise UnpinnedUv(f'{path} carries no {UV_HOOK_REPO} hook, so no uv release is pinned')
-    exact = UV_PIN.fullmatch(revs[0] or '')
+    frozen = {found['sha']: found['release'] for found in FROZEN_REV.finditer(text)}
+    exact = UV_PIN.fullmatch(frozen.get(revs[0] or '', revs[0] or ''))
     if exact is None:
         raise UnpinnedUv(f'{path} pins the uv hook at {revs[0]!r}, which is not a release number')
     return exact.group(1)

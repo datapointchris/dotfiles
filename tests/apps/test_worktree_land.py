@@ -60,9 +60,9 @@ IDENTITY = ('-c', 'user.name=test', '-c', 'user.email=test@example.com')
 def conventional_commits_release() -> str:
     """The conventional-pre-commit release this repo's own commit-msg hook runs."""
     config = (REPO / '.pre-commit-config.yaml').read_text()
-    found = re.search(r'compilerla/conventional-pre-commit\n\s+rev: v?(\S+)', config)
+    found = re.search(r'compilerla/conventional-pre-commit\n\s+rev: v?(\S+)(?:\s+#\s*frozen:\s*v?(\S+))?', config)
     assert found, '.pre-commit-config.yaml names no conventional-pre-commit release'
-    return found[1]
+    return found[2] or found[1]
 
 
 STAND_IN_SLATE = """#!/bin/sh
