@@ -16,7 +16,7 @@ ENV TERM=xterm-256color
 
 # Install minimal required packages for running installers.
 RUN apt-get update && \
-    apt-get install -y \
+    apt-get install -y --no-install-recommends \
     sudo \
     git \
     curl \
