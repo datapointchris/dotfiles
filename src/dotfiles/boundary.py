@@ -60,8 +60,21 @@ class Boundary(TyperGroup):
             raise
 
 
+NAMED_AT_MOST = 3
+"""How many takers the hint names when none sits beside the refused command.
+
+An option such as `--json` is taken by most of the tree, and a sentence naming
+every one buries the answer. Siblings are named in full, because they are the
+commands the reader was choosing between.
+"""
+
+
 def name_takers(failure: Exception, root: Any) -> None:
     """Append the commands that do take an option this one refused.
+
+    The refused command's siblings come first. Where none of them takes the option,
+    the first `NAMED_AT_MOST` takers anywhere are named, and the count of the rest
+    points at the root's `--help`.
 
     click's `NoSuchOption` is recognized by its `option_name`, `possibilities` and
     `message` rather than by class, because naming the class means importing click.
@@ -69,20 +82,37 @@ def name_takers(failure: Exception, root: Any) -> None:
     option = getattr(failure, 'option_name', None)
     if not option or not hasattr(failure, 'possibilities') or not hasattr(failure, 'message'):
         return
-    takers = [f'`{path}`' for path in commands_taking(root.command, option, root.info_name or 'dotfiles')]
-    if takers:
-        listed = takers[0] if len(takers) == 1 else f'{", ".join(takers[:-1])} and {takers[-1]}'
-        failure.message = f'{failure.message}. {listed} {"takes" if len(takers) == 1 else "take"} it.'
+    program = root.info_name or 'dotfiles'
+    takers = commands_taking(root.command, option, program)
+    if not takers:
+        return
+    refused = getattr(getattr(failure, 'ctx', None), 'command_path', '') or ''
+    siblings = [path for path in takers if group_of(path) == group_of(refused)] if refused else []
+    named = [f'`{path}`' for path in (siblings or takers[:NAMED_AT_MOST])]
+    listed = named[0] if len(named) == 1 else f'{", ".join(named[:-1])} and {named[-1]}'
+    message = f'{failure.message}. {listed} {"takes" if len(named) == 1 else "take"} it.'
+    if not siblings and len(takers) > len(named):
+        message += f' {len(takers) - len(named)} more do. `{program} --help` lists every command.'
+    failure.message = message
+
+
+def group_of(path: str) -> tuple[str, ...]:
+    """The groups between the program and a leaf, which is what makes two leaves siblings."""
+    return tuple(path.split()[1:-1])
 
 
 def commands_taking(group: Any, option: str, path: str) -> list[str]:
-    """Every visible leaf command under `group` that declares `option`, by its full path."""
+    """Every visible leaf command under `group` that declares `option`, by its full path.
+
+    Both halves of a boolean pair count, so `--cached` finds the commands that
+    declare `--refresh/--cached`.
+    """
     found = []
     for name, command in sorted(group.commands.items()):
         if command.hidden:
             continue
         if hasattr(command, 'commands'):
             found.extend(commands_taking(command, option, f'{path} {name}'))
-        elif any(option in getattr(param, 'opts', ()) for param in command.params):
+        elif any(option in (*getattr(param, 'opts', ()), *getattr(param, 'secondary_opts', ())) for param in command.params):
             found.append(f'{path} {name}')
     return found
