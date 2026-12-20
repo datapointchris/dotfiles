@@ -50,6 +50,7 @@ from dotfiles.providers import ghrelease
 from dotfiles.providers import gotool
 from dotfiles.providers import superseded
 from dotfiles.providers import syspkg
+from dotfiles.providers import toolchain
 from dotfiles.resources import Change
 from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
@@ -348,7 +349,7 @@ class PackagesResource:
                 changes.extend(placed_change(item, removal, observed) for removal in placed_beside(item))
 
         for binary, module in sorted(observed.undeclared.items()):
-            where = paths.under_home(observed.home / 'go' / 'bin' / binary, observed.home)
+            where = paths.under_home(observed.home / toolchain.GO_BIN / binary, observed.home)
             changes.append(
                 Change(
                     NAME,
@@ -528,7 +529,7 @@ def undeclared_own_tools(session: Session, plan: Plan) -> dict[str, str]:
     )
     return {
         binary: module
-        for binary, module in gotool.installed_modules(session.home / 'go' / 'bin').items()
+        for binary, module in gotool.installed_modules(session.home / toolchain.GO_BIN).items()
         if binary not in declared and catalog.owner_of(module) in owners
     }
 

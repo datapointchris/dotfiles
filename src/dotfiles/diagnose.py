@@ -37,8 +37,11 @@ from pathlib import Path
 
 from dotfiles import effects
 from dotfiles import paths
+from dotfiles import providers
 from dotfiles.coordinates import PackageManager
+from dotfiles.providers import npm
 from dotfiles.providers import syspkg
+from dotfiles.providers import toolchain
 
 PROBE_TIMEOUT_SECONDS = 5.0
 """Long enough for a package database, short enough that four of them in a row
@@ -237,10 +240,10 @@ def language_bin_dirs(home: Path) -> tuple[tuple[Path, str], ...]:
     first match is the only match.
     """
     return (
-        (home / 'go' / 'bin', 'go'),
-        (home / '.cargo' / 'bin', 'cargo'),
-        (home / '.local' / 'share' / 'npm' / 'bin', 'npm'),
-        (home / '.local' / 'bin', 'uv'),
+        (home / toolchain.GO_BIN, 'go'),
+        (home / toolchain.CARGO_BIN, 'cargo'),
+        (home / npm.PREFIX / 'bin', 'npm'),
+        (home / providers.BIN_DIR, 'uv'),
     )
 
 
