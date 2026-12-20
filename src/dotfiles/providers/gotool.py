@@ -40,7 +40,7 @@ from dotfiles.providers import toolchain
 
 BUNDLE_BINARIES = 'go-binaries'
 
-BUNDLE_CATEGORY = 'go-binary'
+BUNDLE_CATEGORY = bundle.CATEGORY_OF_KIND[catalog.GoTool]
 """What `create_bundle.add_go_binaries` records these rows under.
 
 The directory and the category are separate constants because they are separate

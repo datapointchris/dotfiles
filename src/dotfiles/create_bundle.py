@@ -1014,7 +1014,7 @@ def add_winget_binaries(bundle: Bundle, cache: DownloadCache, items: tuple[Desir
         assert isinstance(entry, catalog.WingetPackage)
         with bundle.entry(entry.name):
             version = fetch_latest_version(entry.repo)
-            if bundle.already_current('winget', 'winget', entry.name, version):
+            if bundle.already_current('winget', bundle_format.CATEGORY_OF_KIND[catalog.WingetPackage], entry.name, version):
                 log.info(f'  {entry.name} ({version}) is what the target already has')
                 continue
             asset = github_asset(entry.repo, version, winget.stage(entry, version))
@@ -1038,7 +1038,7 @@ def add_winget_binaries(bundle: Bundle, cache: DownloadCache, items: tuple[Desir
             else:
                 raise BundleError(f'{entry.name} declares the asset {asset.filename}, which is neither a .zip nor a .exe')
 
-            bundle.record('winget', entry.name, version, entry.filename)
+            bundle.record(bundle_format.CATEGORY_OF_KIND[catalog.WingetPackage], entry.name, version, entry.filename)
 
 
 def add_github_releases(bundle: Bundle, cache: DownloadCache, items: tuple[DesiredItem, ...]) -> None:
@@ -1084,7 +1084,9 @@ def add_github_releases(bundle: Bundle, cache: DownloadCache, items: tuple[Desir
             #
             # The `not COMPANIONS` test short-circuits first, deliberately, because
             # `already_current` mutates `current` as it answers.
-            if not releases.COMPANIONS.get(tool) and bundle.already_current('ghrelease', 'binary', tool, version):
+            if not releases.COMPANIONS.get(tool) and bundle.already_current(
+                'ghrelease', bundle_format.CATEGORY_OF_KIND[catalog.GithubRelease], tool, version
+            ):
                 log.info(f'  {tool} ({version}) is what the target already has')
                 continue
 
@@ -1093,14 +1095,14 @@ def add_github_releases(bundle: Bundle, cache: DownloadCache, items: tuple[Desir
             destination = bundle.binaries / asset.filename
             cache.fetch(asset, destination, f'  {tool} ({version})')
             verify_against_upstream(bundle, cache, destination, asset)
-            bundle.record('binary', tool, version, asset.filename)
+            bundle.record(bundle_format.CATEGORY_OF_KIND[catalog.GithubRelease], tool, version, asset.filename)
 
             for companion in releases.COMPANIONS.get(tool, ()):
                 extra = url_asset(companion.url(tag))
                 extra_destination = bundle.binaries / companion.name
                 cache.fetch(extra, extra_destination, f'    extra: {companion.name} ({version})')
                 verify_against_upstream(bundle, cache, extra_destination, extra)
-                bundle.record('extra', companion.name, version, companion.name)
+                bundle.record(bundle_format.EXTRA, companion.name, version, companion.name)
 
 
 def bundleable(items: tuple[DesiredItem, ...]) -> list[catalog.GoTool | catalog.CargoPackage | catalog.WingetPackage]:
@@ -1331,7 +1333,12 @@ def add_install_scripts(bundle: Bundle, items: tuple[DesiredItem, ...]) -> None:
                 raise BundleError(f"packages.yml custom_installers entry '{entry.name}' opts into bundling but declares no install_url")
             log.info(f'  {entry.name}...')
             download(entry.install_url, bundle.scripts / f'{entry.name}-install.sh')
-            bundle.record('script', entry.name, version_the_script_installs(entry), f'{entry.name}-install.sh')
+            bundle.record(
+                bundle_format.CATEGORY_OF_KIND[catalog.CustomInstaller],
+                entry.name,
+                version_the_script_installs(entry),
+                f'{entry.name}-install.sh',
+            )
 
 
 def left_out_of(plan: Plan, entries: tuple[str, ...]) -> tuple[str, ...]:

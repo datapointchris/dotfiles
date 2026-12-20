@@ -51,7 +51,7 @@ BUNDLE_BINARIES = 'binaries'
 """Beside the GitHub release assets, because that is what these are: the bundler
 downloads a cargo tool's release binary rather than building the crate."""
 
-BUNDLE_CATEGORY = 'cargo'
+BUNDLE_CATEGORY = bundle.CATEGORY_OF_KIND[catalog.CargoPackage]
 
 BINSTALL_REPO = 'cargo-bins/cargo-binstall'
 

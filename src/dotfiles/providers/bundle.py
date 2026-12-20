@@ -59,16 +59,6 @@ lifetimes, and a shared number could not say which of them changed — the split
 FIELDS = 4
 """`category|name|version|filename`. A shorter row is a comment or the header."""
 
-CATEGORIES = ('binary', 'extra', 'go-binary', 'cargo', 'script', 'winget')
-"""Every category a named tool is staged under, across every provider.
-
-Here rather than in any one provider because a tool is a `binary` on one machine
-and a `cargo` on another, and both readers of this format ask the same question
-of it. `winget` earns its place from `create_bundle.add_winget_binaries`, one of
-the four writers of `current` — omitted, a sparse bundle for a Windows box
-records `winget/rg` and every lookup searches past it.
-"""
-
 CATEGORY_OF_KIND: dict[type, str] = {
     catalog.GithubRelease: 'binary',
     catalog.GoTool: 'go-binary',
@@ -82,6 +72,17 @@ A lookup for an entry asks its own category alone. A tool that changed kind keep
 its old row in an older bundle, as git-delta's `cargo` row outlived its move to a
 `binary`. Searched across every category, that older row answered first and hid
 the newer bundle's row.
+"""
+
+EXTRA = 'extra'
+"""The category of a companion file a GitHub release tool ships beside its binary."""
+
+CATEGORIES = (*CATEGORY_OF_KIND.values(), EXTRA)
+"""Every category a named tool is staged under, across every provider.
+
+Here rather than in any one provider because a tool is a `binary` on one machine
+and a `cargo` on another, and both readers of this format ask the same question
+of it.
 """
 
 
