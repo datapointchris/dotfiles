@@ -33,6 +33,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from dotfiles import catalog
 from dotfiles import effects
 from dotfiles.effects import Output
 from dotfiles.privilege import Escalates
@@ -335,13 +336,12 @@ def cellar_formula(path: str) -> str:
     return after[0] if after else ''
 
 
-PREFERENCE: tuple[str, ...] = ('pacman', 'apt', 'brew', 'aur')
+PREFERENCE: tuple[str, ...] = catalog.SystemPackage.MANAGERS
 """Which manager wins where an entry declares a package under several.
 
-The AUR is last on purpose: a package in both the official repos and the AUR
-should come from the repos, where it is built and signed rather than compiled
-here. The order is otherwise irrelevant, since no machine has two of the first
-three.
+The declaration's own column order, which puts the AUR last for the reason
+`SystemPackage.MANAGERS` gives. The order is otherwise irrelevant, since no
+machine has two of the first three.
 
 Casks, App Store apps and flatpak apps are absent because their sections declare
 one name and no alternative — there is nothing to prefer between.

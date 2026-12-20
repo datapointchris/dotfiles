@@ -600,7 +600,7 @@ def shadowing(
     for item in plan.items:
         if isinstance(item.entry, catalog.SystemPackage):
             # Every name `owner_of` answers with. pacman answers for what yay built.
-            declared.update(filter(None, (item.entry.package_for(installer) for installer in ('pacman', 'aur', 'apt', 'brew'))))
+            declared.update(filter(None, (item.entry.package_for(installer) for installer in catalog.SystemPackage.MANAGERS)))
 
     candidates = [item for item in mine if item.executable and len(index.get(item.executable, ())) > 1]
     explained = declared | (syspkg.unchosen() if candidates else frozenset())

@@ -521,6 +521,15 @@ class SystemPackage(Entry):
 
     section: ClassVar[str] = 'system_packages'
 
+    MANAGERS: ClassVar[tuple[str, ...]] = ('pacman', 'apt', 'brew', 'aur')
+    """The four manager columns below, in the order a package is preferred from.
+
+    The one list of them: `syspkg.PREFERENCE`, `declaration.PLATFORM_FIELDS` and
+    every reader that asks each column in turn read this. The AUR is last because a
+    package in both the official repos and the AUR should come from the repos, where
+    it is built and signed rather than compiled on the machine.
+    """
+
     apt: str = ''
     pacman: str = ''
     brew: str = ''
@@ -566,7 +575,7 @@ class SystemPackage(Entry):
         # `Entry.problems(self)` rather than `super()`: dataclass(slots=True)
         # rebuilds the class, leaving the zero-argument form's __class__ cell
         # pointing at the original and raising TypeError on every call.
-        managers = ('apt', 'pacman', 'brew', 'aur')
+        managers = self.MANAGERS
         found = []
         if not any(self.package_for(manager) for manager in managers):
             found.append(f'names no package under any of {", ".join(managers)}, so no machine can install it')

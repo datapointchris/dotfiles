@@ -688,7 +688,7 @@ def entry_names(entry: catalog.Entry | None) -> dict[str, list[str]]:
     cargo crate are all answered by PATH, so no installer has a name for them.
     """
     if isinstance(entry, catalog.SystemPackage):
-        return {installer: [name] for installer in ('apt', 'pacman', 'aur', 'brew') if (name := entry.package_for(installer))}
+        return {installer: [name] for installer in catalog.SystemPackage.MANAGERS if (name := entry.package_for(installer))}
     if isinstance(entry, catalog.FlatpakApp):
         return {'flatpak': [entry.flatpak_id]}
     if isinstance(entry, catalog.MacosCask):

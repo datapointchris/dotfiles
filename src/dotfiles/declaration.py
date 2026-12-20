@@ -409,7 +409,7 @@ def show_advice(name_lower: str, named: list[str], within: list[dict[str, Any]])
     return f'list them with: {LIST_EVERY_PACKAGE}'
 
 
-PLATFORM_FIELDS = ('apt', 'brew', 'pacman', 'aur')
+PLATFORM_FIELDS = catalog.SystemPackage.MANAGERS
 METADATA_FIELDS = (
     ('package', 'Go package'),
     ('repo', 'Repository'),

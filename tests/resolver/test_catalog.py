@@ -212,7 +212,7 @@ def test_a_retired_row_apply_could_not_settle_is_refused(tmp_path: Path, row: st
 
 def test_a_system_package_naming_no_manager_is_refused(tmp_path: Path) -> None:
     found = issues(tmp_path, {'system_packages': [{'name': 'git'}]})
-    assert_named(found, 'names no package under any of apt, pacman, brew, aur')
+    assert_named(found, f'names no package under any of {", ".join(catalog.SystemPackage.MANAGERS)}')
 
 
 def test_a_package_excluding_a_virtualization_that_does_not_exist_is_refused(tmp_path: Path) -> None:

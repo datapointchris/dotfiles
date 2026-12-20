@@ -465,7 +465,7 @@ def test_the_heading_is_the_only_row_a_package_is_named_on(
 
 
 METADATA_BLOCK = ['Description', 'Section', 'Tags', 'Go package', 'Repository', 'GitHub', 'Status']
-PLATFORM_BLOCK = ['Description', 'Section', 'Tags', 'apt', 'brew', 'pacman', 'Status']
+PLATFORM_BLOCK = ['Description', 'Section', 'Tags', 'pacman', 'apt', 'brew', 'Status']
 
 BLOCKS = (
     ('a go tool, which carries every metadata row', 'task', METADATA_BLOCK),
