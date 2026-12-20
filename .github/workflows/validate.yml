@@ -5,7 +5,11 @@ on:
   pull_request:
   workflow_call:
 
+# actions: write lets a failed job cancel the rest of its run. A workflow
+# that calls this one grants it to the calling job, as GrantValidateCallers
+# writes.
 permissions:
+  actions: write
   contents: read
 
 # uv runs on this Python rather than whatever the runner happens to
@@ -53,6 +57,17 @@ jobs:
           set -e
           if [ "$code" -eq 0 ] || [ "$code" -eq 5 ]; then exit 0; fi
           exit 1
+
+      # generated:cancel-run-on-failure
+      - name: Cancel the rest of this run, since this job failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          curl -fsS -X POST
+          -H "Authorization: Bearer $GH_TOKEN"
+          -H "Accept: application/vnd.github+json"
+          "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
 
   hooks:
     name: "Pre-commit hooks"
@@ -506,6 +521,17 @@ jobs:
             cat "$RUNNER_TEMP/hook-results"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # generated:cancel-run-on-failure
+      - name: Cancel the rest of this run, since this job failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          curl -fsS -X POST
+          -H "Authorization: Bearer $GH_TOKEN"
+          -H "Accept: application/vnd.github+json"
+          "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
   added-findings:
     name: "High and critical findings new in this change"
     runs-on: ubuntu-26.04
@@ -678,6 +704,17 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
           echo "The head commit adds $added high or critical findings to ${from:0:12}."
           exit 1
+
+      # generated:cancel-run-on-failure
+      - name: Cancel the rest of this run, since this job failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          curl -fsS -X POST
+          -H "Authorization: Bearer $GH_TOKEN"
+          -H "Accept: application/vnd.github+json"
+          "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
 
 # > custom:after:all - The shell tier, with the interpreters it needs
 
