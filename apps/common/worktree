@@ -60,11 +60,14 @@ member repo by its checkout, and `forest new` cuts one worktree of each under on
 root, every member on the same branch. The root also holds a CLAUDE.md importing
 each member's own, and a go.work naming every go.mod, so Go builds each member
 against its siblings' source before any of them releases. A member is an ordinary
-worktree, which `list`, `show` and `sweep` read like any other. `forest push`
-pins each Go member to the branch head of each sibling it requires, then pushes
-every branch, libraries first. `forest land` lands the members in that order and
-keeps every tree until the last one lands. The footprint is the only input, so this
-tool never asks slate or a registry which repos a change spans.
+worktree, which `list` and `show` read like any other. `sweep` removes a forest's
+members only once every one is finished, and `land` and `drop` inside a member refuse
+in favor of the forest verbs. `forest push` pins each Go member to the branch head of
+each sibling it requires, then pushes every branch, libraries first. `forest land`
+lands the members in that order, pins each Go member to its libraries' landed
+default branches first, and keeps every tree until the last one lands. The footprint
+is the only input, so this tool never asks a tracker or a registry which repos a
+change spans.
 
 An occupied worktree refuses and an occupied checkout warns. A worktree exists to
 hold one session; a checkout holding others is the normal condition of every repo
@@ -113,6 +116,7 @@ import time
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -191,23 +195,82 @@ merge HEAD holds and the main it was made on, the way a rebase's `head-name` and
 finished leaves nothing behind."""
 
 FOOTPRINT = '.footprint.json'
-"""The file at a forest's root naming its members, whose shape `worktree-forest-footprint.schema.json` holds.
-
-`footprint_problems` checks it by hand rather than against that schema. fleet's image
-installs this file alone, beside `rich`, so neither a validator nor the schema file is
-there when it runs.
-"""
+"""The file at a forest's root naming its members. `FOOTPRINT_SCHEMA_DOCUMENT` holds its shape."""
 
 FOOTPRINT_SCHEMA = 1
 
 FORESTS = 'forests'
-"""The directory under $WORKTREE_ROOT holding each forest that `--at` did not place elsewhere."""
+"""The directory under $WORKTREE_ROOT holding each forest by its slug.
+
+A forest that `--at` placed elsewhere is a symlink here to its root, so every reader
+that finds forests globs this one directory."""
 
 ROOT_FILES = (FOOTPRINT, 'CLAUDE.md', 'go.work', 'go.work.sum')
 """What `forest new` writes at a root, and the sum file Go writes beside go.work. Removing a root removes these."""
 
 MEMBER_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
 """A member's directory under the root: no separator, and no leading dot to hide it."""
+
+FOOTPRINT_SCHEMA_DOCUMENT: dict[str, Any] = {
+    '$schema': 'https://json-schema.org/draft/2020-12/schema',
+    '$id': 'https://github.com/datapointchris/dotfiles/apps/common/worktree-forest-footprint.schema.json',
+    'title': 'worktree forest footprint',
+    'description': (
+        "The `.footprint.json` at a workforest's root: the repos one change spans, each by the checkout its worktree is cut "
+        'from. `worktree forest new` reads one from a file or stdin and writes the grown footprint back at the root, where '
+        'every other forest verb reads it. `worktree` checks a file against this document with its own code, and also '
+        'refuses two members sharing a name or a checkout.'
+    ),
+    'type': 'object',
+    'required': ['schema', 'members'],
+    'additionalProperties': False,
+    'properties': {
+        'schema': {'description': "The shape's version. A reader refuses any other.", 'const': FOOTPRINT_SCHEMA},
+        'label': {
+            'description': "The caller's name for the change, such as an issue number. `worktree` writes it into the root's "
+            'CLAUDE.md heading and reads nothing from it.',
+            'type': 'string',
+        },
+        'members': {
+            'description': 'Each repo the change spans, in the order a reader lists them. `worktree forest order` reorders '
+            'them by their go.mod and pyproject.toml requirements and keeps this order where none joins two.',
+            'type': 'array',
+            'minItems': 1,
+            'items': {
+                'type': 'object',
+                'required': ['name', 'checkout'],
+                'additionalProperties': False,
+                'properties': {
+                    'name': {
+                        'description': "The member's directory under the root, usually the repo's name. It holds no "
+                        "separator, no leading dot, and is none of the root's own files.",
+                        'type': 'string',
+                        'pattern': f'^{MEMBER_NAME.pattern}$',
+                        'not': {'enum': [name for name in ROOT_FILES if MEMBER_NAME.fullmatch(name)]},
+                    },
+                    'checkout': {
+                        'description': 'The absolute path of a clone of the member repo. Its worktree is cut from there, '
+                        "off origin's default branch.",
+                        'type': 'string',
+                        'pattern': '^/',
+                    },
+                    'paths': {
+                        'description': 'The paths the change touches in the member, relative to its root. `worktree` '
+                        'carries them and reads none.',
+                        'type': 'array',
+                        'items': {'type': 'string'},
+                    },
+                },
+            },
+        },
+    },
+}
+"""The footprint's shape, and the one copy of it.
+
+`footprint_problems` walks this document at run time, because the script runs where
+only `rich` is installed and no file beside it can be counted on.
+`worktree-forest-footprint.schema.json` is written from it by `task schemas:write`, and a
+test fails while the two differ."""
 
 UNREAD_MANIFEST_DIRS = frozenset({'testdata', 'vendor', 'node_modules'})
 """Directories whose go.mod or pyproject.toml is a fixture or a copy, never a member's own module.
@@ -274,6 +337,7 @@ class Kept(StrEnum):
     UNPUBLISHED = 'never pushed under its own name'
     REMOTE_LIVE = 'its remote branch still exists'
     REMOTE_UNREADABLE = "git could not list origin's branches"
+    FOREST_UNFINISHED = 'another member of its forest is not finished, or this sweep did not read it'
 
 
 class Pane(StrEnum):
@@ -334,9 +398,10 @@ class Fault(StrEnum):
     PORT_FAILED = 'port_failed'
     FOOTPRINT_INVALID = 'footprint_invalid'
     NOT_A_FOREST = 'not_a_forest'
+    NO_SUCH_MEMBER = 'no_such_member'
 
 
-USAGE_FAULTS = frozenset({Fault.PORT_REFUSED, Fault.FOOTPRINT_INVALID, Fault.NOT_A_FOREST})
+USAGE_FAULTS = frozenset({Fault.PORT_REFUSED, Fault.FOOTPRINT_INVALID, Fault.NOT_A_FOREST, Fault.NO_SUCH_MEMBER})
 """Refusals a caller could have avoided, which exit 2 rather than 1.
 
 Only a different argument fixes one, and 1 says there is no argument to try."""
@@ -847,12 +912,14 @@ def scan(root: Path) -> list[tuple[str, bool, Path]]:
 
     A forest's members sit one level deeper, at `forests/<slug>/<member>`, and are
     read the same way. `forests/<slug>` itself holds no `.git`, so the first glob
-    passes over it.
+    passes over it. A slug that `--at` linked elsewhere is followed, and each member's
+    path is resolved, so it names the directory a session in it stands in.
     """
     checkouts: dict[Path, str] = {}
     linked: list[tuple[str, Path]] = []
 
-    for candidate in [*sorted(root.glob('*/*')), *sorted(root.glob(f'{FORESTS}/*/*'))]:
+    members = sorted({candidate.resolve() for candidate in root.glob(f'{FORESTS}/*/*')})
+    for candidate in [*sorted(root.glob('*/*')), *members]:
         if not (candidate / '.git').exists():
             continue
         checkout = primary_checkout(candidate)
@@ -1067,6 +1134,9 @@ class Evidence:
     remote: frozenset[str] | None
     landed: bool | None
     occupied: bool | None
+    # Whether every other member of this worktree's forest is finished too, True outside
+    # a forest and None where the sweep could not read them. A forest is swept whole.
+    siblings_finished: bool | None = True
 
 
 def held_by(worktree: Worktree, evidence: Evidence) -> Kept | None:
@@ -1113,6 +1183,8 @@ def held_by(worktree: Worktree, evidence: Evidence) -> Kept | None:
         return Kept.REMOTE_UNREADABLE
     if worktree.branch in evidence.remote:
         return Kept.REMOTE_LIVE
+    if evidence.siblings_finished is not True:
+        return Kept.FOREST_UNFINISHED
     return None
 
 
@@ -1438,10 +1510,10 @@ def provision(path: Path) -> None:
 def create_worktree(cwd: Path, checkout: Path, slug: str, path: Path | None = None) -> Path:
     """Cut a worktree off origin's default branch, provision it, and return its path.
 
-    Shared by `new`, `spawn` and `forest new` so they cannot drift: a session started by
-    `spawn` would otherwise be the one landing in a tree that `task setup` never ran in,
-    and nothing about that failure would name the branch they took differently. A forest
-    names the path, because its member sits under the forest's root.
+    Every command that cuts a worktree goes through here, so none of them drifts: a
+    session started by `spawn` would otherwise be the one landing in a tree that `task
+    setup` never ran in, and nothing about that failure would name the branch they took
+    differently. A forest names the path, because its member sits under the forest's root.
     """
     path = path or worktree_root() / checkout.name / slug
 
@@ -1951,10 +2023,11 @@ def cmd_land() -> int:
             "Not in a worktree — 'land' is what hands one back to the primary checkout",
             "Run 'worktree new <slug>' first, or commit directly if no other session is here",
         )
+    path = Path(git(cwd, 'rev-parse', '--show-toplevel'))
+    refuse_forest_member(path, f"'worktree forest land {path.name}' lands it once each library it requires has landed")
     require_git_floor(cwd)
 
     base = default_branch(cwd)
-    path = Path(git(cwd, 'rev-parse', '--show-toplevel'))
     branch = resume_landing(cwd, base)
     require_clean(cwd)
 
@@ -2355,6 +2428,16 @@ def catch_up_checkout(checkout: Path, base: str) -> None:
     say_ok(f'Caught up {checkout}')
 
 
+def refuse_forest_member(path: Path, hint: str) -> None:
+    """Refuse a one-tree `land` or `drop` in a forest member, naming the forest verb in `hint`.
+
+    The footprint names every member, and every forest verb needs each one standing.
+    Removing one member alone would leave the footprint naming a tree that is gone.
+    """
+    if (root := forest_of(path)) is not None:
+        raise Refused(f'{display_path(path)} is a member of the forest at {display_path(root)}', hint)
+
+
 def cmd_drop(force: bool) -> int:
     cwd = Path.cwd()
     checkout = require_checkout(cwd)
@@ -2365,6 +2448,7 @@ def cmd_drop(force: bool) -> int:
     branch, _ = held_branch(cwd)
     tip = 'HEAD' if branch == 'HEAD' else f'refs/heads/{branch}'
     path = Path(git(cwd, 'rev-parse', '--show-toplevel'))
+    refuse_forest_member(path, "'worktree forest drop' removes every member and the root")
 
     if not force:
         require_clean(cwd)
@@ -2433,8 +2517,7 @@ def cmd_sweep(repo_filter: str | None, assume_yes: bool) -> int:
         if owner not in remotes:
             remotes[owner] = remote_branches(owner)
 
-    finished: list[Worktree] = []
-    kept: list[tuple[Worktree, Kept]] = []
+    measured: list[tuple[Worktree, Evidence]] = []
     for worktree in worktrees:
         if worktree.checkout or worktree.path not in owners:
             continue
@@ -2447,7 +2530,14 @@ def cmd_sweep(repo_filter: str | None, assume_yes: bool) -> int:
             # A forest's session or build stands at its root and works every member from there.
             occupied=None if directories is None else works_in(directories, worktree.forest or worktree.path),
         )
-        reason = held_by(worktree, evidence)
+        measured.append((worktree, evidence))
+
+    # A second pass, because whether a forest member's siblings are finished is the first pass's answer about them.
+    alone = {worktree.path for worktree, evidence in measured if held_by(worktree, evidence) is None}
+    finished: list[Worktree] = []
+    kept: list[tuple[Worktree, Kept]] = []
+    for worktree, evidence in measured:
+        reason = held_by(worktree, replace(evidence, siblings_finished=siblings_finished(worktree, alone)))
         if reason is None:
             finished.append(worktree)
         else:
@@ -2502,11 +2592,35 @@ def cmd_sweep(repo_filter: str | None, assume_yes: bool) -> int:
         swept += 1
 
     for root in sorted({worktree.forest for worktree in finished if worktree.forest}):
-        if root.is_dir() and not standing_members(root):
+        footprint = readable_footprint(root)
+        if footprint is not None and not standing_members(root, footprint):
             remove_root(root)
 
     say_ok(f'Swept {swept} of {len(finished)} worktree(s)')
     return 0 if swept == len(finished) else 1
+
+
+def readable_footprint(root: Path) -> Footprint | None:
+    """A root's footprint, or None where it cannot be read, for a reader that must not stop on one bad forest."""
+    try:
+        return read_footprint(root)
+    except Refused:
+        return None
+
+
+def siblings_finished(worktree: Worktree, finished: set[Path]) -> bool | None:
+    """Whether every member standing in this worktree's forest is among the finished, or None where its footprint is unreadable.
+
+    A forest is swept whole. Every forest verb needs each member its footprint names,
+    so removing one member while another still holds work strands the rest. A sibling
+    this sweep did not read, such as one in a repo outside its filter, is not finished.
+    """
+    if worktree.forest is None:
+        return True
+    footprint = readable_footprint(worktree.forest)
+    if footprint is None:
+        return None
+    return all(path in finished for _, path, _ in standing_members(worktree.forest, footprint))
 
 
 @dataclass(frozen=True)
@@ -2546,66 +2660,91 @@ class Manifest:
     relative: str
     go: bool
     declares: str
-    requires: tuple[str, ...]
+    requires: tuple[tuple[str, str], ...]
+    """Each module or distribution required, with the version a go.mod names, or '' for a pyproject.toml."""
     go_version: str = ''
 
 
 @dataclass(frozen=True)
 class Requirement:
-    """One member's manifest requiring the module a sibling member declares."""
+    """One member's manifest requiring the module a sibling member declares.
+
+    `declared_in` is the sibling's manifest declaring the module, and `nested` each other
+    module directory inside that one, whose files are no part of the module."""
 
     member: str
     manifest: str
     sibling: str
     module: str
     go: bool
+    version: str = ''
+    declared_in: str = ''
+    nested: tuple[str, ...] = ()
+
+
+JSON_TYPES: dict[str, type] = {'object': dict, 'array': list, 'string': str}
+
+SCHEMA_KEYWORDS = frozenset(
+    {'$schema', '$id', 'title', 'description', 'type', 'const', 'pattern', 'not', 'required', 'additionalProperties', 'properties'}
+    | {'minItems', 'items'}
+)
+"""The JSON Schema keywords `schema_problems` checks, which are the ones `FOOTPRINT_SCHEMA_DOCUMENT` uses."""
+
+
+def schema_problems(value: Any, schema: dict[str, Any], where: str) -> list[str]:
+    """Every way `value` departs from a JSON Schema built of `SCHEMA_KEYWORDS`, one sentence each.
+
+    A keyword outside that set is a document this function cannot check, so it raises
+    rather than passing the value.
+    """
+    if unread := set(schema) - SCHEMA_KEYWORDS:
+        raise ValueError(f'schema_problems cannot check {", ".join(sorted(unread))}')
+    if 'const' in schema:
+        const = schema['const']
+        return [] if type(value) is type(const) and value == const else [f'{where} is {value!r}, and this worktree reads {const!r}']
+    expected = schema.get('type')
+    if expected and not isinstance(value, JSON_TYPES[expected]):
+        return [f'{where} is not {"an" if expected[0] in "aeiou" else "a"} {expected}']
+    problems: list[str] = []
+    if 'pattern' in schema and not re.search(schema['pattern'], value):
+        problems.append(f'{where} {value!r} does not match {schema["pattern"]}')
+    if value in schema.get('not', {}).get('enum', ()):
+        problems.append(f'{where} {value!r} is one of {", ".join(schema["not"]["enum"])}, which it may not be')
+    if isinstance(value, dict):
+        properties = schema.get('properties', {})
+        problems += [f'{where} has no {key!r}' for key in schema.get('required', ()) if key not in value]
+        if schema.get('additionalProperties') is False:
+            problems += [f'{where} has unknown key {key!r}' for key in sorted(set(value) - set(properties))]
+        for key, below in properties.items():
+            if key in value:
+                problems += schema_problems(value[key], below, f'{where}.{key}')
+    if isinstance(value, list):
+        if len(value) < schema.get('minItems', 0):
+            problems.append(f'{where} holds {len(value)} item(s), fewer than {schema["minItems"]}')
+        for at, item in enumerate(value):
+            problems += schema_problems(item, schema.get('items', {}), f'{where}[{at}]')
+    return problems
 
 
 def footprint_problems(data: Any) -> list[str]:
-    """Every way `data` departs from schema 1 of the footprint, one sentence each.
+    """Every way `data` departs from the footprint this worktree reads, one sentence each.
 
-    The shape `worktree-forest-footprint.schema.json` states, checked by hand because no
-    validator runs beside this file in fleet's image. It also refuses two members sharing
-    a name or a checkout, which that schema cannot say.
+    `FOOTPRINT_SCHEMA_DOCUMENT` decides the shape. Two members sharing a name or a
+    checkout are refused here too, because a schema cannot say that.
     """
-    if not isinstance(data, dict):
-        return ['the top level is not an object']
-    problems = [f'unknown key {key!r}' for key in sorted(set(data) - {'schema', 'label', 'members'})]
-    schema = data.get('schema')
-    if isinstance(schema, bool) or schema != FOOTPRINT_SCHEMA:
-        problems.append(f'schema is {schema!r}, and this worktree reads schema {FOOTPRINT_SCHEMA}')
-    if not isinstance(data.get('label', ''), str):
-        problems.append('label is not a string')
-    members = data.get('members')
-    if not isinstance(members, list) or not members:
-        return [*problems, 'members is not a list of at least one member']
-
-    names: set[str] = set()
-    checkouts: set[Path] = set()
-    for at, member in enumerate(members):
-        where = f'members[{at}]'
-        if not isinstance(member, dict):
-            problems.append(f'{where} is not an object')
-            continue
-        problems += [f'{where} has unknown key {key!r}' for key in sorted(set(member) - {'name', 'checkout', 'paths'})]
-        name = member.get('name')
-        if not isinstance(name, str) or not MEMBER_NAME.fullmatch(name) or name in ROOT_FILES:
-            problems.append(f'{where}.name {name!r} is not a member directory: letters, digits, ".", "_" and "-", led by a letter or digit')
-        elif name in names:
-            problems.append(f'{where}.name {name!r} names a second member')
-        else:
-            names.add(name)
-        checkout = member.get('checkout')
-        if not isinstance(checkout, str) or not Path(checkout).is_absolute():
-            problems.append(f'{where}.checkout {checkout!r} is not an absolute path')
-        elif Path(checkout) in checkouts:
-            problems.append(f'{where}.checkout {checkout} is the checkout of a second member')
-        else:
-            checkouts.add(Path(checkout))
-        paths = member.get('paths', [])
-        if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
-            problems.append(f'{where}.paths is not a list of strings')
+    problems = schema_problems(data, FOOTPRINT_SCHEMA_DOCUMENT, 'the footprint')
+    if problems:
+        return problems
+    names = [member['name'] for member in data['members']]
+    checkouts = [Path(member['checkout']) for member in data['members']]
+    problems += [f'{name!r} names a second member' for name in sorted({name for name in names if names.count(name) > 1})]
+    problems += [f'{checkout} is the checkout of a second member' for checkout in sorted({c for c in checkouts if checkouts.count(c) > 1})]
     return problems
+
+
+def footprint_schema_text() -> str:
+    """`FOOTPRINT_SCHEMA_DOCUMENT` as `worktree-forest-footprint.schema.json` holds it."""
+    return json.dumps(FOOTPRINT_SCHEMA_DOCUMENT, indent=2) + '\n'
 
 
 def parse_footprint(text: str, source: str) -> Footprint:
@@ -2675,19 +2814,23 @@ def require_forest(argument: str | None) -> Path:
     return root
 
 
-def standing_members(root: Path) -> list[tuple[str, Path, Path]]:
-    """Each worktree directly under a root, as (directory, path, the checkout it was cut from).
+def member_checkout(root: Path, member: Member) -> Path | None:
+    """The checkout a member's worktree was cut from, or None where no worktree of it stands under the root.
 
-    Read from the disk rather than the footprint, so a member the file no longer names
-    is still found by whatever removes the root.
+    The footprint says which members a forest holds. This is the one place that asks
+    the disk which of them stand.
     """
+    path = root / member.name
+    owner = primary_checkout(path) if (path / '.git').exists() else None
+    return owner if owner is not None and owner != path else None
+
+
+def standing_members(root: Path, footprint: Footprint) -> list[tuple[Member, Path, Path]]:
+    """Each member the footprint names whose worktree stands, as (member, path, the checkout it was cut from)."""
     found = []
-    for path in sorted(root.iterdir()) if root.is_dir() else []:
-        if not (path / '.git').exists():
-            continue
-        owner = primary_checkout(path)
-        if owner is not None and owner != path:
-            found.append((path.name, path, owner))
+    for member in footprint.members:
+        if (owner := member_checkout(root, member)) is not None:
+            found.append((member, root / member.name, owner))
     return found
 
 
@@ -2702,23 +2845,26 @@ def member_manifests(path: Path, name: str) -> list[str]:
     return found
 
 
-def go_requirements(text: str) -> tuple[str, ...]:
-    """Each module path a go.mod requires, from its require blocks and its one-line requires."""
-    required: list[str] = []
+def go_requirements(text: str) -> tuple[tuple[str, str], ...]:
+    """Each module path a go.mod requires and the version it names, from its require blocks and its one-line requires."""
+    required: list[tuple[str, str]] = []
     block = False
     for raw in text.splitlines():
         line = raw.split('//', 1)[0].strip()
         if block:
             if line == ')':
                 block = False
-            elif line:
-                required.append(line.split()[0].strip('"'))
+                continue
+            spec = line
         elif found := GO_REQUIRE.match(line):
-            rest = found[1].strip()
-            if rest == '(':
+            spec = found[1].strip()
+            if spec == '(':
                 block = True
-            elif rest:
-                required.append(rest.split()[0].strip('"'))
+                continue
+        else:
+            continue
+        if words := spec.split():
+            required.append((words[0].strip('"'), words[1] if len(words) > 1 else ''))
     return tuple(required)
 
 
@@ -2732,8 +2878,8 @@ def distribution(name: str) -> str:
     return re.sub(r'[-_.]+', '-', name).lower()
 
 
-def python_requirements(data: dict[str, Any]) -> tuple[str, ...]:
-    """Each distribution a pyproject.toml depends on, from every list of dependencies it can declare."""
+def python_requirements(data: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    """Each distribution a pyproject.toml depends on, from every list of dependencies it can declare, with no version."""
     project = table(data.get('project'))
     lists = [
         project.get('dependencies'),
@@ -2745,17 +2891,14 @@ def python_requirements(data: dict[str, Any]) -> tuple[str, ...]:
     for specs in lists:
         for spec in specs if isinstance(specs, list) else []:
             if isinstance(spec, str) and (found := PEP508_NAME.match(spec)):
-                names.append(distribution(found[1]))
+                names.append((distribution(found[1]), ''))
     return tuple(names)
 
 
 def read_manifests(root: Path, footprint: Footprint) -> list[Manifest]:
     """Every go.mod and pyproject.toml in every member standing under the root. One that cannot be read is passed over."""
     found: list[Manifest] = []
-    for member in footprint.members:
-        path = root / member.name
-        if not (path / '.git').exists():
-            continue
+    for member, path, _ in standing_members(root, footprint):
         for relative in member_manifests(path, 'go.mod'):
             try:
                 text = (path / relative).read_text()
@@ -2779,13 +2922,25 @@ def read_manifests(root: Path, footprint: Footprint) -> list[Manifest]:
 
 def requirements(manifests: Sequence[Manifest]) -> list[Requirement]:
     """Each manifest's requirement on a module or distribution that another member declares."""
-    declared = {(manifest.go, manifest.declares): manifest.member for manifest in manifests if manifest.declares}
+    declared = {(manifest.go, manifest.declares): manifest for manifest in manifests if manifest.declares}
     found = []
     for manifest in manifests:
-        for module in dict.fromkeys(manifest.requires):
-            sibling = declared.get((manifest.go, module))
-            if sibling is not None and sibling != manifest.member:
-                found.append(Requirement(manifest.member, manifest.relative, sibling, module, manifest.go))
+        for module, version in dict(manifest.requires).items():
+            declaring = declared.get((manifest.go, module))
+            if declaring is None or declaring.member == manifest.member:
+                continue
+            directory = Path(declaring.relative).parent
+            nested = tuple(
+                Path(other.relative).parent.as_posix()
+                for other in manifests
+                if other.member == declaring.member
+                and other.go == declaring.go
+                and other is not declaring
+                and (directory == Path('.') or directory in Path(other.relative).parents)
+            )
+            found.append(
+                Requirement(manifest.member, manifest.relative, declaring.member, module, manifest.go, version, declaring.relative, nested)
+            )
     return found
 
 
@@ -2869,22 +3024,51 @@ def write_root_files(root: Path, footprint: Footprint, slug: str) -> None:
         replace_file(root / 'go.work', work)
 
 
-def remove_root(root: Path) -> None:
-    """Remove the files a forest keeps at its root, then the root once nothing else is in it.
+def forest_links() -> list[Path]:
+    """Each symlink under $WORKTREE_ROOT/forests, one per forest that `--at` placed elsewhere."""
+    forests = worktree_root() / FORESTS
+    return [link for link in sorted(forests.iterdir()) if link.is_symlink()] if forests.is_dir() else []
 
-    A root that `--at` named, such as a worker's home, holds more than the forest, so it stays.
+
+def link_forest(slug: str, root: Path) -> None:
+    """Make a root placed outside $WORKTREE_ROOT/forests findable there, as a symlink named for its slug.
+
+    `scan` globs that one directory, so `list` and `sweep` read a forest's members
+    wherever `--at` put the root.
+    """
+    link = worktree_root() / FORESTS / slug
+    if link.resolve() == root.resolve():
+        return
+    if link.is_symlink() or link.exists():
+        raise Refused(
+            f'{display_path(link)} already holds another forest, so the one at {display_path(root)} cannot take the slug {slug}',
+            'Give this forest another slug',
+        )
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(root, target_is_directory=True)
+
+
+def remove_root(root: Path) -> None:
+    """Remove the files a forest keeps at its root and its link under $WORKTREE_ROOT/forests, then the root once nothing else is in it.
+
+    `forest new` refuses a root that already holds one of those files, so each one here
+    is the forest's own. A root that `--at` named, such as a worker's home, holds more
+    than the forest, so it stays.
     """
     for name in ROOT_FILES:
         (root / name).unlink(missing_ok=True)
+    for link in forest_links():
+        if link.resolve() == root.resolve():
+            link.unlink()
     left = sorted(path.name for path in root.iterdir()) if root.is_dir() else []
     if left:
         say_info(f'Left {display_path(root)} standing, because it holds {", ".join(left)}')
-        return
-    if root.is_dir():
+    elif root.is_dir():
         root.rmdir()
-    if root.parent == worktree_root() / FORESTS:
-        prune_repo_dir(root)
-    say_ok(f'Removed {display_path(root)}')
+        say_ok(f'Removed {display_path(root)}')
+    forests = worktree_root() / FORESTS
+    if forests.is_dir() and not any(forests.iterdir()):
+        forests.rmdir()
 
 
 def cmd_forest_new(slug: str, footprint_argument: str, at: str | None) -> int:
@@ -2892,6 +3076,11 @@ def cmd_forest_new(slug: str, footprint_argument: str, at: str | None) -> int:
     given = given_footprint(footprint_argument)
     root = forest_root(slug, at)
     standing = read_footprint(root) if (root / FOOTPRINT).is_file() else None
+    if standing is None and (foreign := [name for name in ROOT_FILES if (root / name).exists()]):
+        raise Refused(
+            f'{display_path(root)} already holds {", ".join(foreign)}, and a forest root writes and removes those files',
+            'Name a root that holds none of them',
+        )
     footprint = grown_footprint(standing, given)
 
     # Every member is settled before any is cut, so a wrong checkout costs no worktree.
@@ -2908,13 +3097,14 @@ def cmd_forest_new(slug: str, footprint_argument: str, at: str | None) -> int:
         if not path.exists():
             cuts.append((member, owner))
             continue
-        if (primary_checkout(path) if (path / '.git').exists() else None) != owner:
+        if member_checkout(root, member) != owner:
             raise Refused(
                 f'{display_path(path)} is in the way: it is no worktree of {display_path(owner)}',
                 'Move it aside, or give the member another name',
             )
         say_info(f'{member.name}: kept {display_path(path)}, which already stands')
 
+    link_forest(slug, root)
     root.mkdir(parents=True, exist_ok=True)
     try:
         for member, owner in cuts:
@@ -2957,7 +3147,7 @@ def cmd_forest_show(argument: str | None) -> int:
     rows = [('MEMBER', 'BRANCH', 'AHEAD', 'STATE', 'PUSHED')]
     for member in footprint.members:
         path = root / member.name
-        owner = primary_checkout(path) if (path / '.git').exists() else None
+        owner = member_checkout(root, member)
         if owner is None:
             rows.append((member.name, '-', '-', 'missing', '-'))
             continue
@@ -2999,7 +3189,7 @@ def cmd_forest_order(argument: str | None) -> int:
 def require_member_standing(root: Path, member: Member) -> Path:
     """A member's path, refusing a member the footprint names and the disk lacks."""
     path = root / member.name
-    if not (path / '.git').exists():
+    if member_checkout(root, member) is None:
         raise Refused(
             f'{member.name} is in the footprint, and no worktree of it stands at {display_path(path)}',
             "'worktree forest new' with this forest's slug and footprint adds it",
@@ -3018,45 +3208,90 @@ def standing_branch(root: Path, member: Member) -> tuple[Path, str]:
     return path, branch
 
 
-def pin(path: Path, edge: Requirement, sha: str) -> bool:
+PSEUDO_VERSION = re.compile(r'[-.]\d{14}-([0-9a-f]{12})$')
+"""The commit a Go pseudo-version names, as the 12 hex digits that end it."""
+
+
+def required_commit(sibling: Path, edge: Requirement) -> str | None:
+    """The sibling's commit that the member's go.mod requires the module at, or None where git there cannot name it.
+
+    A pseudo-version names its commit. A release names a tag, prefixed by the module's
+    directory for a module below the repo's root, as Go tags a nested module.
+    """
+    version = edge.version.removesuffix('+incompatible')
+    if found := PSEUDO_VERSION.search(version):
+        return git_optional(sibling, 'rev-parse', '--verify', '--quiet', f'{found[1]}^{{commit}}')
+    directory = Path(edge.declared_in).parent
+    tag = version if directory == Path('.') else f'{directory.as_posix()}/{version}'
+    return git_optional(sibling, 'rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}')
+
+
+def module_moved(sibling: Path, edge: Requirement, tip: str) -> bool:
+    """Whether `tip` in the sibling holds source for the required module that the required version lacks.
+
+    Asked of the module's own directory, less each module nested in it, so a change to
+    another module in the same repo leaves a release requirement alone. A version git
+    cannot name counts as moved, because the pin is what makes it nameable.
+    """
+    pinned = required_commit(sibling, edge)
+    if pinned is None:
+        return True
+    directory = Path(edge.declared_in).parent.as_posix()
+    excluded = [f':(exclude){nested}' for nested in edge.nested]
+    same = git_effect(sibling, 'diff', '--quiet', pinned, tip, '--', directory, *excluded)
+    return same.returncode != 0
+
+
+def pin(path: Path, edge: Requirement, sha: str, verb: str) -> bool:
     """Point one go.mod at a sibling's commit and commit that, or answer False where it pointed there already.
 
     GOWORK=off, so the requirement resolves as a build outside the forest resolves it:
-    from origin, where `forest push` sent the sibling first. Only go.mod and go.sum are
-    staged and committed, so no other work in the member rides along in the pin.
+    from origin, where the sibling's commit already is. Only go.mod and go.sum are
+    staged and committed, so no other work in the member rides along in the pin. A
+    failure at any step puts both files back as HEAD holds them, removing one that go
+    created, so the next run starts clean. `verb` names the forest verb to run again.
     """
     directory = Path(edge.manifest).parent
     files = [(directory / name).as_posix() for name in ('go.mod', 'go.sum')]
     if git(path, 'status', '--porcelain', '--', *files):
         raise Refused(
             f'{edge.member}: {" and ".join(files)} hold uncommitted changes, and a pin commits those files',
-            'Commit or restore them, then push again',
+            f"Commit or restore them, then run 'worktree forest {verb}' again",
         )
     tracked = [name for name in git(path, 'ls-files', '--', *files).splitlines() if name]
-    for step in (['get', f'{edge.module}@{sha}'], ['mod', 'tidy']):
-        done = run(['env', 'GOWORK=off', 'go', '-C', str(path / directory), *step])
-        if done.returncode != 0:
-            if tracked:
-                git_effect(path, 'restore', '--source=HEAD', '--staged', '--worktree', '--', *tracked)
-            raise Refused(
-                f'{edge.member}: pinning {edge.module} to {sha[:12]} failed, so it and each later member stay unpushed\n{git_said(done)}',
-                'Fix what go says, then push again',
-            )
-    if not git(path, 'status', '--porcelain', '--', *files):
-        return False
-    present = [name for name in files if (path / name).exists()]
-    git_effect(path, 'add', '--', *present)
-    committed = git_effect(path, 'commit', '--quiet', '-m', f'build(deps): pin {edge.module} to {sha[:12]}', '--', *present)
-    if committed.returncode != 0:
-        raise Refused(f'{edge.member}: git commit refused the pin\n{git_said(committed)}', 'Fix what it says, then push again')
+    try:
+        for step in (['get', f'{edge.module}@{sha}'], ['mod', 'tidy']):
+            done = run(['env', 'GOWORK=off', 'go', '-C', str(path / directory), *step])
+            if done.returncode != 0:
+                raise Refused(f'{edge.member}: pinning {edge.module} to {sha[:12]} failed\n{git_said(done)}')
+        if not git(path, 'status', '--porcelain', '--', *files):
+            return False
+        present = [name for name in files if (path / name).exists()]
+        added = git_effect(path, 'add', '--', *present)
+        if added.returncode != 0:
+            raise Refused(f'{edge.member}: git add refused the pin\n{git_said(added)}')
+        committed = git_effect(path, 'commit', '--quiet', '-m', f'build(deps): pin {edge.module} to {sha[:12]}', '--', *present)
+        if committed.returncode != 0:
+            raise Refused(f'{edge.member}: git commit refused the pin\n{git_said(committed)}')
+    except Refused as refusal:
+        if tracked:
+            git_effect(path, 'restore', '--source=HEAD', '--staged', '--worktree', '--', *tracked)
+        for created in sorted(set(files) - set(tracked)):
+            git_effect(path, 'rm', '--cached', '--quiet', '--ignore-unmatch', '--', created)
+            (path / created).unlink(missing_ok=True)
+        raise Refused(
+            refusal.reason,
+            f'{" and ".join(files)} are back as HEAD holds them. Nothing from {edge.member} on in require order was {verb}ed',
+            f"Fix what it says, then run 'worktree forest {verb}' again",
+        ) from refusal
     return True
 
 
 def cmd_forest_push(argument: str | None) -> int:
-    """Pin each Go member to the head of each changed sibling it requires, then push every branch, libraries first.
+    """Pin each Go member to the head of each sibling whose required module moved, then push every branch, libraries first.
 
-    A sibling whose branch holds nothing beyond its base is left alone. Pinning to it
-    would only move the requirement off a release onto the same code under a pseudo-version.
+    A requirement whose module source is the same at the sibling's head is left alone.
+    Pinning it would only move it off a release onto the same code under a pseudo-version.
     """
     root = require_forest(argument)
     footprint = read_footprint(root)
@@ -3071,10 +3306,8 @@ def cmd_forest_push(argument: str | None) -> int:
         pinned = []
         for edge in (edge for edge in edges if edge.member == member.name and edge.go):
             sibling, sibling_branch = branches[edge.sibling]
-            if divergence(sibling, default_branch(sibling))[1] == 0:
-                continue
             sha = git(sibling, 'rev-parse', f'refs/heads/{sibling_branch}')
-            if pin(path, edge, sha):
+            if module_moved(sibling, edge, sha) and pin(path, edge, sha, 'push'):
                 pinned.append(f'{edge.module} to {sha[:12]}')
         pushed = git_effect(path, 'push', '--quiet', '--set-upstream', 'origin', branch)
         if pushed.returncode != 0:
@@ -3094,20 +3327,41 @@ def work_landed(path: Path) -> bool | None:
     return landed(path, base, 'HEAD' if branch == 'HEAD' else f'refs/heads/{branch}')
 
 
+def repin_to_landed(root: Path, path: Path, edges: Sequence[Requirement]) -> list[str]:
+    """Pin each Go requirement of one member whose library's work moved the module to that library's landed default branch.
+
+    The library has landed, so its default branch holds the work. Pinned there, the
+    member's own default branch builds without the forest's go.work once it lands too.
+    """
+    pinned = []
+    for edge in (edge for edge in edges if edge.go):
+        sibling = root / edge.sibling
+        branch, _ = held_branch(sibling)
+        if not module_moved(sibling, edge, 'HEAD' if branch == 'HEAD' else f'refs/heads/{branch}'):
+            continue
+        require_tool('go', 'A Go member is pinned to each library it requires with `go get`')
+        landed_at = fetch_base(sibling, default_branch(sibling))
+        if pin(path, edge, landed_at, 'land'):
+            pinned.append(f'{edge.module} to {landed_at[:12]}')
+    return pinned
+
+
 def cmd_forest_land(names: Sequence[str]) -> int:
     """Land each named member, or every one, in require order, and remove the forest once the last has landed.
 
     A member waits for every member it requires, because a library merges before the
-    app that pins it. Each landing is `land`'s own, fast-forward or merge. A member that
-    landed keeps its tree, back on its branch, until every member has landed, so a
-    later member's failure still finds the whole forest standing.
+    app that pins it. Before a Go member lands, each requirement on a library whose
+    work moved the module is pinned to that library's landed default branch. Each
+    landing is `land`'s own, fast-forward or merge. A member that landed keeps its
+    tree, back on its branch, until every member has landed, so a later member's
+    failure still finds the whole forest standing.
     """
     root = require_forest(None)
     footprint = read_footprint(root)
     require_git_floor(root)
     known = [member.name for member in footprint.members]
     if unknown := [name for name in names if name not in known]:
-        raise Refused(f'{", ".join(unknown)}: no such member here', f'The members are {", ".join(known)}', fault=Fault.NOT_A_FOREST)
+        raise Refused(f'{", ".join(unknown)}: no such member here', f'The members are {", ".join(known)}', fault=Fault.NO_SUCH_MEMBER)
     edges = requirements(read_manifests(root, footprint))
     order = in_require_order(footprint, edges)
     for member in footprint.members:
@@ -3143,6 +3397,8 @@ def cmd_forest_land(names: Sequence[str]) -> int:
                     "or every member in order with 'worktree forest land'",
                 )
             done.add(edge.sibling)
+        if pinned := repin_to_landed(root, path, [edge for edge in edges if edge.member == member.name]):
+            say_ok(f'{member.name}: pinned {", ".join(pinned)}')
         owner = primary_checkout(path) or path
         result = land_branch(path, branch, base, owner.name)
         if result.merge:
@@ -3154,17 +3410,17 @@ def cmd_forest_land(names: Sequence[str]) -> int:
     if waiting := [member.name for member in footprint.members if member.name not in done and work_landed(root / member.name) is not True]:
         say_info(f'Kept every tree, because {", ".join(waiting)} has not landed yet')
         return 0
-    finish_forest(root)
+    finish_forest(root, footprint)
     return 0
 
 
-def finish_forest(root: Path) -> None:
+def finish_forest(root: Path, footprint: Footprint) -> None:
     """Remove every member once all have landed, delete each branch `forest push` left on origin, and catch each checkout up.
 
-    Each remote branch goes only now, because a sibling's pin names a commit on it,
-    and that commit is on the default branch only once every member has landed.
+    Each pushed branch is deleted from origin with its tree, once every member has landed.
     """
-    for name, path, owner in standing_members(root):
+    for member, path, owner in standing_members(root, footprint):
+        name = member.name
         branch, _ = held_branch(path)
         base = default_branch(path)
         pushed = branch != 'HEAD' and published(path, branch)
@@ -3177,14 +3433,14 @@ def finish_forest(root: Path) -> None:
         if pushed and git_effect(owner, 'push', '--quiet', 'origin', '--delete', branch).returncode != 0:
             say_warning(f'{name}: origin still holds {branch}, which forest push sent there')
         catch_up_checkout(owner, base)
-    if not standing_members(root):
+    if not standing_members(root, footprint):
         remove_root(root)
 
 
 def cmd_forest_drop(force: bool) -> int:
-    """Remove every member and the root, refusing first wherever a member holds work origin does not."""
+    """Remove every member and the root, refusing first wherever a member holds work that is not on origin's default branch."""
     root = require_forest(None)
-    members = standing_members(root)
+    members = [(member.name, path, owner) for member, path, owner in standing_members(root, read_footprint(root))]
     if not force:
         held = []
         for name, path, _ in members:
@@ -3432,8 +3688,12 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
             '\n'
             f'worktree-forest-footprint.schema.json beside this tool holds its shape. The root keeps it as {FOOTPRINT},\n'
             "with a CLAUDE.md importing each member's own and a go.work naming every go.mod in every member.\n"
-            "'list', 'show' and 'sweep' read each member as an ordinary worktree. With no --at, a root is\n"
-            f'$WORKTREE_ROOT/{FORESTS}/<slug>. Every verb but new acts on the forest you stand in, or the one named.'
+            '\n'
+            f'With no --at, a root is $WORKTREE_ROOT/{FORESTS}/<slug>. A root --at places elsewhere is linked\n'
+            "there by its slug. 'list' and 'show' read each member as an ordinary worktree. 'sweep' removes a\n"
+            "forest's members only once every one is finished. Inside a member, 'land' and 'drop' refuse and\n"
+            "name the forest verb. 'show', 'push' and 'order' act on the forest you stand in, or the one a path\n"
+            "names. 'land' and 'drop' act on the forest you stand in."
         ),
         epilog=(
             'Examples:\n'
@@ -3477,8 +3737,8 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
             'Push every member branch under its own name, in require order, libraries first. '
             "Before a Go member is pushed, each go.mod in it that requires another member's module is pinned to that "
             "member's branch head with `go get <module>@<sha>` and `go mod tidy`, then committed as "
-            '`build(deps): pin <module> to <sha12>`. A member whose branch holds no commit of its own is not pinned to. '
-            'A Python member orders but is never pinned.'
+            "`build(deps): pin <module> to <sha12>`. A requirement whose module source is the same at the sibling's head "
+            'stays as it is. A Python member orders but is never pinned.'
         ),
     )
     push.add_argument('root', nargs='?', help=root_help)
@@ -3501,7 +3761,8 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
         description=(
             "Land each named member, or every member, onto its default branch as 'worktree land' does for one, "
             'in require order. A member refuses while a member it requires has not landed. '
-            'Every tree stays until the last member lands. Then each member is removed, each branch '
+            "Before a Go member lands, each requirement on a library whose work moved the module is pinned to that library's "
+            'landed default branch. Every tree stays until the last member lands. Then each member is removed, each branch '
             "'forest push' sent to origin is deleted there, each checkout is caught up, and the root goes."
         ),
     )
@@ -3513,7 +3774,8 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
         help='remove every member worktree and the root, without landing',
         description=(
             'Remove each member worktree under the forest you stand in, delete its branch, and remove the root. '
-            'It refuses, removing nothing, while any member holds uncommitted changes or commits origin does not carry.'
+            "It refuses, removing nothing, while any member holds uncommitted changes or work that is not on origin's "
+            'default branch.'
         ),
     )
     drop.add_argument('--force', action='store_true', help='throw away the work in every member, commits included')

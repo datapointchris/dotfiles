@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/datapointchris/dotfiles/apps/common/worktree-forest-footprint.schema.json",
   "title": "worktree forest footprint",
-  "description": "The `.footprint.json` at a workforest's root: the repos one change spans, each by the checkout its worktree is cut from. `worktree forest new` reads one from a file or stdin and writes the grown footprint back at the root, where every other forest verb reads it. `worktree` checks the file with its own code, which refuses all that this schema refuses and also two members sharing a name or a checkout.",
+  "description": "The `.footprint.json` at a workforest's root: the repos one change spans, each by the checkout its worktree is cut from. `worktree forest new` reads one from a file or stdin and writes the grown footprint back at the root, where every other forest verb reads it. `worktree` checks a file against this document with its own code, and also refuses two members sharing a name or a checkout.",
   "type": "object",
   "required": [
     "schema",

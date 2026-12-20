@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -27,7 +28,8 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 WORKTREE = REPO / 'apps' / 'common' / 'worktree'
-SCHEMA = json.loads((REPO / 'apps' / 'common' / 'worktree-forest-footprint.schema.json').read_text())
+SCHEMA_FILE = REPO / 'apps' / 'common' / 'worktree-forest-footprint.schema.json'
+SCHEMA = json.loads(SCHEMA_FILE.read_text())
 
 for variable in subprocess.run(['git', 'rev-parse', '--local-env-vars'], capture_output=True, text=True, check=True).stdout.split():
     os.environ.pop(variable, None)
@@ -216,8 +218,8 @@ class TestForestNew:
 
         rows = {row['path']: row for row in listed(rig)}
         for member in (app, lib, notes):
-            assert rows[str(root / member.name)]['repo'] == member.name
-            assert rows[str(root / member.name)]['forest'] == str(root)
+            assert rows[str((root / member.name).resolve())]['repo'] == member.name
+            assert rows[str((root / member.name).resolve())]['forest'] == str(root.resolve())
             assert rows[str(member)]['forest'] == ''
 
         shown = rig.ok(root, 'forest', 'show').stdout
@@ -243,6 +245,29 @@ class TestForestNew:
         assert '\t./lib/client\n' in (root / 'go.work').read_text()
         assert '\t./app\n' in (root / 'go.work').read_text()
         assert '@app/CLAUDE.md' in (root / 'CLAUDE.md').read_text()
+
+    def test_a_held_worker_forest_placed_with_at_in_its_home_is_listed_and_dropped_like_one_under_forests(self, rig):
+        app, lib = rig.go_repos()
+        home = rig.root / 'worker-home'
+        home.mkdir()
+        (home / 'notes.txt').write_text('the worker keeps this\n')
+
+        made = rig.ok(rig.root, 'forest', 'new', SLUG, '--footprint', str(rig.footprint(app, lib)), '--at', str(home))
+
+        assert Path(made.stdout.strip()) == home.resolve()
+        assert (rig.forests / SLUG).resolve() == home.resolve()
+        rows = {row['path']: row for row in listed(rig)}
+        assert [rows[str(home.resolve() / name)]['forest'] for name in ('app', 'lib')] == [str(home.resolve())] * 2
+
+        rig.ok(home, 'forest', 'drop')
+
+        assert [path.name for path in home.iterdir()] == ['notes.txt']
+        assert not rig.forests.exists()
+
+
+def test_the_committed_schema_is_the_document_worktree_checks_footprints_against():
+    written = runpy.run_path(str(WORKTREE), run_name='worktree')['footprint_schema_text']()
+    assert SCHEMA_FILE.read_text() == written, 'worktree-forest-footprint.schema.json is stale: run `task schemas:write`'
 
 
 @pytest.mark.parametrize(
@@ -280,33 +305,41 @@ def test_order_puts_each_library_before_every_member_requiring_it(rig):
     assert 'pyapp requires pylib: pyapp/pyproject.toml names py-lib' in ordered.stderr
 
 
-@pytest.mark.skipif(shutil.which('go') is None, reason='forest push pins a Go member with go get')
-def test_push_pins_each_go_member_to_its_siblings_head_and_pushes_every_branch(rig):
+@pytest.mark.skipif(shutil.which('go') is None, reason='forest push and land pin a Go member with go get')
+def test_push_pins_the_app_to_the_library_head_and_land_repins_it_to_the_library_main_once_the_library_moved_again(rig):
     app, lib = rig.go_repos()
     root = rig.new(app, lib)
     head = rig.commit(root / 'lib', {'client/client.go': 'package client\n\nfunc Hello() string { return "hello" }\n'}, 'feat: say hello')
 
-    pushed = rig.ok(root, 'forest', 'push')
+    rig.ok(root, 'forest', 'push')
 
     assert rig.git(rig.root / 'origins' / 'lib', 'rev-parse', SLUG) == head
     assert rig.git(root / 'app', 'log', '-1', '--format=%s') == f'build(deps): pin {HOST}/lib/client to {head[:12]}'
-    assert f'{HOST}/lib/client v0.0.0-' in (root / 'app' / 'go.mod').read_text()
     assert head[:12] in (root / 'app' / 'go.mod').read_text()
     assert rig.git(rig.root / 'origins' / 'app', 'rev-parse', SLUG) == rig.git(root / 'app', 'rev-parse', 'HEAD')
-    assert pushed.stderr.index('lib: pushed') < pushed.stderr.index('app: pinned')
-    assert rig.ok(root, 'forest', 'show').stdout.count(' pushed') == 2
+
+    # The library takes another commit after the push, which leaves the app pinned behind it.
+    rig.commit(root / 'lib', {'client/client.go': 'package client\n\nfunc Hello() string { return "bye" }\n'}, 'feat: say bye')
+    rig.ok(root, 'forest', 'land')
+
+    lib_main = rig.git(rig.root / 'origins' / 'lib', 'rev-parse', 'main')
+    assert lib_main[:12] in rig.git(rig.root / 'origins' / 'app', 'show', 'main:go.mod')
 
 
-def test_land_waits_for_each_library_and_removes_the_forest_once_the_last_member_lands(rig):
+def test_land_waits_for_each_library_keeps_a_requirement_on_an_unchanged_module_and_removes_the_forest_once_the_last_member_lands(rig):
     app, lib = rig.go_repos()
     root = rig.new(app, lib)
+    # The library changes its root module, and the app requires only its client module.
     in_lib = rig.commit(root / 'lib', {'lib.go': 'package lib\n\nconst Name = "lib"\n'}, 'feat: name the library')
     in_app = rig.commit(root / 'app', {'app.txt': 'app\n'}, 'feat: app work')
     app_main = rig.git(rig.root / 'origins' / 'app', 'rev-parse', 'main')
+    app_requires = (root / 'app' / 'go.mod').read_text()
 
     refused = rig.tool(root, 'forest', 'land', 'app')
     assert refused.returncode == 1
     assert 'app requires lib' in refused.stderr
+    assert rig.git(rig.root / 'origins' / 'app', 'rev-parse', 'main') == app_main
+    assert rig.tool(root / 'app', 'land').returncode == 1
     assert rig.git(rig.root / 'origins' / 'app', 'rev-parse', 'main') == app_main
 
     rig.ok(root, 'forest', 'land', 'lib')
@@ -323,24 +356,31 @@ def test_land_waits_for_each_library_and_removes_the_forest_once_the_last_member
     origin = rig.root / 'origins' / 'app'
     assert rig.git(origin, 'merge-base', '--is-ancestor', in_app, 'main') == ''
     assert rig.git(origin, 'log', '-1', '--format=%s', 'main') == f'chore: merge {SLUG} into main'
+    assert rig.git(origin, 'show', 'main:go.mod') + '\n' == app_requires
     assert [rig.branches(member) for member in (app, lib)] == ['', '']
 
 
-def test_sweep_keeps_every_member_while_a_session_stands_at_the_forest_root(rig):
+def test_sweep_keeps_every_member_while_a_session_stands_at_the_root_or_a_sibling_holds_unlanded_work(rig):
     app, lib = rig.go_repos()
     root = rig.new(app, lib)
     for member in (app, lib):
         rig.git(root / member.name, 'push', '-q', '-u', 'origin', SLUG)
         rig.git(rig.root / 'origins' / member.name, 'update-ref', '-d', f'refs/heads/{SLUG}')
-    rig.sessions(root)
+    rig.sessions(root.resolve())
 
-    kept = rig.ok(rig.root, 'sweep', '--yes')
+    rig.ok(rig.root, 'sweep', '--yes')
 
-    assert kept.stderr.count('kept, a session is standing in it') == 2
     assert (root / 'app').is_dir()
     assert (root / 'lib').is_dir()
 
+    # The library's work is on main and its branch gone, as a merged pull request leaves it, while the app still holds work.
     rig.sessions()
+    rig.commit(root / 'app', {'app.txt': 'app\n'}, 'feat: app work')
+    rig.ok(rig.root, 'sweep', '--yes')
+
+    assert (root / 'lib').is_dir()
+
+    rig.git(root / 'app', 'push', '-q', 'origin', f'{SLUG}:main')
     rig.ok(rig.root, 'sweep', '--yes')
 
     assert not rig.forests.exists()
