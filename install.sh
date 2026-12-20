@@ -89,9 +89,10 @@ sha256_of() {
 }
 
 # The uv release the uv-pre-commit hook's rev names, which `toolchain.pinned_uv`
-# reads too, so the bootstrap and the first apply agree on one uv.
+# reads too, so the bootstrap and the first apply agree on one uv. A rev frozen
+# to a commit names its release in the `# frozen:` comment after it.
 uv_pin() {
-  sed -n '\#repo: https://github.com/astral-sh/uv-pre-commit$#{n;s/^[[:space:]]*rev:[[:space:]]*v\{0,1\}\([0-9.]*\)[[:space:]]*$/\1/p;}' \
+  sed -n '\#repo: https://github.com/astral-sh/uv-pre-commit$#{n;s/^[[:space:]]*rev:[[:space:]]*v\{0,1\}\([0-9.]*\)[[:space:]]*$/\1/p;s/^[[:space:]]*rev:[[:space:]]*[0-9a-f]\{40\}[[:space:]]*#[[:space:]]*frozen:[[:space:]]*v\{0,1\}\([0-9.]*\)[[:space:]]*$/\1/p;}' \
     "$DOTFILES_DIR/.pre-commit-config.yaml"
 }
 
