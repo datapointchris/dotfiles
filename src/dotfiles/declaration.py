@@ -548,13 +548,19 @@ def cmd_show(args: argparse.Namespace, data: dict[str, Any]) -> None:
         print()
 
 
+def matches_query(pkg: dict[str, Any], query_lower: str) -> bool:
+    """Whether a lowercased substring appears in a package's name, description or any tag."""
+    fields = (str(pkg.get('name', '')), str(pkg.get('description', '')), *(str(tag) for tag in pkg.get('tags', [])))
+    return any(query_lower in field.lower() for field in fields)
+
+
 def cmd_search(args: argparse.Namespace, data: dict[str, Any]) -> None:
-    """Search packages by name."""
+    """Search packages by name, description or tag."""
     query_lower = args.query.lower()
-    results = [p for p in get_all_packages(data) if query_lower in p.get('name', '').lower()]
+    results = [p for p in get_all_packages(data) if matches_query(p, query_lower)]
 
     if not results:
-        print(f'No packages found matching: {args.query}')
+        print(f"no package matches '{args.query}' — list every package with: {LIST_EVERY_PACKAGE}")
         return
 
     widths = calculate_column_widths(results, ['name', 'section'])
