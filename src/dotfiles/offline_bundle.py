@@ -379,7 +379,9 @@ def stem(archive: Path) -> str:
     return archive.stem
 
 
-NAMED = re.compile(r'^dotfiles-offline-v\d{8}T\d{6}Z-(?P<manifest>.+)-(?P<os>[a-z]+)-(?P<arch>[a-z0-9_]+?)(?:-sparse)?$')
+NAMED = re.compile(
+    rf'^dotfiles-offline-v\d{{8}}T\d{{6}}Z-(?P<manifest>.+)-(?P<os>[a-z]+)-(?P<arch>[a-z0-9_]+?)(?:{re.escape(bundle.SPARSE_SUFFIX)})?$'
+)
 """`create_bundle.bundle_name` read back, for the one field a sweep needs.
 
 The manifest is greedy and the two after it are not, because a manifest carries
@@ -401,10 +403,6 @@ def manifest_of(name: str) -> str:
     return found.group('manifest') if found else ''
 
 
-SPARSE_SUFFIX = '-sparse'
-"""What `create_bundle.bundle_name` appends where a build left something out."""
-
-
 def carries_everything(name: str, described: bundle.Description | None = None) -> bool:
     """Whether a bundle holds the whole declaration rather than a difference.
 
@@ -418,7 +416,7 @@ def carries_everything(name: str, described: bundle.Description | None = None) -
     """
     if described is not None:
         return not described.sparse
-    return not name.removesuffix('.tar.gz').endswith(SPARSE_SUFFIX)
+    return not name.removesuffix('.tar.gz').endswith(bundle.SPARSE_SUFFIX)
 
 
 def base_of(names: tuple[str, ...]) -> str | None:

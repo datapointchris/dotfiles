@@ -186,7 +186,7 @@ def bundle_name(machine: str, os_name: str, arch: str, when: dt.datetime, *, spa
     would interleave them wrongly for half the year.
     """
     stamped = when.astimezone(dt.UTC).strftime('%Y%m%dT%H%M%SZ')
-    return f'dotfiles-offline-v{stamped}-{machine}-{os_name}-{arch}{"-sparse" if sparse else ""}'
+    return f'dotfiles-offline-v{stamped}-{machine}-{os_name}-{arch}{bundle_format.SPARSE_SUFFIX if sparse else ""}'
 
 
 @dataclass(frozen=True)
@@ -768,7 +768,7 @@ class Bundle:
         header = '# Dotfiles Offline Bundle\n#\n# Format: category|name|version|filename\n'
         (self.staging / bundle_format.MANIFEST).write_text(header + '\n'.join(self.entries) + '\n')
         (self.staging / bundle_format.DOCUMENT).write_text(json.dumps(self.describe().as_dict(), indent=2) + '\n')
-        (self.staging / 'checksums.txt').write_text('\n'.join(self.checksums) + ('\n' if self.checksums else ''))
+        (self.staging / ghrelease.BUNDLE_CHECKSUMS).write_text('\n'.join(self.checksums) + ('\n' if self.checksums else ''))
         (self.staging / 'README.txt').write_text(BUNDLE_README)
 
 

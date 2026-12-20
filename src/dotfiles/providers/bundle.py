@@ -48,6 +48,10 @@ from dotfiles.providers import staged_bundles
 
 DOCUMENT = 'bundle.json'
 
+SPARSE_SUFFIX = '-sparse'
+"""What `create_bundle.bundle_name` appends where a build left something out,
+and what `offline_bundle.carries_everything` reads off a name."""
+
 VERSION = 1
 """`bundle.json`'s own schema number, independent of every other version here.
 
