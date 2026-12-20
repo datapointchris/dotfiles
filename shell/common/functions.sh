@@ -315,9 +315,7 @@ gh-watch() {
 
 # Ask git rather than read a config file. git resolves system, global, local and
 # every [include]/[includeIf] in the chain, so this reports the aliases actually
-# in effect here — including a repo-local one, which no single file can show. The
-# version this replaced grepped ~/.gitconfig, which the XDG move deleted, and
-# took 50 lines of context after [alias] whether there were 7 or 70.
+# in effect here — including a repo-local one, which no single file can show.
 #@git-alias
 #--> Every git alias in effect here, from every config scope
 git-alias() {

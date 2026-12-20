@@ -160,21 +160,15 @@ ProfileOption = commands.ProfileOption
 def skipped_addresses(addresses: list[str] | None) -> frozenset[str]:
     """Every address to leave alone, validated against the grammar.
 
-    `--skip plugins/tpm` now leaves exactly TPM alone rather than all of
-    `plugins`. It over-skipped for as long as the engine's unit was the resource,
-    and skipping more than asked was the deliberate lesser evil — narrowing
-    silently to nothing is worse, because the caller believes they excluded
-    something and nothing says otherwise.
+    `--skip plugins/tpm` leaves exactly TPM alone, and `--skip plugins` the whole
+    resource.
 
-    A misspelt address stays a usage error for the same reason: a run that
-    accepted one would install the sudo-gated stage the caller was trying to avoid
-    and report success.
+    A misspelt address is a usage error. A run that accepted one would install the
+    sudo-gated stage the caller was trying to avoid, and report success.
 
     **Called before the Session is resolved**, and every caller has to keep it
-    there. Ordering this after `Session.resolve` reports a typo as "MACHINE is
-    unset" and exits 1 on any machine that has not been named — which is a
-    developer's box never and every CI runner always, so it went unnoticed for two
-    commits until the runner said so.
+    there. Ordered after `Session.resolve`, a typo reports as "MACHINE is unset"
+    and exits 1 on any machine that has not been named, which every CI runner is.
     """
     try:
         return frozenset(engine.validate(addresses or ()))

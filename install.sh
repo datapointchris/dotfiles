@@ -14,11 +14,9 @@
 # the same engine with its base inside the package. <url> is the datapointchris
 # row under uv_indexes in install/packages.yml.
 #
-# It ended in `exec dotfiles apply` until a bare `./install.sh` on a WSL box whose
-# `~/.env` already named it went straight into a half-hour networked run nobody
-# had asked to start, and hung mid-download behind the work firewall with no plan
-# ever having been shown. Getting the CLI onto a machine and converging that
-# machine are separate decisions, so they are separate commands.
+# Getting the CLI onto a machine and converging that machine are separate
+# decisions, so this prints `dotfiles apply` and never runs it. An apply is a long
+# networked run, and it starts only once someone has read its plan and asked.
 #
 # What the box is lives in ~/.config/dotfiles/profile.yml, which the CLI reads
 # and checks. This script parses no YAML: where the profile is absent, the hand-off

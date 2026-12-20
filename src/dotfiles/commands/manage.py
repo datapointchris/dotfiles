@@ -75,15 +75,12 @@ def git(clone: Path, *args: str, output: Output = Output.QUIET) -> Completed:
 def show() -> None:
     """Show the working tree and the last commit.
 
-    Both calls are checked. Neither was, so outside a git repository this printed
-    git's own `fatal: not a git repository` and exited 0 — a command reporting
-    success while its whole output is an error message.
+    Both calls are checked, and either failing exits non-zero, so outside a git
+    repository this refuses rather than printing git's error and exiting 0.
 
     Both also run *before* either is printed. A repository with no commits answers
-    `git status` fine and `git log -1` with 128, so checking each just before
-    printing it put a status line on stdout and then exited non-zero — a caller
-    reading the code is told nothing was produced while the pipe holds half a
-    document.
+    `git status` and fails `git log -1`, so printing as each answered would leave
+    half a document on stdout behind a non-zero exit.
     """
     clone = held_clone()
     status = git(clone, 'status', '-sb')
