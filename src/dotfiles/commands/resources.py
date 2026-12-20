@@ -748,7 +748,11 @@ def toolchains_apply(
     epilog=('Examples:\n\ndotfiles toolchains list — every declared runtime\n\ndotfiles toolchains list --json — the same, for a script'),
 )
 def toolchains_list(as_json: bool = JsonOption) -> None:
-    """List the declared toolchains."""
+    """List the runtimes declared under `runtimes` in packages.yml.
+
+    uv and node converge with no row there, so `toolchains plan` names them and
+    this does not.
+    """
     arguments = ['list', *within('toolchains'), *(('--json',) if as_json else ())]
     bridge.declaration(*arguments)
     raise typer.Exit(ExitCode.CONVERGED)
@@ -756,14 +760,13 @@ def toolchains_list(as_json: bool = JsonOption) -> None:
 
 @toolchains_app.command(
     'show',
-    epilog='Examples:\n\ndotfiles toolchains show uv — how one runtime is declared',
+    epilog='Examples:\n\ndotfiles toolchains show go — how one runtime is declared',
 )
 def toolchains_show(name: str = typer.Argument(..., help='Toolchain name')) -> None:
-    """Show one toolchain's declaration.
+    """Show one runtime's row under `runtimes` in packages.yml.
 
-    Scoped the way `list` beside it is. Unscoped this was the same call as
-    `packages show`, so the noun answered for a cargo package as readily as for a
-    runtime — and `packages show` is the door that is meant to.
+    Scoped to the rows `list` beside it prints, so it answers for a runtime and
+    never for a package. `packages show` is the door onto the whole declaration.
     """
     bridge.declaration('show', name, *within('toolchains'))
     raise typer.Exit(ExitCode.CONVERGED)
