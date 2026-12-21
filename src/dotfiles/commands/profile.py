@@ -25,6 +25,7 @@ from dotfiles import paths
 from dotfiles import plan as planning
 from dotfiles import profile
 from dotfiles import profile_from_manifest
+from dotfiles import settings
 from dotfiles import validate
 from dotfiles.commands import ProfileOption
 from dotfiles.commands import QuietOption
@@ -258,6 +259,10 @@ def render_requirements(machine: machines.Machine) -> None:
         width = max(len(entry.name) for entry in values)
         for entry in values:
             requirement_row(entry.name, entry.description, width)
+            # A shared path is set under its own variable or config key, so its
+            # row names them as the env check and a template refusal do.
+            if entry.name in settings.SHARED_PATHS:
+                requirement_row('', settings.where_to_name(entry.name, Path('~/.env')), width)
             # A rebuild that sets the value and never puts the file there has a
             # machine that answers and cannot work, which is what `dotfiles check`
             # reports and what this listing owes a person doing it by hand.

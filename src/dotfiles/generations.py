@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from dotfiles import paths
+from dotfiles import settings
 from dotfiles.effects import Output
 from dotfiles.effects import link_through_rename
 from dotfiles.effects import run
@@ -322,8 +323,14 @@ def stack(box: Box) -> Stack:
 
 
 def refuse_unrenderable(box: Box, built: Stack) -> None:
-    """Refuse a stack holding a template that this box's values cannot fill, naming each."""
+    """Refuse a stack holding a template that this box's values cannot fill, naming each.
+
+    The advice for an unset name comes from `settings.where_to_name`, as the env
+    check's does. So a shared path names the variable and the config key that
+    supply it, rather than the bare placeholder the template spells.
+    """
     problems = []
+    unanswered: dict[str, None] = {}
     for target, placed in built.deployed.items():
         if not placed.rendered:
             continue
@@ -332,8 +339,10 @@ def refuse_unrenderable(box: Box, built: Stack) -> None:
             problems.append(f'~/{target}: {problem}')
         elif unset := template.render(source, box.values).unset:
             problems.append(f'~/{target}: nothing sets {", ".join(unset)}')
+            unanswered.update(dict.fromkeys(unset))
     if problems:
-        raise TemplateValuesUnset('\n'.join(problems), advice='set each in ~/.env, then apply again')
+        places = [settings.where_to_name(name, box.home / '.env') for name in unanswered] or ['fix each template']
+        raise TemplateValuesUnset('\n'.join(problems), advice=f'{"; ".join(places)}, then apply again')
 
 
 def wanted_bytes(built: Stack, placed: Placed, values: Mapping[str, str]) -> bytes:
