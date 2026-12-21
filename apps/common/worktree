@@ -1461,7 +1461,8 @@ def dispose(checkout: Path, path: Path, branch: str, *, force: bool) -> tuple[Di
     elsewhere.
 
     `force` removes a tree carrying changes, which only a caller that has offered to
-    lose them may ask for.
+    lose them may ask for. A `branch` of HEAD is a detached tree, which names no
+    branch to delete.
 
     -D rather than -d, in every caller, and the evidence is the caller's rather than
     git's. `branch -d` asks whether the branch is merged into the *checkout's* HEAD,
@@ -1476,6 +1477,8 @@ def dispose(checkout: Path, path: Path, branch: str, *, force: bool) -> tuple[Di
         return Disposal.NOT_REMOVED, removal.stderr.strip() or 'git refused to remove the worktree'
 
     prune_repo_dir(path)
+    if branch == 'HEAD':
+        return Disposal.DONE, ''
     deletion = git_effect(checkout, 'branch', '--quiet', '-D', branch)
     if deletion.returncode != 0:
         return Disposal.BRANCH_KEPT, deletion.stderr.strip() or f'git refused to delete {branch}'
@@ -2469,6 +2472,20 @@ def refuse_forest_member(path: Path, hint: str) -> None:
         raise Refused(f'{display_path(path)} is a member of the forest at {display_path(root)}', hint)
 
 
+def landed_slug_branch(path: Path, base: str) -> str | None:
+    """The branch `new` cut a detached worktree on, where all its work is on origin/<base>.
+
+    HEAD left that branch, so a drop here says nothing about work the branch still holds.
+    """
+    slug = path.name
+    if git_optional(path, 'rev-parse', '--verify', '--quiet', f'refs/heads/{slug}') is None:
+        return None
+    if landed(path, base, f'refs/heads/{slug}') is True:
+        return slug
+    say_warning(f'Branch {slug} is still here, because its work is not on origin/{base}')
+    return None
+
+
 def cmd_drop(force: bool) -> int:
     cwd = Path.cwd()
     checkout = require_checkout(cwd)
@@ -2502,6 +2519,8 @@ def cmd_drop(force: bool) -> int:
                 "'worktree land' to keep them, 'worktree drop --force' to lose them",
             )
 
+    if branch == 'HEAD':
+        branch = landed_slug_branch(path, base) or 'HEAD'
     outcome, detail = dispose(checkout, path, branch, force=True)
     if outcome is Disposal.NOT_REMOVED:
         raise Refused(f'Could not drop {display_path(path)}: {detail}')
