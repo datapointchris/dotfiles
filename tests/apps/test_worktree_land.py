@@ -558,6 +558,31 @@ class TestALandingCheckSendsTheFilesItNamesToAPullRequest:
         assert rig.main() == made[-1]
 
 
+class TestACloneThatHoldsNoFiles:
+    @pytest.mark.parametrize('shape', ['--bare', '--no-checkout'])
+    def test_its_worktrees_take_origins_name_and_land_with_nothing_to_catch_up(self, rig, shape):
+        clone = rig.root / 'slot' / 'repo'
+        clone.parent.mkdir()
+        rig.git(rig.root, 'clone', '-q', shape, str(rig.origin), str(clone))
+        rig.git(clone, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+        asked = rig.root / 'check-args'
+        check = rig.root / 'bin' / 'landing-check'
+        write_executable(check, f'#!/bin/sh\necho "$*" >{asked}\n')
+
+        cut = rig.tool(clone, 'new', 'alpha')
+        assert cut.returncode == 0, cut.stderr
+        alpha = Path(cut.stdout.strip())
+        assert alpha == rig.root / 'worktrees' / 'dotfiles' / 'alpha'
+        made = rig.commit(alpha, 'a.txt')
+
+        result = rig.land(alpha, WORKTREE_LAND_CHECK=str(check))
+
+        assert_landed(result)
+        assert rig.main() == made
+        assert asked.read_text().split() == ['dotfiles', 'a.txt']
+        assert 'local changes' not in result.stderr
+
+
 class TestThePrimaryCheckoutCatchesUpByFastForward:
     def test_a_clean_checkout_on_main_fast_forwards(self, rig):
         alpha = rig.new('alpha')
