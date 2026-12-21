@@ -3293,8 +3293,10 @@ def pin(path: Path, edge: Requirement, sha: str, verb: str) -> bool:
     """Point one go.mod at a sibling's commit and commit that, or answer False where it pointed there already.
 
     GOWORK=off, so the requirement resolves as a build outside the forest resolves it:
-    from origin, where the sibling's commit already is. Only go.mod and go.sum are
-    staged and committed, so no other work in the member rides along in the pin. A
+    from origin, where the sibling's commit already is. The commit runs under it too,
+    so the member's Go hooks vet the pin as CI does. Under the forest's go.work, they
+    would resolve every member's module together. Only go.mod and go.sum are staged
+    and committed, so no other work in the member rides along in the pin. A
     failure at any step puts both files back as HEAD holds them, removing one that go
     created, so the next run starts clean. `verb` names the forest verb to run again.
     """
@@ -3317,7 +3319,8 @@ def pin(path: Path, edge: Requirement, sha: str, verb: str) -> bool:
         added = git_effect(path, 'add', '--', *present)
         if added.returncode != 0:
             raise Refused(f'{edge.member}: git add refused the pin\n{git_said(added)}')
-        committed = git_effect(path, 'commit', '--quiet', '-m', f'build(deps): pin {edge.module} to {sha[:12]}', '--', *present)
+        subject = f'build(deps): pin {edge.module} to {sha[:12]}'
+        committed = run(['env', 'GOWORK=off', 'git', '-C', str(path), 'commit', '--quiet', '-m', subject, '--', *present])
         if committed.returncode != 0:
             raise Refused(f'{edge.member}: git commit refused the pin\n{git_said(committed)}')
     except Refused as refusal:

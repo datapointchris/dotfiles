@@ -310,6 +310,10 @@ def test_push_pins_the_app_to_the_library_head_and_land_repins_it_to_the_library
     app, lib = rig.go_repos()
     root = rig.new(app, lib)
     head = rig.commit(root / 'lib', {'client/client.go': 'package client\n\nfunc Hello() string { return "hello" }\n'}, 'feat: say hello')
+    # The pin's commit hook sees the app's module alone, as CI's vet does, and none of the forest's go.work.
+    (rig.root / 'app-hooks').mkdir()
+    write_executable(rig.root / 'app-hooks' / 'pre-commit', '#!/bin/sh\ntest "$(go list -m)" = "' + HOST + '/app"\n')
+    rig.git(root / 'app', 'config', 'core.hooksPath', str(rig.root / 'app-hooks'))
 
     rig.ok(root, 'forest', 'push')
 
