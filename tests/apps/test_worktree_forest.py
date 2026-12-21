@@ -326,10 +326,13 @@ def test_push_pins_the_app_to_the_library_head_and_land_repins_it_to_the_library
     assert lib_main[:12] in rig.git(rig.root / 'origins' / 'app', 'show', 'main:go.mod')
 
 
-def test_land_waits_for_each_library_keeps_a_requirement_on_an_unchanged_module_and_removes_the_forest_once_the_last_member_lands(rig):
+def test_land_waits_for_each_library_keeps_a_requirement_the_forest_never_moved_and_removes_the_forest_once_the_last_member_lands(rig):
     app, lib = rig.go_repos()
+    # The library's main moves the client module past the app's requirement before the forest is cut.
+    rig.commit(lib, {'client/client.go': 'package client\n\nfunc Hello() string { return "hello" }\n'}, 'feat: say hello')
+    rig.git(lib, 'push', '-q', 'origin', 'main')
     root = rig.new(app, lib)
-    # The library changes its root module, and the app requires only its client module.
+    # The forest's work changes the library's root module, and the app requires only its client module.
     in_lib = rig.commit(root / 'lib', {'lib.go': 'package lib\n\nconst Name = "lib"\n'}, 'feat: name the library')
     in_app = rig.commit(root / 'app', {'app.txt': 'app\n'}, 'feat: app work')
     app_main = rig.git(rig.root / 'origins' / 'app', 'rev-parse', 'main')

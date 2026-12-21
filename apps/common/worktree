@@ -62,10 +62,12 @@ each member's own, and a go.work naming every go.mod, so Go builds each member
 against its siblings' source before any of them releases. A member is an ordinary
 worktree, which `list` and `show` read like any other. `sweep` removes a forest's
 members only once every one is finished, and `land` and `drop` inside a member refuse
-in favor of the forest verbs. `forest push` pins each Go member to the branch head of
-each sibling it requires, then pushes every branch, libraries first. `forest land`
-lands the members in that order, pins each Go member to its libraries' landed
-default branches first, and keeps every tree until the last one lands. The footprint
+in favor of the forest verbs. `forest push` pins a Go member to a sibling's branch
+head where the forest's work changed the module it requires, or where the member's
+own Go source changed and that module differs from the version it requires. Then it
+pushes every branch, libraries first. `forest land` lands the members in that order,
+makes the same pins to each library's landed default branch first, and keeps every
+tree until the last one lands. The footprint
 is the only input, so this tool never asks a tracker or a registry which repos a
 change spans.
 
@@ -3226,12 +3228,12 @@ def required_commit(sibling: Path, edge: Requirement) -> str | None:
     return git_optional(sibling, 'rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}')
 
 
-def module_moved(sibling: Path, edge: Requirement, tip: str) -> bool:
+def module_differs_from_required(sibling: Path, edge: Requirement, tip: str) -> bool:
     """Whether `tip` in the sibling holds source for the required module that the required version lacks.
 
     Asked of the module's own directory, less each module nested in it, so a change to
     another module in the same repo leaves a release requirement alone. A version git
-    cannot name counts as moved, because the pin is what makes it nameable.
+    cannot name counts as differing, because the pin is what makes it nameable.
     """
     pinned = required_commit(sibling, edge)
     if pinned is None:
@@ -3240,6 +3242,51 @@ def module_moved(sibling: Path, edge: Requirement, tip: str) -> bool:
     excluded = [f':(exclude){nested}' for nested in edge.nested]
     same = git_effect(sibling, 'diff', '--quiet', pinned, tip, '--', directory, *excluded)
     return same.returncode != 0
+
+
+def fork_point(path: Path, ref: str) -> str:
+    """The commit a forest branch was cut from: the oldest entry its reflog holds, else its merge-base with origin's default branch.
+
+    The reflog still names that commit once the branch has landed, when the merge-base
+    has moved up to the branch's own tip.
+    """
+    if logged := git_optional(path, 'reflog', 'show', '--format=%H', ref):
+        return logged.splitlines()[-1]
+    return git(path, 'merge-base', ref, f'origin/{default_branch(path)}')
+
+
+def work_moved_module(sibling: Path, edge: Requirement, ref: str) -> bool:
+    """Whether the forest's own work in the sibling changed the required module's source.
+
+    Asked of the module's own directory, less each module nested in it, from the commit
+    the sibling's branch was cut from to `ref`. A change that the sibling's default
+    branch made before the forest began is no part of that work.
+    """
+    directory = Path(edge.declared_in).parent.as_posix()
+    excluded = [f':(exclude){nested}' for nested in edge.nested]
+    same = git_effect(sibling, 'diff', '--quiet', fork_point(sibling, ref), ref, '--', directory, *excluded)
+    return same.returncode != 0
+
+
+def work_changed_go(path: Path, edge: Requirement, ref: str) -> bool:
+    """Whether the member's own work changed Go source in the module whose go.mod names the requirement."""
+    directory = Path(edge.manifest).parent.as_posix()
+    pattern = '**/*.go' if directory == '.' else f'{directory}/**/*.go'
+    return bool(git(path, 'diff', '--name-only', fork_point(path, ref), ref, '--', f':(glob){pattern}'))
+
+
+def needs_pin(sibling: Path, sibling_ref: str, path: Path, ref: str, edge: Requirement) -> bool:
+    """Whether a Go member is pinned to its sibling's work.
+
+    It is where the forest's work in the sibling changed the required module. It also is
+    where the member's own work changed Go source and the module differs from the
+    required version. go.work built that source against the sibling's checkout, so
+    landing it on the required version would build it against code it never compiled
+    with. Otherwise the requirement stays, and a newer version comes in a change of its own.
+    """
+    if work_moved_module(sibling, edge, sibling_ref):
+        return True
+    return work_changed_go(path, edge, ref) and module_differs_from_required(sibling, edge, sibling_ref)
 
 
 def pin(path: Path, edge: Requirement, sha: str, verb: str) -> bool:
@@ -3288,10 +3335,11 @@ def pin(path: Path, edge: Requirement, sha: str, verb: str) -> bool:
 
 
 def cmd_forest_push(argument: str | None) -> int:
-    """Pin each Go member to the head of each sibling whose required module moved, then push every branch, libraries first.
+    """Pin each Go member to the head of each sibling that `needs_pin` names, then push every branch, libraries first.
 
-    A requirement whose module source is the same at the sibling's head is left alone.
-    Pinning it would only move it off a release onto the same code under a pseudo-version.
+    Every other requirement stays as it is. Pinning it would move the member onto
+    whatever the sibling's default branch holds, a bump that nothing in the change
+    asked for.
     """
     root = require_forest(argument)
     footprint = read_footprint(root)
@@ -3307,7 +3355,7 @@ def cmd_forest_push(argument: str | None) -> int:
         for edge in (edge for edge in edges if edge.member == member.name and edge.go):
             sibling, sibling_branch = branches[edge.sibling]
             sha = git(sibling, 'rev-parse', f'refs/heads/{sibling_branch}')
-            if module_moved(sibling, edge, sha) and pin(path, edge, sha, 'push'):
+            if needs_pin(sibling, f'refs/heads/{sibling_branch}', path, f'refs/heads/{branch}', edge) and pin(path, edge, sha, 'push'):
                 pinned.append(f'{edge.module} to {sha[:12]}')
         pushed = git_effect(path, 'push', '--quiet', '--set-upstream', 'origin', branch)
         if pushed.returncode != 0:
@@ -3328,16 +3376,18 @@ def work_landed(path: Path) -> bool | None:
 
 
 def repin_to_landed(root: Path, path: Path, edges: Sequence[Requirement]) -> list[str]:
-    """Pin each Go requirement of one member whose library's work moved the module to that library's landed default branch.
+    """Pin each Go requirement of one member that `needs_pin` names to its library's landed default branch.
 
     The library has landed, so its default branch holds the work. Pinned there, the
     member's own default branch builds without the forest's go.work once it lands too.
     """
     pinned = []
+    member_branch, _ = held_branch(path)
+    member_ref = 'HEAD' if member_branch == 'HEAD' else f'refs/heads/{member_branch}'
     for edge in (edge for edge in edges if edge.go):
         sibling = root / edge.sibling
         branch, _ = held_branch(sibling)
-        if not module_moved(sibling, edge, 'HEAD' if branch == 'HEAD' else f'refs/heads/{branch}'):
+        if not needs_pin(sibling, 'HEAD' if branch == 'HEAD' else f'refs/heads/{branch}', path, member_ref, edge):
             continue
         require_tool('go', 'A Go member is pinned to each library it requires with `go get`')
         landed_at = fetch_base(sibling, default_branch(sibling))
@@ -3350,8 +3400,8 @@ def cmd_forest_land(names: Sequence[str]) -> int:
     """Land each named member, or every one, in require order, and remove the forest once the last has landed.
 
     A member waits for every member it requires, because a library merges before the
-    app that pins it. Before a Go member lands, each requirement on a library whose
-    work moved the module is pinned to that library's landed default branch. Each
+    app that pins it. Before a Go member lands, each requirement that `needs_pin`
+    names is pinned to that library's landed default branch. Each
     landing is `land`'s own, fast-forward or merge. A member that landed keeps its
     tree, back on its branch, until every member has landed, so a later member's
     failure still finds the whole forest standing.
@@ -3732,12 +3782,13 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
     push = verbs.add_parser(
         'push',
         parents=[quiet],
-        help="pin each Go member to its siblings' branch heads, then push every branch",
+        help='pin each Go member to the sibling work it builds on, then push every branch',
         description=(
             'Push every member branch under its own name, in require order, libraries first. '
-            "Before a Go member is pushed, each go.mod in it that requires another member's module is pinned to that "
+            "Before a Go member is pushed, a go.mod in it that requires another member's module is pinned to that "
             "member's branch head with `go get <module>@<sha>` and `go mod tidy`, then committed as "
-            "`build(deps): pin <module> to <sha12>`. A requirement whose module source is the same at the sibling's head "
+            "`build(deps): pin <module> to <sha12>`. That happens where the forest's work changed the module, or where the "
+            "member's own Go source changed and the module differs from the version it requires. Every other requirement "
             'stays as it is. A Python member orders but is never pinned.'
         ),
     )
@@ -3761,7 +3812,7 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
         description=(
             "Land each named member, or every member, onto its default branch as 'worktree land' does for one, "
             'in require order. A member refuses while a member it requires has not landed. '
-            "Before a Go member lands, each requirement on a library whose work moved the module is pinned to that library's "
+            "Before a Go member lands, each requirement that 'forest push' would pin is pinned to that library's "
             'landed default branch. Every tree stays until the last member lands. Then each member is removed, each branch '
             "'forest push' sent to origin is deleted there, each checkout is caught up, and the root goes."
         ),
