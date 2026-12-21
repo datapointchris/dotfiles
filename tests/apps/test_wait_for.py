@@ -25,21 +25,23 @@ def waits(check: str, timeout: str = '5s', *flags: str) -> tuple[int, dict]:
 
 
 @pytest.mark.parametrize(
-    ('check', 'exit_code', 'outcome', 'polls'),
+    ('check', 'exit_code', 'outcome', 'polls', 'named'),
     [
-        ('echo ready', 0, 'ready', 1),
-        ('echo "the run ended canceled"; echo failed', 1, 'failed', 1),
-        ('n=$(cat count 2>/dev/null || echo 0); echo $((n+1)) > count; [ "$n" -ge 1 ] && echo ready || echo pending', 0, 'ready', 2),
-        ('echo maybe', 2, 'unreadable', 3),
-        ('echo', 2, 'unreadable', 3),
-        ('echo "no such tag" >&2; exit 3', 2, 'unreadable', 3),
+        ('echo ready', 0, 'ready', 1, ''),
+        ('echo "the run ended canceled"; echo failed', 1, 'failed', 1, 'the run ended canceled'),
+        ('n=$(cat count 2>/dev/null || echo 0); echo $((n+1)) > count; [ "$n" -ge 1 ] && echo ready || echo pending', 0, 'ready', 2, ''),
+        ('echo maybe', 2, 'unreadable', 3, 'maybe'),
+        ('echo', 2, 'unreadable', 3, 'printed nothing'),
+        ('echo "no such tag" >&2; exit 3', 2, 'unreadable', 3, 'no such tag'),
+        ('{ echo "not logged in" >&2; exit 1; } | cat', 2, 'unreadable', 3, 'not logged in'),
     ],
-    ids=['ready', 'failed', 'pending then ready', 'garbled', 'empty', 'non-zero exit'],
+    ids=['ready', 'failed', 'pending then ready', 'garbled', 'empty', 'non-zero exit', 'failed inside a pipe'],
 )
-def test_a_wait_ends_on_its_reading(tmp_path, monkeypatch, check, exit_code, outcome, polls) -> None:
+def test_a_wait_ends_on_its_reading(tmp_path, monkeypatch, check, exit_code, outcome, polls, named) -> None:
     monkeypatch.chdir(tmp_path)
     got, verdict = waits(check)
     assert (got, verdict['outcome'], verdict['polls']) == (exit_code, outcome, polls)
+    assert named in verdict['detail']
 
 
 def test_a_check_still_pending_ends_at_the_deadline() -> None:
