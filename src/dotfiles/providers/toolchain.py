@@ -139,7 +139,7 @@ def pinned_uv(config: Path | None = None) -> str:
     path = config or paths.PRE_COMMIT_CONFIG
     try:
         text = path.read_text()
-        declared = yaml.load(text, Loader=yaml.BaseLoader)
+        declared = yaml.load(text, Loader=catalog.BASE_LOADER)
     except (OSError, yaml.YAMLError) as error:
         raise UnpinnedUv(f'could not read the uv pin from {path}: {error}') from error
     hooks = declared.get('repos', []) if isinstance(declared, dict) else []

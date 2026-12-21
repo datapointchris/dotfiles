@@ -1471,6 +1471,15 @@ the same safe tags and raise `yaml.YAMLError`; only the wording of a parse error
 differs.
 """
 
+BASE_LOADER = yaml.CBaseLoader if yaml.__with_libyaml__ else yaml.BaseLoader
+"""libyaml's base loader where PyYAML was built with it, for a file whose every scalar must stay a string.
+
+`.pre-commit-config.yaml` pins the uv release, and every plan, check and apply
+reads that pin. The file is long, so the pure-Python loader made its parse the
+slow part of that read. Both loaders resolve no tags at all, so a rev written
+`0.10` stays `0.10` under either.
+"""
+
 
 def parse_yaml(text: str) -> Any:
     """One YAML document under the safe tags, as `yaml.safe_load` reads it."""
