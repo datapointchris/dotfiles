@@ -42,9 +42,9 @@ at once, and the one you want is as often in another repo as in this one.
 $WORKTREE_ROOT is the whole index — a repo has a directory there exactly when it
 has a worktree — and each one's checkout is read back out of git. No registry of
 repos is consulted, because this app is deployed to machines that have none. So a
-repo goes by its checkout's directory name, and `~/.claude` is `.claude`. A name
-with no worktree there gets each command's empty result, and the repos that do
-have one are named beside it.
+repo goes by the end of origin's URL, or by its checkout's directory name where
+origin has no host. A name with no worktree there gets each command's empty result,
+and the repos that do have one are named beside it.
 
 `spawn` is `new` with a session in it. The dozen steps between deciding a repo
 needs an agent and having one — cut the worktree, open a pane, launch `claude`
@@ -735,6 +735,28 @@ def primary_checkout(path: Path) -> Path | None:
     return Path(listing.splitlines()[0].removeprefix('worktree '))
 
 
+def repo_name(checkout: Path) -> str:
+    """The repo's own name: the end of origin's URL, or the checkout's directory name where origin has no host.
+
+    The directory can name the clone rather than the repo, as `repo` and `.bare` do.
+    """
+    origin = git_optional(checkout, 'remote', 'get-url', 'origin') or ''
+    if ':' not in origin or origin.startswith('file:'):
+        return checkout.name
+    return re.split('[/:]', origin.rstrip('/'))[-1].removesuffix('.git') or checkout.name
+
+
+def holds_files(checkout: Path) -> bool:
+    """Whether a checkout has a working tree, rather than only serving the worktrees cut from it.
+
+    `git status` fails in a bare clone. In one made with `--no-checkout`, git has
+    written no index, so status calls every file deleted.
+    """
+    if git(checkout, 'rev-parse', '--is-bare-repository') == 'true':
+        return False
+    return Path(git(checkout, 'rev-parse', '--path-format=absolute', '--git-path', 'index')).exists()
+
+
 def default_branch(path: Path) -> str:
     """origin's own idea of its default branch, so a repo that never adopted `main`
     still lands where it should.
@@ -927,7 +949,7 @@ def scan(root: Path) -> list[tuple[str, bool, Path]]:
         checkout = primary_checkout(candidate)
         if checkout is None:
             continue
-        repo = checkout.name
+        repo = repo_name(checkout)
         checkouts[checkout] = repo
         linked.append((repo, candidate))
 
@@ -1002,10 +1024,12 @@ def describe(repo: str, path: Path, checkout: bool, sessions: Sequence[Session] 
 
 
 def describe_all(rows: Sequence[tuple[str, bool, Path]], sessions: Sequence[Session] | None) -> list[Worktree]:
-    """Every scanned row as a Worktree, skipping any git refuses to speak about."""
+    """Every scanned row as a Worktree, skipping a clone with no working tree and any git refuses to speak about."""
     found = []
     for repo, checkout, path in rows:
         try:
+            if checkout and not holds_files(path):
+                continue
             found.append(describe(repo, path, checkout, sessions))
         except subprocess.CalledProcessError as error:
             say_warning(f'skipping {display_path(path)}: git refused ({error.stderr.strip() or error})')
@@ -1249,7 +1273,7 @@ def resolve_worktree(argument: str | None) -> Worktree:
     if checkout is None:
         raise Refused(f'Not a git worktree: {path}')
     top = Path(git(path, 'rev-parse', '--show-toplevel'))
-    return describe(checkout.name, top, top == checkout, live_sessions())
+    return describe(repo_name(checkout), top, top == checkout, live_sessions())
 
 
 def cmd_show(argument: str | None) -> int:
@@ -1437,7 +1461,8 @@ def dispose(checkout: Path, path: Path, branch: str, *, force: bool) -> tuple[Di
     elsewhere.
 
     `force` removes a tree carrying changes, which only a caller that has offered to
-    lose them may ask for.
+    lose them may ask for. A `branch` of HEAD is a detached tree, which names no
+    branch to delete.
 
     -D rather than -d, in every caller, and the evidence is the caller's rather than
     git's. `branch -d` asks whether the branch is merged into the *checkout's* HEAD,
@@ -1452,6 +1477,8 @@ def dispose(checkout: Path, path: Path, branch: str, *, force: bool) -> tuple[Di
         return Disposal.NOT_REMOVED, removal.stderr.strip() or 'git refused to remove the worktree'
 
     prune_repo_dir(path)
+    if branch == 'HEAD':
+        return Disposal.DONE, ''
     deletion = git_effect(checkout, 'branch', '--quiet', '-D', branch)
     if deletion.returncode != 0:
         return Disposal.BRANCH_KEPT, deletion.stderr.strip() or f'git refused to delete {branch}'
@@ -1517,7 +1544,7 @@ def create_worktree(cwd: Path, checkout: Path, slug: str, path: Path | None = No
     setup` never ran in, and nothing about that failure would name the branch they took
     differently. A forest names the path, because its member sits under the forest's root.
     """
-    path = path or worktree_root() / checkout.name / slug
+    path = path or worktree_root() / repo_name(checkout) / slug
 
     if path.exists():
         raise Refused(f'Already exists: {path}')
@@ -1614,13 +1641,15 @@ def resolve_destination(cwd: Path, checkout: Path, slug: str | None) -> Destinat
             say_info('Give it a slug if it will commit; with none it gets no branch, which is what makes sharing a checkout safe')
         return Destination(checkout, None, worktree=False)
 
-    path = worktree_root() / checkout.name / slug
+    path = worktree_root() / repo_name(checkout) / slug
     if not path.exists():
         return Destination(create_worktree(cwd, checkout, slug), slug, worktree=True, created=True)
 
-    if primary_checkout(path) is None:
+    if primary_checkout(path) != checkout:
         raise Refused(
-            f'{display_path(path)} exists but is not a worktree', 'Remove it, or spawn under a different slug', fault=Fault.NOT_A_WORKTREE
+            f'{display_path(path)} exists but is not a worktree of {display_path(checkout)}',
+            'Remove it, or spawn under a different slug',
+            fault=Fault.NOT_A_WORKTREE,
         )
     require_unoccupied(path)
     return Destination(path, held_branch(path)[0], worktree=True)
@@ -1968,7 +1997,7 @@ def cmd_spawn(
     checkout = require_checkout(cwd)
     # Copied before the worktree is cut, so the one thing a later refusal can leave
     # behind is a file in a state directory rather than a branch and a checkout.
-    kept = keep_brief(source, checkout.name, slug)
+    kept = keep_brief(source, repo_name(checkout), slug)
     where = resolve_destination(cwd, checkout, slug)
 
     # The multiplexer can still refuse after the worktree exists: a reviewer's worker
@@ -1993,7 +2022,7 @@ def cmd_spawn(
 
     pane = str(made['pane'])
     spawned = Spawned(
-        repo=checkout.name,
+        repo=repo_name(checkout),
         path=where.path,
         branch=where.branch,
         worktree=where.worktree,
@@ -2033,7 +2062,7 @@ def cmd_land() -> int:
     branch = resume_landing(cwd, base)
     require_clean(cwd)
 
-    landed = land_branch(cwd, branch, base, checkout.name)
+    landed = land_branch(cwd, branch, base, repo_name(checkout))
     how = f'merged as {landed.sha}' if landed.merge else f'at {landed.sha}'
     say_ok(f'Landed {landed.commits} commit(s) on {base}, {how}')
     outcome, detail = dispose(checkout, path, branch, force=False)
@@ -2413,6 +2442,9 @@ def catch_up_checkout(checkout: Path, base: str) -> None:
     rather than merged into, and says so. The command it prints is the same catch-up
     as a pull, which a session's Bash hook lets through.
     """
+    if not holds_files(checkout):
+        say_info(f'{checkout} holds no working tree, so there is nothing to catch up')
+        return
     catch_up = 'git pull --ff-only'
     head = git(checkout, 'rev-parse', '--abbrev-ref', 'HEAD')
     if head != base:
@@ -2438,6 +2470,20 @@ def refuse_forest_member(path: Path, hint: str) -> None:
     """
     if (root := forest_of(path)) is not None:
         raise Refused(f'{display_path(path)} is a member of the forest at {display_path(root)}', hint)
+
+
+def landed_slug_branch(path: Path, base: str) -> str | None:
+    """The branch `new` cut a detached worktree on, where all its work is on origin/<base>.
+
+    HEAD left that branch, so a drop here says nothing about work the branch still holds.
+    """
+    slug = path.name
+    if git_optional(path, 'rev-parse', '--verify', '--quiet', f'refs/heads/{slug}') is None:
+        return None
+    if landed(path, base, f'refs/heads/{slug}') is True:
+        return slug
+    say_warning(f'Branch {slug} is still here, because its work is not on origin/{base}')
+    return None
 
 
 def cmd_drop(force: bool) -> int:
@@ -2473,6 +2519,8 @@ def cmd_drop(force: bool) -> int:
                 "'worktree land' to keep them, 'worktree drop --force' to lose them",
             )
 
+    if branch == 'HEAD':
+        branch = landed_slug_branch(path, base) or 'HEAD'
     outcome, detail = dispose(checkout, path, branch, force=True)
     if outcome is Disposal.NOT_REMOVED:
         raise Refused(f'Could not drop {display_path(path)}: {detail}')
@@ -3154,7 +3202,7 @@ def cmd_forest_show(argument: str | None) -> int:
             rows.append((member.name, '-', '-', 'missing', '-'))
             continue
         try:
-            worktree = describe(owner.name, path, False, sessions)
+            worktree = describe(repo_name(owner), path, False, sessions)
         except subprocess.CalledProcessError as error:
             rows.append((member.name, '?', '?', f'git refused: {error.stderr.strip() or error}', '?'))
             continue
@@ -3455,7 +3503,7 @@ def cmd_forest_land(names: Sequence[str]) -> int:
         if pinned := repin_to_landed(root, path, [edge for edge in edges if edge.member == member.name]):
             say_ok(f'{member.name}: pinned {", ".join(pinned)}')
         owner = primary_checkout(path) or path
-        result = land_branch(path, branch, base, owner.name)
+        result = land_branch(path, branch, base, repo_name(owner))
         if result.merge:
             return_to_branch(path, branch)
         how = f'merged as {result.sha}' if result.merge else f'at {result.sha}'

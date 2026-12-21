@@ -705,6 +705,22 @@ class TestNothingIsDestroyed:
         assert result.returncode == 0
         assert not alpha.exists()
 
+    def test_dropping_a_detached_worktree_deletes_its_slugs_branch_only_where_that_landed(self, fleet, run):
+        for slug in ('landed', 'unlanded'):
+            run(fleet['primary'], 'new', slug)
+            worktree = fleet['roots'] / 'primary' / slug
+            if slug == 'unlanded':
+                commit_in(worktree, 'x')
+            git(worktree, 'checkout', '-q', '--detach', 'origin/main')
+
+            result = run(worktree, 'drop')
+
+            assert result.returncode == 0, result.stderr
+            assert not worktree.exists()
+            assert 'Branch HEAD' not in plain(result.stderr)
+
+        assert git(fleet['primary'], 'branch', '--list', '--format=%(refname:short)', 'landed', 'unlanded') == 'unlanded'
+
     def test_a_slug_is_refused_and_says_where_to_run_it_instead(self, fleet, run):
         """`drop` removes the worktree the caller stands in, and the name invites a
         slug. Left to argparse it exits 2 on `unrecognized arguments`, which every
