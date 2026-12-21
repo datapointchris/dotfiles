@@ -363,6 +363,19 @@ def test_land_waits_for_each_library_keeps_a_requirement_the_forest_never_moved_
     assert [rig.branches(member) for member in (app, lib)] == ['', '']
 
 
+def test_land_of_a_named_member_keeps_the_forest_while_another_member_holds_no_work_yet(rig):
+    api, web = rig.repo('api', {'README.md': 'api\n'}), rig.repo('web', {'README.md': 'web\n'})
+    root = rig.new(api, web)
+    rig.commit(root / 'api', {'api.txt': 'api work\n'}, 'feat: api work')
+
+    kept = rig.ok(root, 'forest', 'land', 'api')
+    assert (root / 'web').is_dir()
+    assert 'web holds no work yet' in kept.stdout + kept.stderr
+
+    rig.ok(root, 'forest', 'land')
+    assert not rig.forests.exists()
+
+
 def test_sweep_keeps_every_member_while_a_session_stands_at_the_root_or_a_sibling_holds_unlanded_work(rig):
     app, lib = rig.go_repos()
     root = rig.new(app, lib)

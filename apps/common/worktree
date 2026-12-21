@@ -3404,7 +3404,9 @@ def cmd_forest_land(names: Sequence[str]) -> int:
     names is pinned to that library's landed default branch. Each
     landing is `land`'s own, fast-forward or merge. A member that landed keeps its
     tree, back on its branch, until every member has landed, so a later member's
-    failure still finds the whole forest standing.
+    failure still finds the whole forest standing. Where members are named, a member
+    with no commit of its own keeps the forest standing too, because its work is
+    still to come. Landing every member counts it as done.
     """
     root = require_forest(None)
     footprint = read_footprint(root)
@@ -3457,11 +3459,25 @@ def cmd_forest_land(names: Sequence[str]) -> int:
         say_ok(f'{member.name}: landed {result.commits} commit(s) on {base}, {how}')
         done.add(member.name)
 
-    if waiting := [member.name for member in footprint.members if member.name not in done and work_landed(root / member.name) is not True]:
-        say_info(f'Kept every tree, because {", ".join(waiting)} has not landed yet')
+    standing = [member.name for member in footprint.members if member.name not in done]
+    waiting = [name for name in standing if work_landed(root / name) is not True]
+    unstarted = [name for name in standing if names and name not in waiting and holds_no_work(root / name)]
+    if waiting or unstarted:
+        reasons = [f'{", ".join(waiting)} has not landed yet'] if waiting else []
+        reasons += [f'{", ".join(unstarted)} holds no work yet'] if unstarted else []
+        say_info(f'Kept every tree, because {" and ".join(reasons)}')
+        if unstarted and not waiting:
+            say_info("'worktree forest land' with no member counts that as done, and removes the forest")
         return 0
     finish_forest(root, footprint)
     return 0
+
+
+def holds_no_work(path: Path) -> bool:
+    """Whether a member's branch still stands at the commit the forest cut it from."""
+    branch, _ = held_branch(path)
+    ref = 'HEAD' if branch == 'HEAD' else f'refs/heads/{branch}'
+    return git(path, 'rev-parse', ref) == fork_point(path, ref)
 
 
 def finish_forest(root: Path, footprint: Footprint) -> None:
@@ -3813,7 +3829,9 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
             "Land each named member, or every member, onto its default branch as 'worktree land' does for one, "
             'in require order. A member refuses while a member it requires has not landed. '
             "Before a Go member lands, each requirement that 'forest push' would pin is pinned to that library's "
-            'landed default branch. Every tree stays until the last member lands. Then each member is removed, each branch '
+            'landed default branch. Every tree stays until the last member lands. Where members are named, a member '
+            'with no commit of its own keeps every tree too, and landing with no member counts it as done. '
+            'Then each member is removed, each branch '
             "'forest push' sent to origin is deleted there, each checkout is caught up, and the root goes."
         ),
     )
