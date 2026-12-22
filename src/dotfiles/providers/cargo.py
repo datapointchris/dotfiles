@@ -143,7 +143,7 @@ def install(entry: catalog.CargoPackage, target: Target, *, offline: bool, floor
             kind=Kind.NOT_IN_BUNDLE,
         )
 
-    ready = binstall(target, offline=offline)
+    ready = binstall(target)
     if not ready.ok:
         return from_bundle_unless_behind(entry, ready, floor)
 
@@ -398,7 +398,7 @@ def inside(unpacked: Path, executable: str) -> Path | None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def binstall(target: Target, *, offline: bool) -> Result:
+def binstall(target: Target) -> Result:
     """cargo-binstall itself, which is the mechanism everything above installs through.
 
     A precondition of this provider rather than part of the Rust runtime: rustup
@@ -422,12 +422,6 @@ def binstall(target: Target, *, offline: bool) -> Result:
         return Result(True, '', kind=Kind.UNCHANGED)
     if shutil.which('cargo-binstall'):
         return Result(True, '', kind=Kind.UNCHANGED)
-    if offline:
-        return Result(
-            False,
-            f'cargo-binstall installs from {BINSTALL_REPO}, which no bundle staged at {paths.staging_dir()} carries it',
-            kind=Kind.NOT_IN_BUNDLE,
-        )
 
     placed = binstall_from_release(target)
     if placed.ok:

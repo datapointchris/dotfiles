@@ -369,9 +369,9 @@ def no_network_from_a_test(request, monkeypatch):
 
     `tests/matrix/` guarded itself and nothing else did, so `tests/install/`,
     `tests/cli/` and `tests/resources/` could reach GitHub. Measured 2026-08-22:
-    one `pytest tests/` spent 17 requests against the rate limit, and
-    `test_a_refresh_passes_the_prefix_through` asserted against `cli/v0.25.0` —
-    what ichrisbirch had published that morning, not what the test wrote.
+    one `pytest tests/` spent 17 requests against the rate limit, and one test read
+    `cli/v0.25.0`, which ichrisbirch had published that morning, rather than the
+    version it wrote.
 
     That is the failure worth stopping. A test reading live upstream passes today
     and fails the week something ships, and the version it read is nowhere in the
