@@ -85,10 +85,18 @@ URL and the exit code, so two failures with one cause rarely share one.
 `dotfiles report stats` therefore counts failed writes by `kind`, over every
 recorded run.
 
-`kind` is empty where no provider decided the row. A failed symlink is one, and
-so is every row that was only planned or observed. `report stats` counts a failed
-row without one under `not recorded`. An issue's `kind` is a different field. It
-holds the status that raised the issue: `failed`, `absent` or `refused`.
+That count is of items, so one declined sudo adds one for each package that was
+waiting on it. It takes the rows whose own write was attempted, `failed` and
+`absent`. When a package manager cannot be set up, every package waiting on it is
+`refused`. Those rows carry the setup's `kind` in the record, and `report stats`
+leaves them out. `report list` counts them as unconverged.
+
+`kind` is empty where no provider `Result` decided the row. A failed symlink is
+one, and so is every row that was only planned or observed. Some providers also
+refuse or skip a row before they attempt anything, and leave it empty. `report
+stats` counts a failed row without one under `not recorded`. An issue's `kind` is
+a different field. It holds the status that raised the issue: `failed`, `absent`
+or `refused`.
 
 ## Nothing here prunes anything
 

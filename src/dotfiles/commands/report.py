@@ -466,6 +466,11 @@ def stats(as_json: bool = JsonOption) -> None:
     The questions this answers are what is slow, whether it is getting slower and
     what keeps failing, which no single run can say — which is why `stats` is its
     own verb rather than a flag on `show`.
+
+    Failures by cause counts items rather than runs, so one declined sudo that
+    stops five packages is five items. It leaves out an item refused before its
+    own write, such as a package whose manager could not be set up. `report
+    list` counts those as unconverged.
     """
     # One pass, and no record outlives it. The history is never pruned, so the
     # durations and failures are totaled here while `never_converged` keeps what it

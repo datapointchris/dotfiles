@@ -308,8 +308,8 @@ class RunOutcome:
     the one thing a record uploaded off it cannot do."""
 
     kind: str = ''
-    """`Outcome.kind`: which `providers.Kind` the item ended on. Empty where no provider
-    decided the row, and on a record that names none."""
+    """`Outcome.kind`: the `providers.Kind` of the `Result` that decided the item. Empty
+    where no `Result` did, and on a record that names none."""
 
 
 @dc.dataclass
