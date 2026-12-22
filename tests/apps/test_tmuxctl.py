@@ -1131,6 +1131,11 @@ def server(tmuxctl, tmux_socket, monkeypatch):
         # comes back with one column fewer than a pane that has one.
         return done.stdout.rstrip('\n')
 
+    # The shell a pane falls back to once its command exits. `sh` needs no startup
+    # files, where a login shell of zsh in a home without them opens its setup wizard
+    # and reads what a test types into the pane.
+    monkeypatch.setenv('SHELL', '/bin/sh')
+
     # A session name with a space in it, because a real one can have one and the
     # format strings have to survive it.
     control('new-session', '-d', '-s', 'two words', '-x', str(WINDOW), '-y', str(HEIGHT), idle)

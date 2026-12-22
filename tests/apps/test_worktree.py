@@ -473,12 +473,14 @@ def rig(tmp_path: Path, tmux_socket: Path, bin_dir: Path, spawn_state: Path):
     server's environment, and the pane is where the stub `claude` has to be found.
     It reads no config file, because `XDG_CONFIG_HOME` still names the desk's, and
     that tmux.conf clones its plugins into the rig's `$HOME` over the network.
+    `SHELL` is `sh`, because that empty `$HOME` makes an interactive zsh open its
+    setup wizard, which clears what a failed launch printed.
 
     The socket sits outside `tmp_path`, which stays the rig's `$HOME` and working
     directory. `tmux_socket` holds the length limit that forces the split.
     """
     socket = tmux_socket
-    server = os.environ | {'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'HOME': str(tmp_path)}
+    server = os.environ | {'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'HOME': str(tmp_path), 'SHELL': '/bin/sh'}
     subprocess.run(
         [
             str(TMUX),
