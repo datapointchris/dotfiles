@@ -23,9 +23,9 @@ import pytest
 from rich.console import Console
 from rich.text import Text
 
-from dotfiles import declaration
 from dotfiles import logging
 from dotfiles import output
+from dotfiles.commands.render_declared_packages import use_color
 from dotfiles.plan import Stage
 from dotfiles.refusal import Refusal
 from dotfiles.resources import Change
@@ -608,21 +608,16 @@ def test_the_subject_column_stops_widening_for_one_very_long_item(capsys: pytest
 
 
 class TestTheBrowsingPathResolvesColorTheSameWayAsEverythingElse:
-    """`declaration.py` renders with its own ANSI constants rather than through
-    rich, because browsing has to survive a `packages.yml` that will not load.
-    That is deliberate; answering the color question differently from the rest
-    of the fleet is not.
-
-    Color resolves once, and `NO_COLOR` outranks
-    `FORCE_COLOR`: preference, then override, then detection. Checking only the
-    TTY — which this did — silently ignored both variables.
+    """`render_declared_packages.py` prints its own ANSI constants rather than going
+    through rich, so it answers the color question itself. It answers in the fleet's
+    order: `NO_COLOR` outranks `FORCE_COLOR`, which outranks what the terminal says.
     """
 
     def test_no_color_wins_even_on_a_terminal(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv('NO_COLOR', '1')
         monkeypatch.setenv('FORCE_COLOR', '1')
 
-        assert declaration.use_color() is False
+        assert use_color() is False
 
     def test_force_color_overrides_the_detection(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The reason it exists: a CI log or a pager renders escapes while stdout
@@ -630,14 +625,15 @@ class TestTheBrowsingPathResolvesColorTheSameWayAsEverythingElse:
         monkeypatch.delenv('NO_COLOR', raising=False)
         monkeypatch.setenv('FORCE_COLOR', '1')
 
-        assert declaration.use_color() is True
+        assert use_color() is True
 
     def test_a_dumb_terminal_gets_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv('NO_COLOR', raising=False)
         monkeypatch.delenv('FORCE_COLOR', raising=False)
         monkeypatch.setenv('TERM', 'dumb')
+        monkeypatch.setattr('sys.stdout.isatty', lambda: True)
 
-        assert declaration.use_color() is False
+        assert use_color() is False
 
     def test_a_pipe_gets_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Otherwise `packages list > notes` writes escape codes into the file."""
@@ -646,4 +642,4 @@ class TestTheBrowsingPathResolvesColorTheSameWayAsEverythingElse:
         monkeypatch.setenv('TERM', 'xterm')
         monkeypatch.setattr('sys.stdout', io.StringIO())
 
-        assert declaration.use_color() is False
+        assert use_color() is False

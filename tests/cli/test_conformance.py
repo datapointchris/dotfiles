@@ -486,10 +486,8 @@ def test_no_leaf_hands_typer_exit_an_integer_from_somewhere_else() -> None:
 
     A hand-written handler per leaf makes a wrong exit code visible beside its
     right siblings. One shared handler puts nothing in place of that redundancy —
-    so a leaf written afterwards can hand `typer.Exit` argparse's status or git's
-    return
-    code, land on 1, and mean DRIFT while the suite stays green. That is exactly
-    what `bundle create`, `manage update` and six `bridge.declaration` callers did.
+    so a leaf written afterwards can hand `typer.Exit` git's return code, land on 1,
+    and mean DRIFT while the suite stays green.
 
     An integer is not forbidden because it is an integer. It is forbidden because
     nothing about it says which of the four codes it is, and `ExitCode` is an

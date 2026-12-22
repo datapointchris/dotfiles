@@ -1,21 +1,19 @@
 """Browsing the declaration: `dotfiles packages list`, `show`, `search` and `stats`.
 
-The module is read-only and deliberately untyped — it walks `packages.yml` *as
+`declaration.py` is read-only and deliberately untyped — it walks `packages.yml` *as
 written* rather than as validated, so a declaration that will not load is still
 listable while it is being fixed. `MALFORMED` below is what measures that claim.
 
-`dotfiles packages` goes through `CliRunner` into the typer app, which reaches
-`declaration.main` in process via `bridge.declaration`, so a `Refusal` travels
-to `boundary.Boundary` and becomes an exit code. Most tests call
-`declaration.main(argv)` directly, which is the same function with the click
-group taken off.
+`leaf` runs one command through `CliRunner`, so what is asserted is what the command
+answers. A refusal's advice is read off the `Refusal` itself, raised by the function
+the leaf calls, rather than out of the sentence printed on stderr.
 
 `$DOTFILES_DIR` names the synthetic tree, as it does in `tests/matrix/harness.py`.
 
-**Every read verb here speaks `--json`**, so a count or a field is asked for
-rather than recovered from the table it was printed in. `answered` is that one
-call. The rendered form is asserted only where the rendering *is* the claim,
-such as a truncated column.
+**Every read verb here but `search` speaks `--json`**, so a count or a field is asked
+for rather than recovered from the table it was printed in. `answered` is that one
+call. The rendered form is asserted only where the rendering *is* the claim, such as
+the column a block's values start at.
 """
 
 from __future__ import annotations
@@ -31,26 +29,25 @@ from typing import Any
 
 import pytest
 import yaml
+from click.testing import Result
 from typer.testing import CliRunner
 
 from dotfiles import catalog
 from dotfiles import declaration
 from dotfiles import paths
-from dotfiles.declaration import Color
+from dotfiles.commands.render_declared_packages import Color
+from dotfiles.commands.render_declared_packages import column_width
+from dotfiles.commands.render_declared_packages import format_status
 from dotfiles.declaration import InstallStatus
 from dotfiles.declaration import Platform
 from dotfiles.main import app
 from dotfiles.refusal import Refusal
 from dotfiles.vocabulary import ExitCode
 
-LONG_DESCRIPTION = 'a terminal ui for docker containers, images, volumes and networks'
-"""Longer than the 35 columns `list --verbose` truncates to, which is the only
-way to tell a truncating renderer from one that happens to fit."""
-
 DECLARED: dict[str, Any] = {
     'github_releases': [
         {'name': 'lazygit', 'repo': 'jesseduffield/lazygit', 'description': 'a terminal ui for git', 'tags': ['git', 'tui']},
-        {'name': 'lazydocker', 'repo': 'jesseduffield/lazydocker', 'description': LONG_DESCRIPTION, 'tags': ['tui']},
+        {'name': 'lazydocker', 'repo': 'jesseduffield/lazydocker', 'description': 'a terminal ui for docker', 'tags': ['tui']},
     ],
     'npm_globals': {'language_servers': [{'name': 'pyright', 'description': 'a python language server', 'tags': ['lsp']}]},
     'tmux_plugins': {'tpm': {'repo': 'https://github.com/tmux-plugins/tpm', 'description': 'the tmux plugin manager'}},
@@ -81,10 +78,7 @@ that computes its expectation the way the code does cannot disagree with it.
 
 
 def state_color_preference(monkeypatch: pytest.MonkeyPatch, *, wanted: bool) -> None:
-    """Set `NO_COLOR` or `FORCE_COLOR` in the environment, and rebind what read them at import.
-
-    `USE_COLOR = use_color()` runs at import, so a variable set now arrives too
-    late for the constant the renderers read.
+    """Set `NO_COLOR` or `FORCE_COLOR` in the environment.
 
     The other variable is cleared, because either one inherited from the shell
     that started pytest outranks the one asked for here.
@@ -95,7 +89,6 @@ def state_color_preference(monkeypatch: pytest.MonkeyPatch, *, wanted: bool) -> 
     for variable in ('NO_COLOR', 'FORCE_COLOR'):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv('FORCE_COLOR' if wanted else 'NO_COLOR', '1')
-    monkeypatch.setattr(declaration, 'USE_COLOR', declaration.use_color())
 
 
 def point_at(root: Path, packages: dict[str, Any] | None, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -106,9 +99,9 @@ def point_at(root: Path, packages: dict[str, Any] | None, monkeypatch: pytest.Mo
     `packages` of None writes no file, which is how a test reaches the refusal
     `get_packages_file` raises when a checkout has no declaration.
 
-    Color is declined so the handful of cases that do read the rendered surface —
-    a truncated column, the guidance an empty tally prints — find plain text on
-    every desk rather than ANSI escapes on the ones exporting `$FORCE_COLOR`.
+    Color is declined so the handful of cases that do read the rendered surface
+    find plain text on every desk rather than ANSI escapes on the ones exporting
+    `$FORCE_COLOR`.
     """
     (root / 'install').mkdir(parents=True, exist_ok=True)
     if packages is not None:
@@ -124,15 +117,19 @@ def declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return point_at(tmp_path / 'repo', DECLARED, monkeypatch)
 
 
-def answered(capsys: pytest.CaptureFixture[str], *argv: str) -> Any:
+def leaf(*argv: str) -> Result:
+    """One `dotfiles` command, as typed."""
+    return CliRunner().invoke(app, list(argv), catch_exceptions=False)
+
+
+def answered(*argv: str) -> Any:
     """One read verb's `--json` document.
 
     The counts and the `show` fields are values the command computed, so they are
     asked for rather than recovered from the table it printed, since no test asserts
     on rendered output.
     """
-    declaration.main([*argv, '--json'])
-    return json.loads(capsys.readouterr().out)
+    return json.loads(leaf(*argv, '--json').stdout)
 
 
 def executable(directory: Path, name: str) -> Path:
@@ -142,10 +139,6 @@ def executable(directory: Path, name: str) -> Path:
     target.write_text('#!/bin/sh\nexit 0\n')
     target.chmod(target.stat().st_mode | stat.S_IEXEC)
     return target
-
-
-def uncolored(line: str) -> str:
-    return line.replace(Color.BRIGHT_CYAN.value, '').replace(Color.RESET.value, '')
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -166,14 +159,12 @@ def test_the_fixture_declares_one_section_of_every_structure_the_catalog_spells(
     assert covered == set(catalog.Structure)
 
 
-def test_a_keyed_entry_takes_its_name_from_its_key_and_keeps_the_rest(declared: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_keyed_entry_takes_its_name_from_its_key_and_keeps_the_rest(declared: Path) -> None:
     """A `KEYED` section is a mapping whose key is the row's name; there is no
     `name:` field inside the entry to fall back on."""
-    declaration.main(['list', '--json', '--section', 'tmux_plugins'])
-
-    listed = json.loads(capsys.readouterr().out)
-
-    assert listed == [{'name': 'tpm', 'description': 'the tmux plugin manager', 'section': 'tmux_plugins', 'tags': []}]
+    assert answered('packages', 'list', '--source', 'tmux_plugins') == [
+        {'name': 'tpm', 'description': 'the tmux plugin manager', 'section': 'tmux_plugins', 'tags': []}
+    ]
 
 
 MALFORMED = (
@@ -192,7 +183,6 @@ MALFORMED = (
 def test_a_section_spelled_wrong_is_skipped_and_the_rest_of_the_file_still_lists(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
     label: str,
     broken: dict[str, Any],
 ) -> None:
@@ -204,24 +194,19 @@ def test_a_section_spelled_wrong_is_skipped_and_the_rest_of_the_file_still_lists
     """
     point_at(tmp_path / 'repo', {**broken, 'go_tools': [{'name': 'task', 'description': 'a task runner'}]}, monkeypatch)
 
-    declaration.main(['list', '--json'])
-
-    assert [entry['name'] for entry in json.loads(capsys.readouterr().out)] == ['task']
+    assert [entry['name'] for entry in answered('packages', 'list')] == ['task']
 
 
-def test_a_bare_string_entry_is_skipped_by_every_reader_that_needs_a_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_bare_string_entry_is_skipped_by_every_reader_that_needs_a_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`list` filters non-mappings itself; `search`, `show` and `stats` reach them
     through `get_all_packages`, which has to filter again. Without that second
     filter a half-written entry — the name typed and the fields not yet —
     crashes `pkg.get` for every one of them."""
-    entries = ['lazygit', {'name': 'lazydocker', 'description': LONG_DESCRIPTION, 'tags': ['tui']}]
+    entries = ['lazygit', {'name': 'lazydocker', 'description': 'a terminal ui for docker', 'tags': ['tui']}]
     point_at(tmp_path / 'repo', {'github_releases': entries}, monkeypatch)
 
-    tags = answered(capsys, 'stats')['tags']
-    declaration.main(['search', 'lazy'])
-    found = capsys.readouterr().out
+    tags = answered('packages', 'stats')['tags']
+    found = leaf('packages', 'search', 'lazy').stdout
 
     assert tags == {'tui': 1}
     assert 'lazydocker' in found
@@ -229,80 +214,31 @@ def test_a_bare_string_entry_is_skipped_by_every_reader_that_needs_a_name(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# `list`, and the filters that narrow it
+# `list`, and the sections a noun narrows it to
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-FILTERS: tuple[tuple[tuple[str, ...], set[str]], ...] = (
-    (('list', '--json'), NAMES),
-    (('list', '--json', '--section', 'github_releases'), {'lazygit', 'lazydocker'}),
-    (('list', '--json', '--section', 'github_releases', '--section', 'tmux_plugins'), {'lazygit', 'lazydocker', 'tpm'}),
-    (('list', '--json', '--tag', 'tui'), {'lazygit', 'lazydocker'}),
-    (('list', '--json', '--tag', 'lsp'), {'pyright'}),
-    (('list', '--json', '--platform', 'macos'), NAMES - {'obsidian'}),
-    (('list', '--json', '--platform', 'linux'), NAMES - {'ghostty'}),
-    (('list', '--json', '--platform', 'all'), NAMES),
-    (('list', '--json', '--tag', 'nothing-carries-this'), set()),
+LISTINGS: tuple[tuple[tuple[str, ...], set[str]], ...] = (
+    (('packages', 'list'), NAMES),
+    (('packages', 'list', '--source', 'github_releases'), {'lazygit', 'lazydocker'}),
+    (('plugins', 'list'), {'tpm'}),
+    (('toolchains', 'list'), set()),
 )
 
 
-@pytest.mark.parametrize(('argv', 'expected'), FILTERS, ids=[' '.join(argv[1:]) for argv, _ in FILTERS])
-def test_a_list_filter_narrows_the_payload_to_exactly_what_it_names(
-    declared: Path,
-    capsys: pytest.CaptureFixture[str],
-    argv: tuple[str, ...],
-    expected: set[str],
-) -> None:
-    """`--platform` selects *sections*, not this machine — a linux listing drops
-    the casks wherever it is run, which is what makes the row deterministic.
-
-    The empty row is load-bearing: `--json` is answered before the
-    nothing-matched branch, so a filter matching nothing has to emit `[]` rather
-    than a sentence a caller cannot parse.
-    """
-    declaration.main(list(argv))
-
-    assert {entry['name'] for entry in json.loads(capsys.readouterr().out)} == expected
-
-
-def test_a_verbose_listing_truncates_the_description_a_plain_one_prints_whole(declared: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Verbose puts four columns on one line and a long description would push
-    the tags off the end of it.
-
-    The truncation is asserted by asking `truncated_description`, not by looking
-    for the whole string's absence: at the wrong column width that absence holds
-    for a reason nobody chose, and the assertion passes anyway.
-    """
-    declaration.main(['list'])
-    plain = capsys.readouterr().out
-    declaration.main(['list', '--verbose'])
-    verbose = capsys.readouterr().out
-
-    assert declaration.truncated_description(LONG_DESCRIPTION) == LONG_DESCRIPTION[: declaration.DESCRIPTION_COLUMN]
-    assert len(declaration.truncated_description(LONG_DESCRIPTION)) < len(LONG_DESCRIPTION), 'the fixture has to be long enough to cut'
-    # Whitespace collapsed: the plain description wraps inside its column at the
-    # terminal's width, and the assertion is about the words rather than where it breaks.
-    assert LONG_DESCRIPTION in ' '.join(plain.split())
-    assert declaration.truncated_description(LONG_DESCRIPTION) in verbose
-    assert {name for name in NAMES if name in verbose} == NAMES
-
-
-def test_a_filter_matching_nothing_says_so_and_lists_no_package(declared: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Without `--json` there is no empty document to emit, so the assertion is
-    that no declared name reached the screen and the verb still returned."""
-    declaration.main(['list', '--tag', 'nothing-carries-this'])
-    empty = capsys.readouterr().out
-
-    assert not any(name in empty for name in NAMES)
-    assert empty.strip()
+@pytest.mark.parametrize(('argv', 'expected'), LISTINGS, ids=[' '.join(argv) for argv, _ in LISTINGS])
+def test_a_listing_holds_exactly_the_sections_its_command_covers(declared: Path, argv: tuple[str, ...], expected: set[str]) -> None:
+    """The empty row is load-bearing: the fixture declares no runtime, and a listing
+    of nothing has to emit `[]` rather than a sentence a caller cannot parse."""
+    assert {entry['name'] for entry in answered(*argv)} == expected
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# `sections`, `stats` and `tags` — the three the `dotfiles` CLI does not expose
+# `stats`
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_stats_counts_every_section_and_every_tag_the_declaration_holds(declared: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_stats_counts_every_section_and_every_tag_the_declaration_holds(declared: Path) -> None:
     """Asserted against the fixture's own tables.
 
     A helper once inferred a section's structure from its runtime type, so a
@@ -310,17 +246,15 @@ def test_stats_counts_every_section_and_every_tag_the_declaration_holds(declared
     the total was wrong. `tui` is carried by two entries in one section and
     `lsp` by one in another, so a per-section tag tally would differ here.
     """
-    assert answered(capsys, 'stats') == {'sections': COUNTS, 'tags': TAGS, 'total': sum(COUNTS.values())}
+    assert answered('packages', 'stats') == {'sections': COUNTS, 'tags': TAGS, 'total': sum(COUNTS.values())}
 
 
-def test_a_section_or_tag_declaring_nothing_is_left_out_of_stats(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_section_or_tag_declaring_nothing_is_left_out_of_stats(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every section the catalog spells is walked; only the ones with rows are
     counted. A zero row per unused section is most of the file."""
     point_at(tmp_path / 'repo', {'go_tools': [{'name': 'task', 'description': 'a task runner'}]}, monkeypatch)
 
-    assert answered(capsys, 'stats') == {'sections': {'go_tools': 1}, 'tags': {}, 'total': 1}
+    assert answered('packages', 'stats') == {'sections': {'go_tools': 1}, 'tags': {}, 'total': 1}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -345,9 +279,7 @@ FULLY_DESCRIBED: dict[str, Any] = {
 }
 
 
-def test_show_prints_every_field_the_entry_declares(
-    machine: Machine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_show_prints_every_field_the_entry_declares(machine: Machine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The platform names and the metadata fields are two separate walks over the
     entry, each printing only the keys that are there — so an entry carrying all
     of them is the only one that reaches both walks in full.
@@ -358,7 +290,7 @@ def test_show_prints_every_field_the_entry_declares(
     monkeypatch.setattr(platform, 'system', lambda: 'Darwin')
     point_at(tmp_path / 'repo', FULLY_DESCRIBED, monkeypatch)
 
-    described = answered(capsys, 'show', 'ripgrep')[0]
+    described = answered('packages', 'show', 'ripgrep')[0]
 
     assert described['description'] == 'a fast grep'
     assert described['section'] == 'system_packages'
@@ -368,9 +300,7 @@ def test_show_prints_every_field_the_entry_declares(
     assert described['installed'] == InstallStatus.NOT_INSTALLED.value
 
 
-def test_show_names_the_index_a_uv_tool_installs_from(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_show_names_the_index_a_uv_tool_installs_from(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     point_at(
         tmp_path / 'repo',
         {
@@ -380,7 +310,7 @@ def test_show_names_the_index_a_uv_tool_installs_from(
         monkeypatch,
     )
 
-    assert answered(capsys, 'show', 'refcheck')[0]['metadata'] == {
+    assert answered('packages', 'show', 'refcheck')[0]['metadata'] == {
         'index': 'own',
         'index_url': 'https://index.example/simple/',
         'repo': 'owner/refcheck',
@@ -439,9 +369,7 @@ def rendered_rows(out: str) -> list[re.Match[str]]:
     return [matched for line in block.splitlines() if (matched := ROW.fullmatch(line))]
 
 
-def test_the_heading_is_the_only_row_a_package_is_named_on(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_the_heading_is_the_only_row_a_package_is_named_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The heading answers "which entry is this" and the metadata row answers
     "what does `go install` take", so the two carry different labels.
 
@@ -450,8 +378,7 @@ def test_the_heading_is_the_only_row_a_package_is_named_on(
     """
     point_at(tmp_path / 'repo', EVERY_ROW, monkeypatch)
 
-    declaration.main(['show', 'task'])
-    printed = capsys.readouterr().out
+    printed = leaf('packages', 'show', 'task').stdout
 
     assert [line for line in printed.splitlines() if line.startswith('Package:')] == ['Package: task']
     assert 'Go package:  github.com/go-task/task/v3/cmd/task' in printed
@@ -468,11 +395,11 @@ BLOCKS = (
 
 @pytest.mark.parametrize(('label', 'name', 'expected'), BLOCKS, ids=[row[0] for row in BLOCKS])
 def test_every_row_of_a_show_block_starts_its_value_at_one_column(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], label: str, name: str, expected: list[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str, name: str, expected: list[str]
 ) -> None:
     """The widest label in a block decides the column and every row is padded to it.
 
-    Asserted over every line the block renders, so a row added to `cmd_show`
+    Asserted over every line the block renders, so a row added to `shown_block`
     without going through `show_rows` fails here rather than being skipped. An
     indented row spends part of the column on its indent, which is why the
     per-manager values land level with the rest rather than two columns short.
@@ -483,20 +410,17 @@ def test_every_row_of_a_show_block_starts_its_value_at_one_column(
     """
     point_at(tmp_path / 'repo', EVERY_ROW, monkeypatch)
 
-    declaration.main(['show', name])
-    rows = rendered_rows(capsys.readouterr().out)
+    rows = rendered_rows(leaf('packages', 'show', name).stdout)
 
     assert [matched['label'] for matched in rows] == expected
     assert len({matched.start('value') for matched in rows}) == 1
 
 
-def test_an_entry_declaring_no_tags_says_none_rather_than_leaving_the_row_empty(declared: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_an_entry_declaring_no_tags_says_none_rather_than_leaving_the_row_empty(declared: Path) -> None:
     """The document carries the empty list and the table carries the word, which is
     the split `--json` exists for: one is the value and one is for a person."""
-    assert answered(capsys, 'show', 'tpm')[0]['tags'] == []
-
-    declaration.main(['show', 'tpm'])
-    assert 'Tags:        none' in capsys.readouterr().out
+    assert answered('packages', 'show', 'tpm')[0]['tags'] == []
+    assert 'Tags:        none' in leaf('packages', 'show', 'tpm').stdout
 
 
 TWO_WAYS_TO_INSTALL_ONE_APP: dict[str, Any] = {
@@ -518,7 +442,7 @@ agrees with the walk it was handed.
     ids=['linux', 'macos'],
 )
 def test_a_name_declared_twice_is_shown_with_this_platforms_section_first(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], system: str, expected: list[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str, expected: list[str]
 ) -> None:
     """One name in two sections is ordinary — a cask on the mac and a flatpak on
     the linux box — and the one this machine can actually install is the one
@@ -530,10 +454,7 @@ def test_a_name_declared_twice_is_shown_with_this_platforms_section_first(
     monkeypatch.setattr(platform, 'system', lambda: system)
     point_at(tmp_path / 'repo', TWO_WAYS_TO_INSTALL_ONE_APP, monkeypatch)
 
-    declaration.main(['show', 'obsidian'])
-    shown = [line.split(':', 1)[1].strip() for line in capsys.readouterr().out.splitlines() if line.startswith('Section:')]
-
-    assert shown == expected
+    assert [entry['section'] for entry in answered('packages', 'show', 'obsidian')] == expected
 
 
 def test_the_command_a_refusal_advises_is_one_the_front_door_actually_accepts(declared: Path) -> None:
@@ -542,12 +463,12 @@ def test_the_command_a_refusal_advises_is_one_the_front_door_actually_accepts(de
     comparing the string to itself does not.
     """
     with pytest.raises(Refusal) as refused:
-        declaration.main(['show', 'nothing-declares-this'])
+        declaration.shown('nothing-declares-this')
 
     assert refused.value.code is ExitCode.USAGE
     assert refused.value.advice == f'list them with: {declaration.LIST_EVERY_PACKAGE}'
 
-    ran = CliRunner().invoke(app, declaration.LIST_EVERY_PACKAGE.split()[1:], catch_exceptions=False)
+    ran = leaf(*declaration.LIST_EVERY_PACKAGE.split()[1:])
     assert ran.exit_code == ExitCode.CONVERGED, ran.stderr
 
 
@@ -555,7 +476,7 @@ def test_a_near_miss_is_suggested_instead_of_the_listing_command(declared: Path)
     """A typo has a shortlist and an unknown name does not, so only one of them
     is worth spending the advice line on."""
     with pytest.raises(Refusal) as refused:
-        declaration.main(['show', 'lazy'])
+        declaration.shown('lazy')
 
     assert refused.value.code is ExitCode.USAGE
     assert refused.value.advice == 'did you mean: lazygit, lazydocker'
@@ -563,9 +484,13 @@ def test_a_near_miss_is_suggested_instead_of_the_listing_command(declared: Path)
 
 def test_an_unknown_section_refuses_and_names_every_section_there_is(declared: Path) -> None:
     """Read off `catalog.SECTIONS` rather than typed here, so a section added to
-    the catalog is offered without anyone editing the advice."""
+    the catalog is offered without anyone editing the advice.
+
+    Asked of the function, because `--source` refuses a name the file does not
+    hold before the leaf reaches it.
+    """
     with pytest.raises(Refusal) as refused:
-        declaration.main(['list', '--section', 'not_a_section'])
+        declaration.listed(['not_a_section'])
 
     assert refused.value.code is ExitCode.USAGE
     assert tuple(refused.value.advice.removeprefix('available: ').split(', ')) == declaration.PACKAGE_SECTIONS
@@ -576,16 +501,13 @@ def test_an_unknown_section_refuses_and_names_every_section_there_is(declared: P
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_search_matches_a_substring_of_the_name_across_every_section(declared: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    declaration.main(['search', 'lazy'])
-    found = capsys.readouterr().out
+def test_search_matches_a_substring_of_the_name_across_every_section(declared: Path) -> None:
+    found = leaf('packages', 'search', 'lazy').stdout
 
     assert {name for name in NAMES if name in found} == {'lazygit', 'lazydocker'}
 
 
-def test_search_prints_no_status_row_for_a_package_this_platform_cannot_install(
-    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_search_prints_no_status_row_for_a_package_this_platform_cannot_install(declared: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A cask is listed on linux and deliberately carries no verdict — "not
     installed" would be a claim about a machine that could never install it.
 
@@ -594,54 +516,44 @@ def test_search_prints_no_status_row_for_a_package_this_platform_cannot_install(
     """
     monkeypatch.setattr(platform, 'system', lambda: 'Linux')
 
-    declaration.main(['search', 'ghostty'])
-    rows = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    rows = [line for line in leaf('packages', 'search', 'ghostty').stdout.splitlines() if line.strip()]
 
     assert len(rows) == 2
     assert 'ghostty' in rows[0]
 
 
-def test_a_query_matching_nothing_says_so_without_measuring_a_column(declared: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_query_matching_nothing_says_so_without_measuring_a_column(declared: Path) -> None:
     """The early return decides the wording and nothing else.
 
-    `calculate_column_widths` answers for an empty list, which the last row of
-    WIDTHS below asserts. So moving the measurement in front of the return
+    `column_width` answers for no values, which the last row of WIDTHS below
+    asserts. So moving the measurement in front of the return
     changes no output, and this test is about the sentence rather than about
     surviving the call.
     """
-    declaration.main(['search', 'nothing-declares-this'])
-    empty = capsys.readouterr().out
+    empty = leaf('packages', 'search', 'nothing-declares-this').stdout
 
     assert not any(name in empty for name in NAMES)
     assert empty.strip()
 
 
-WIDTHS: tuple[tuple[str, list[dict[str, Any]], list[str], dict[str, int] | None, dict[str, int]], ...] = (
-    ('the widest value plus two', [{'name': 'ab'}, {'name': 'abcd'}], ['name'], None, {'name': 6}),
-    ('a field the item does not carry', [{'name': 'ab'}, {}], ['name'], None, {'name': 4}),
-    ('a cap the widest value exceeds', [{'name': 'a-very-long-package-name'}], ['name'], {'name': 10}, {'name': 10}),
-    ('a cap the widest value stays under', [{'name': 'ab'}], ['name'], {'name': 10}, {'name': 4}),
-    ('a value that is not a string', [{'count': 1234}], ['count'], None, {'count': 6}),
-    ('two fields measured apart', [{'name': 'ab', 'section': 'go_tools'}], ['name', 'section'], None, {'name': 4, 'section': 10}),
-    ('no items at all', [], ['name', 'section'], None, {'name': 2, 'section': 2}),
+WIDTHS: tuple[tuple[str, list[object], int | None, int], ...] = (
+    ('the widest value plus two', ['ab', 'abcd'], None, 6),
+    ('a cap the widest value exceeds', ['a-very-long-package-name'], 10, 10),
+    ('a cap the widest value stays under', ['ab'], 10, 4),
+    ('a value that is not a string', [1234], None, 6),
+    ('no values at all', [], None, 2),
 )
-"""Every width the function answers, the empty list last.
+"""Every width the function answers, no values last.
 
-No items measures the same as one empty value. That is what makes the function
-total, so `cmd_search` and `cmd_list` are not the only thing standing between an
-unmatched query and `max()` over an empty sequence.
+No values measures the same as one empty value. That is what makes the function
+total, so an unmatched query meets a sentence rather than `max()` over an empty
+sequence whichever way round a renderer asks.
 """
 
 
-@pytest.mark.parametrize(('label', 'items', 'fields', 'caps', 'expected'), WIDTHS, ids=[row[0] for row in WIDTHS])
-def test_a_column_is_measured_to_its_widest_value_within_its_cap(
-    label: str,
-    items: list[dict[str, Any]],
-    fields: list[str],
-    caps: dict[str, int] | None,
-    expected: dict[str, int],
-) -> None:
-    assert declaration.calculate_column_widths(items, fields, caps) == expected
+@pytest.mark.parametrize(('label', 'values', 'cap', 'expected'), WIDTHS, ids=[row[0] for row in WIDTHS])
+def test_a_column_is_measured_to_its_widest_value_within_its_cap(label: str, values: list[object], cap: int | None, expected: int) -> None:
+    assert column_width(values, cap) == expected
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -662,14 +574,13 @@ FRONT_DOOR = (
 
 @pytest.mark.parametrize(('argv', 'code'), FRONT_DOOR, ids=[' '.join(argv) for argv, _ in FRONT_DOOR])
 def test_the_front_door_answers_on_stdout_and_refuses_on_stderr(declared: Path, argv: tuple[str, ...], code: ExitCode) -> None:
-    """`bridge.declaration` runs this module in *our* process, so argparse's own
-    status never becomes the exit code — a misspelt name would land on 1, which
-    is DRIFT, and report the machine as having changes pending.
+    """A misspelt name is USAGE rather than 1, because 1 is DRIFT and would report
+    the machine as having changes pending.
 
     The stream split is the machine contract: one refusal on stdout turns a
     `--json` parse into a syntax error.
     """
-    ran = CliRunner().invoke(app, list(argv), catch_exceptions=False)
+    ran = leaf(*argv)
 
     assert ran.exit_code == code
     if code is ExitCode.CONVERGED:
@@ -677,36 +588,6 @@ def test_the_front_door_answers_on_stdout_and_refuses_on_stderr(declared: Path, 
     else:
         assert not ran.stdout.strip(), 'a refusal reached stdout, where a --json document lives'
         assert ran.stderr.strip()
-
-
-def test_the_front_door_lists_what_the_declaration_lists(declared: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """The leaf forwards to one function, and the only difference is the click
-    group around it. A divergence here means the bridge is translating rather
-    than calling."""
-    declaration.main(['list', '--json'])
-    direct = json.loads(capsys.readouterr().out)
-
-    ran = CliRunner().invoke(app, ['packages', 'list', '--json'], catch_exceptions=False)
-
-    assert json.loads(ran.stdout) == direct
-
-
-def test_the_front_door_shows_one_package_as_json(declared: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """`show` is a read verb, so the flag `list` beside it carries reaches it too:
-    `--json` is on every read.
-
-    Against the function it forwards to, because the declaration renders the
-    document, so a difference between the two is the bridge translating rather
-    than calling.
-    """
-    declaration.main(['show', 'lazygit', '--json'])
-    direct = json.loads(capsys.readouterr().out)
-
-    ran = CliRunner().invoke(app, ['packages', 'show', 'lazygit', '--json'], catch_exceptions=False)
-
-    assert ran.exit_code == ExitCode.CONVERGED
-    assert json.loads(ran.stdout) == direct
-    assert [record['name'] for record in direct] == ['lazygit']
 
 
 def test_the_declaration_read_is_the_one_the_resolved_checkout_holds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1002,38 +883,15 @@ def test_an_app_bundle_is_matched_by_name_without_regard_to_case(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Color: the preference, the override, and the two renderers
+# A status line, and the color it carries
 # ─────────────────────────────────────────────────────────────────────────────
-
-
-COLOR_PREFERENCES = (
-    ('the user says no', {'NO_COLOR': '1'}, False),
-    ('the user says no over an image that forces it', {'NO_COLOR': '1', 'FORCE_COLOR': '1'}, False),
-    ('a caller that knows the detection is wrong', {'FORCE_COLOR': '1'}, True),
-    ('a terminal that cannot render it', {'TERM': 'dumb'}, False),
-)
-
-
-@pytest.mark.parametrize(('label', 'environment', 'wanted'), COLOR_PREFERENCES, ids=[row[0] for row in COLOR_PREFERENCES])
-def test_a_stated_preference_outranks_an_inherited_override(
-    monkeypatch: pytest.MonkeyPatch, label: str, environment: dict[str, str], wanted: bool
-) -> None:
-    """The second row is the whole reason the two are not one chain: a
-    `FORCE_COLOR` inherited from a CI image must not overrule a user who asked
-    for none. `colors.sh` `color_enabled` is the shell half and agrees."""
-    for variable in ('NO_COLOR', 'FORCE_COLOR', 'TERM'):
-        monkeypatch.delenv(variable, raising=False)
-    for variable, value in environment.items():
-        monkeypatch.setenv(variable, value)
-
-    assert declaration.use_color() is wanted
 
 
 def test_a_status_carries_its_color_only_where_color_is_wanted(monkeypatch: pytest.MonkeyPatch) -> None:
     state_color_preference(monkeypatch, wanted=True)
-    lit = declaration.format_status(InstallStatus.INSTALLED, '/somewhere/bin/lazygit')
+    lit = format_status(InstallStatus.INSTALLED, '/somewhere/bin/lazygit')
     state_color_preference(monkeypatch, wanted=False)
-    plain = declaration.format_status(InstallStatus.INSTALLED, '/somewhere/bin/lazygit')
+    plain = format_status(InstallStatus.INSTALLED, '/somewhere/bin/lazygit')
 
     assert plain is not None, 'only NOT_AVAILABLE formats to nothing'
     assert lit == f'{Color.GREEN.value}{plain}{Color.RESET.value}'
@@ -1046,7 +904,7 @@ def test_only_an_unavailable_package_formats_to_no_status_row_at_all(monkeypatch
     how "not for this machine" is said without a row claiming it is missing."""
     state_color_preference(monkeypatch, wanted=False)
 
-    formatted = declaration.format_status(status, '/somewhere/bin/lazygit')
+    formatted = format_status(status, '/somewhere/bin/lazygit')
 
     assert (formatted is None) is (status is InstallStatus.NOT_AVAILABLE)
     if status in (InstallStatus.INSTALLED, InstallStatus.APP_ONLY):

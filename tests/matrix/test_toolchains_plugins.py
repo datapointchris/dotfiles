@@ -497,12 +497,8 @@ def test_the_toolchain_list_is_the_runtimes_section_and_nothing_else(sandbox: Sa
 
 
 def test_a_toolchain_nothing_declares_is_refused_rather_than_answered_emptily(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """`USAGE`, because naming a toolchain that exists is what fixes it.
-
-    It answered a bare 1 until `declaration.main` stopped signaling through
-    `sys.exit` — argparse's convention, where 1 means failed, arriving in a tool
-    where 1 means the machine has drift.
-    """
+    """`USAGE`, because naming a toolchain that exists is what fixes it, and 1 would
+    say the machine has drift."""
     sandbox.declare(packages=RUNTIMES, profile=BARE)
 
     ran = cli('toolchains', 'show', 'haskell', catch_exceptions=True)

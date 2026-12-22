@@ -4,8 +4,9 @@
 structural rather than a promise: nothing here takes a `--dry-run`, because there
 is no code path a flag could switch off.
 
-Every noun's verbs are driven by the Resource protocol in `resources/`. Only
-browsing — `list`, `show`, `search` — goes through `bridge.py`.
+Every noun's `plan`, `check` and `apply` are driven by the Resource protocol in
+`resources/`. The verbs that browse the declaration ask `declaration.py` for data, and
+`render_declared_packages.py` words it.
 """
 
 from __future__ import annotations
@@ -18,9 +19,9 @@ from pathlib import Path
 
 import typer
 
-from dotfiles import bridge
 from dotfiles import bundle_requests
 from dotfiles import catalog
+from dotfiles import declaration
 from dotfiles import deploy
 from dotfiles import engine
 from dotfiles import envfile
@@ -40,6 +41,10 @@ from dotfiles.commands import VerboseOption
 from dotfiles.commands import currency
 from dotfiles.commands import refresh_flag
 from dotfiles.commands import verbosity
+from dotfiles.commands.render_declared_packages import render_counted
+from dotfiles.commands.render_declared_packages import render_listed
+from dotfiles.commands.render_declared_packages import render_matching
+from dotfiles.commands.render_declared_packages import render_shown
 from dotfiles.output import CHANGE_COLORS
 from dotfiles.output import SUBJECT_COLUMN
 from dotfiles.output import VERDICT_COLUMN
@@ -212,18 +217,6 @@ def prerequisites(entries: frozenset[str]) -> tuple[str, ...]:
     required = chain.from_iterable(registry.required_by(section) for section in sections)
     wanted = (addressed(one.resource, one.name) for one in required)
     return tuple(dict.fromkeys(wanted))
-
-
-def within(resource: str) -> tuple[str, ...]:
-    """`--section` flags naming every declaration section this noun covers.
-
-    Read off the registry rather than typed at each command, which is where the
-    two nouns below had come apart from the resource they name: `plugins list` was
-    fixed to `shell_plugins` while the resource plans three sections, and
-    `toolchains show` was narrowed to nothing at all and answered for any package
-    in the file.
-    """
-    return tuple(chain.from_iterable(('--section', section) for section in registry.sections_for(resource)))
 
 
 def available_sources() -> list[str]:
@@ -609,9 +602,8 @@ def packages_resolve(
 )
 def packages_list(source: str = SourceOption, as_json: bool = JsonOption) -> None:
     """List declared packages."""
-    arguments = ['list', *(('--section', source) if source else ()), *(('--json',) if as_json else ())]
-    bridge.declaration(*arguments)
-    raise typer.Exit(ExitCode.CONVERGED)
+    found = declaration.listed((source,) if source else ())
+    emit_json([one.as_dict() for one in found]) if as_json else emit_text(render_listed(found))
 
 
 @packages_app.command(
@@ -623,14 +615,9 @@ def packages_list(source: str = SourceOption, as_json: bool = JsonOption) -> Non
     ),
 )
 def packages_show(name: str = typer.Argument(..., help='Package name'), as_json: bool = JsonOption) -> None:
-    """Show one package's declaration.
-
-    A read verb, so it speaks `--json`, as every read does. The declaration
-    renders the document; this leaf only carries
-    the flag to it.
-    """
-    bridge.declaration('show', name, *(('--json',) if as_json else ()))
-    raise typer.Exit(ExitCode.CONVERGED)
+    """Show one package's declaration."""
+    found = declaration.shown(name)
+    emit_json([one.as_dict() for one in found]) if as_json else emit_text(render_shown(found))
 
 
 @packages_app.command(
@@ -643,8 +630,7 @@ def packages_show(name: str = typer.Argument(..., help='Package name'), as_json:
 )
 def packages_search(query: str = typer.Argument(..., help='Substring to match')) -> None:
     """Search declared packages by name, description or tag."""
-    bridge.declaration('search', query)
-    raise typer.Exit(ExitCode.CONVERGED)
+    emit_text(render_matching(query, declaration.matching(query)))
 
 
 @packages_app.command(
@@ -657,8 +643,8 @@ def packages_search(query: str = typer.Argument(..., help='Substring to match'))
 )
 def packages_stats(as_json: bool = JsonOption) -> None:
     """Count the declared packages per section and per tag, with the total."""
-    bridge.declaration('stats', *(('--json',) if as_json else ()))
-    raise typer.Exit(ExitCode.CONVERGED)
+    counts = declaration.counted()
+    emit_json(counts.as_dict()) if as_json else emit_text(render_counted(counts))
 
 
 toolchains_app = typer.Typer(
@@ -753,9 +739,8 @@ def toolchains_list(as_json: bool = JsonOption) -> None:
     uv and node converge with no row there, so `toolchains plan` names them and
     this does not.
     """
-    arguments = ['list', *within('toolchains'), *(('--json',) if as_json else ())]
-    bridge.declaration(*arguments)
-    raise typer.Exit(ExitCode.CONVERGED)
+    found = declaration.listed(registry.sections_for('toolchains'))
+    emit_json([one.as_dict() for one in found]) if as_json else emit_text(render_listed(found))
 
 
 @toolchains_app.command(
@@ -768,8 +753,7 @@ def toolchains_show(name: str = typer.Argument(..., help='Toolchain name')) -> N
     Scoped to the rows `list` beside it prints, so it answers for a runtime and
     never for a package. `packages show` is the door onto the whole declaration.
     """
-    bridge.declaration('show', name, *within('toolchains'))
-    raise typer.Exit(ExitCode.CONVERGED)
+    emit_text(render_shown(declaration.shown(name, registry.sections_for('toolchains'))))
 
 
 plugins_app = typer.Typer(
@@ -860,9 +844,8 @@ def plugins_apply(
 )
 def plugins_list(as_json: bool = JsonOption) -> None:
     """List every declared plugin, in all of the sections this resource owns."""
-    arguments = ['list', *within('plugins'), *(('--json',) if as_json else ())]
-    bridge.declaration(*arguments)
-    raise typer.Exit(ExitCode.CONVERGED)
+    found = declaration.listed(registry.sections_for('plugins'))
+    emit_json([one.as_dict() for one in found]) if as_json else emit_text(render_listed(found))
 
 
 symlinks_app = typer.Typer(
