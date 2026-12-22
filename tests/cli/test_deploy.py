@@ -6,7 +6,8 @@ not in the repo — which is why the rule that it must never be written *through
 link is worth pinning rather than leaving to the next reader to rediscover.
 
 Git picks that path for `git config --global` only while `~/.gitconfig` is absent,
-so retiring the latter is part of the same contract and is pinned here beside it.
+so retiring the latter is part of the same contract. `tests/matrix/test_symlinks.py`
+holds the plain file, and a link is held here.
 """
 
 from __future__ import annotations
@@ -20,106 +21,47 @@ from dotfiles import deploy
 IDENTITY = '[user]\n\temail = someone@example.com\n'
 
 
-@pytest.fixture
-def entry_point(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv('HOME', str(tmp_path))
-    return tmp_path / '.config' / 'git' / 'config'
+@pytest.fixture(autouse=True)
+def account(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The home these tests deploy into, with git on PATH, because the deploy asks git for the identity."""
+    monkeypatch.setenv('PATH', '/usr/bin:/bin', prepend=':')
+    return home
 
 
-@pytest.fixture
-def home_gitconfig(entry_point: Path, tmp_path: Path) -> Path:
-    return tmp_path / '.gitconfig'
+def test_a_linked_entry_point_is_replaced_rather_than_written_through(account: Path, tmp_path: Path) -> None:
+    """`git config --global` follows a link when it writes. With one there, the first
+    person to follow git's own "Please tell me who you are" hint commits an identity
+    into the repo."""
+    entry, shared = deploy.git_config_entry(), tmp_path / 'common.gitconfig'
+    shared.write_text('# shared\n')
+    entry.parent.mkdir(parents=True)
+    entry.symlink_to(shared)
 
-
-def test_absent_entry_point_is_created(entry_point: Path) -> None:
-    """Including its parent, which on a fresh machine does not exist yet."""
     deploy.ensure_git_config_entry()
-    assert entry_point.read_text() == deploy.GIT_CONFIG_STUB
+
+    assert not entry.is_symlink()
+    assert (entry.read_text(), shared.read_text()) == (deploy.GIT_CONFIG_STUB, '# shared\n')
 
 
-def test_an_existing_entry_point_is_left_alone(entry_point: Path) -> None:
+def test_an_existing_entry_point_is_left_alone(account: Path) -> None:
     """The stub carries no [user], so overwriting one would drop an identity."""
-    entry_point.parent.mkdir(parents=True)
-    entry_point.write_text(IDENTITY)
+    deploy.git_config_entry().parent.mkdir(parents=True)
+    deploy.git_config_entry().write_text(IDENTITY)
 
     deploy.ensure_git_config_entry()
 
-    assert 'someone@example.com' in entry_point.read_text()
+    assert deploy.git_config_entry().read_text() == IDENTITY
 
 
-def test_a_linked_entry_point_is_replaced_rather_than_written_through(entry_point: Path, tmp_path: Path) -> None:
-    """The regression this whole file exists for.
-
-    The entry point is a real file rather than a symlink into the checkout. `git
-    config --global` follows a link when writing, so with one there the first
-    person to follow git's own "Please tell me who you are" hint commits an
-    identity into the repo.
-    """
-    repo_file = tmp_path / 'configs' / 'common' / '.config' / 'git' / 'common.gitconfig'
-    repo_file.parent.mkdir(parents=True)
-    repo_file.write_text('# shared\n')
-    entry_point.parent.mkdir(parents=True)
-    entry_point.symlink_to(repo_file)
+@pytest.mark.parametrize('held', [None, IDENTITY], ids=['dangling', 'an identity behind it'])
+def test_a_home_gitconfig_link_is_removed_only_where_no_identity_is_behind_it(held: str | None, account: Path, tmp_path: Path) -> None:
+    """A dangling link reads as absent and is still the path git writes through. One onto a
+    private file is as irreplaceable as an address written into it."""
+    behind = tmp_path / 'private.gitconfig'
+    if held:
+        behind.write_text(held)
+    deploy.home_gitconfig().symlink_to(behind)
 
     deploy.ensure_git_config_entry()
 
-    assert not entry_point.is_symlink()
-    assert entry_point.read_text() == deploy.GIT_CONFIG_STUB
-    assert repo_file.read_text() == '# shared\n'
-
-
-def test_home_gitconfig_carrying_no_identity_is_removed(entry_point: Path, home_gitconfig: Path) -> None:
-    """The placeholder this used to write. While it exists git prefers it for both
-    reads and writes, so it silently out-ranks the entire include chain."""
-    home_gitconfig.write_text('# placeholder, no [user]\n')
-
-    deploy.ensure_git_config_entry()
-
-    assert entry_point.read_text() == deploy.GIT_CONFIG_STUB, 'the chain it clears the way for was written'
-    assert not home_gitconfig.exists()
-
-
-def test_home_gitconfig_holding_an_identity_is_kept(entry_point: Path, home_gitconfig: Path) -> None:
-    """On the nonfleet machine it is the only copy of an address the repo does not
-    hold, so this reports and leaves it rather than destroying a value while
-    tidying up after itself."""
-    home_gitconfig.write_text(IDENTITY)
-
-    deploy.ensure_git_config_entry()
-
-    assert 'someone@example.com' in home_gitconfig.read_text()
-
-
-def test_a_dangling_home_gitconfig_link_is_removed(entry_point: Path, home_gitconfig: Path, tmp_path: Path) -> None:
-    """`exists()` follows a link, so a dangling one reads as absent while still
-    being the path git writes through."""
-    home_gitconfig.symlink_to(tmp_path / 'configs' / 'archlinux' / '.gitconfig')
-
-    deploy.ensure_git_config_entry()
-
-    assert not home_gitconfig.is_symlink()
-
-
-def test_a_linked_home_gitconfig_holding_an_identity_is_kept(entry_point: Path, home_gitconfig: Path, tmp_path: Path) -> None:
-    """Pointing it at a private synced file is a deliberate act, and the identity
-    behind the link is as irreplaceable as one written directly into it."""
-    elsewhere = tmp_path / 'private' / 'gitconfig'
-    elsewhere.parent.mkdir()
-    elsewhere.write_text(IDENTITY)
-    home_gitconfig.symlink_to(elsewhere)
-
-    deploy.ensure_git_config_entry()
-
-    assert home_gitconfig.is_symlink()
-    assert 'someone@example.com' in elsewhere.read_text()
-
-
-def test_an_identity_is_told_where_to_move_it(entry_point: Path, home_gitconfig: Path) -> None:
-    """No tree ships an identity, so it is the only copy of an address and needs
-    somewhere to go before ~/.gitconfig is deleted."""
-    home_gitconfig.write_text(IDENTITY)
-
-    rescue = deploy.retire_home_gitconfig()
-
-    assert rescue == deploy.local_identity_file()
-    assert home_gitconfig.exists()
+    assert deploy.home_gitconfig().is_symlink() is bool(held)

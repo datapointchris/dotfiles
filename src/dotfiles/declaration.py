@@ -81,31 +81,26 @@ def get_all_packages(data: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 ARCH_MARKER = Path('/etc/arch-release')
-"""What splits Linux into Arch and everything else, and then pacman from apt.
-
-Named rather than written inline so a test can answer it. Read off the running
-box, the expectation has to consult the same file the code does, and the
-assertion then holds whatever either of them says — which is no assertion at
-all on the runner that gates the merge.
-"""
+"""What splits Linux into Arch and everything else, and then pacman from apt."""
 
 
-def get_current_platform() -> Platform:
-    """Detect the current operating system platform."""
-    system = platform.system()
+def platform_of(system: str, arch_marker: Path) -> Platform:
+    """The platform that `platform.system()` and Arch's marker file name between them."""
     if system == 'Darwin':
         return Platform.MACOS
     if system == 'Linux':
-        if ARCH_MARKER.exists():
-            return Platform.ARCH
-        return Platform.LINUX
+        return Platform.ARCH if arch_marker.exists() else Platform.LINUX
     return Platform.UNKNOWN
 
 
-def is_available_on_platform(pkg: dict[str, Any]) -> bool:
-    """Check if package is available on the current platform."""
+def get_current_platform() -> Platform:
+    """The platform of the machine this runs on."""
+    return platform_of(platform.system(), ARCH_MARKER)
+
+
+def is_available_on_platform(pkg: dict[str, Any], current: Platform) -> bool:
+    """Whether a machine on the `current` platform can install this package."""
     section = pkg.get('section', '')
-    current = get_current_platform()
 
     # Platform-exclusive sections
     macos_only = ('macos_casks', 'mas_apps')
@@ -127,9 +122,9 @@ def is_available_on_platform(pkg: dict[str, Any]) -> bool:
     return True
 
 
-def check_installed(pkg: dict[str, Any]) -> tuple[InstallStatus, str | None]:
+def check_installed(pkg: dict[str, Any], current: Platform) -> tuple[InstallStatus, str | None]:
     """Check if a package is installed and return its status and path."""
-    if not is_available_on_platform(pkg):
+    if not is_available_on_platform(pkg, current):
         return InstallStatus.NOT_AVAILABLE, None
 
     name = pkg.get('name', '')
@@ -320,9 +315,9 @@ class Shown:
         }
 
 
-def described(pkg: dict[str, Any]) -> Shown:
-    """One raw entry, measured against this machine."""
-    status, path = check_installed(pkg)
+def described(pkg: dict[str, Any], current: Platform) -> Shown:
+    """One raw entry, measured against a machine on the `current` platform."""
+    status, path = check_installed(pkg, current)
     return Shown(
         name=pkg['name'],
         description=pkg.get('description', ''),
@@ -335,21 +330,23 @@ def described(pkg: dict[str, Any]) -> Shown:
     )
 
 
-def shown(name: str, sections: Sequence[str] = ()) -> list[Shown]:
+def shown(name: str, sections: Sequence[str] = (), *, current: Platform | None = None) -> list[Shown]:
     """Every entry of this name, inside whatever sections were named.
 
     Unnarrowed for `packages show`, which is the door onto the whole declaration.
     A noun owning part of it narrows to its own sections — `toolchains show`
     answering for a cargo package makes the address vocabulary a suggestion.
 
-    The entries this platform can install come first. Refuses where none match.
+    The entries that `current` can install come first, and None asks this machine
+    which platform that is. Refuses where none match.
     """
+    current = current or get_current_platform()
     data = load_packages()
     named = sections_named(sections)
     within = [pkg for pkg in get_all_packages(data) if not named or pkg['section'] in named]
 
     name_lower = name.lower()
-    matches = [described(pkg) for pkg in within if pkg.get('name', '').lower() == name_lower]
+    matches = [described(pkg, current) for pkg in within if pkg.get('name', '').lower() == name_lower]
     if not matches:
         raise Refusal(f'no package named {name}{scope_of(named)}', code=ExitCode.USAGE, advice=show_advice(name_lower, named, within))
     return sorted(matches, key=lambda one: not one.available)
@@ -361,10 +358,11 @@ def matches_query(pkg: dict[str, Any], query_lower: str) -> bool:
     return any(query_lower in field.lower() for field in fields)
 
 
-def matching(query: str) -> list[Shown]:
-    """Every entry whose name, description or tags hold this substring, in any case."""
+def matching(query: str, *, current: Platform | None = None) -> list[Shown]:
+    """Every entry whose name, description or tags hold this substring, in any case, measured as `shown` measures one."""
+    current = current or get_current_platform()
     query_lower = query.lower()
-    return [described(pkg) for pkg in get_all_packages(load_packages()) if matches_query(pkg, query_lower)]
+    return [described(pkg, current) for pkg in get_all_packages(load_packages()) if matches_query(pkg, query_lower)]
 
 
 @dc.dataclass(frozen=True, slots=True)

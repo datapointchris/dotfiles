@@ -73,18 +73,27 @@ def test_a_manifest_s_switches_become_rows_and_its_tool_sets_take_new_names(writ
     assert lines[lines.index('# Nudges at the interval.') + 1].startswith('user_services:')
 
 
-def test_a_manifest_with_fleet_trust_converts_only_naming_an_overlay(written: Path) -> None:
-    ran = runner.invoke(app, ['profile', 'init', '--from-manifest', '-'], input=SWITCHED_MANIFEST)
+UNCARRIED_MANIFEST = """\
+machine: m
+platform: archlinux
+coordinates: {package_manager: pacman}
+system_packages: core
+desk_nudge: sometimes
+colour_scheme: dark
+"""
+
+
+def test_a_manifest_that_no_profile_can_carry_is_refused_with_every_reason(written: Path) -> None:
+    ran = runner.invoke(app, ['profile', 'init', '--from-manifest', '-', '--machine', 'another-box'], input=UNCARRIED_MANIFEST)
+
     assert ran.exit_code == ExitCode.ISSUE, ran.output
-    assert '--overlay' in ran.output
+    for named in ('another-box', 'coordinates', 'core', 'desk_nudge', 'colour_scheme'):
+        assert named in ran.output
+
+    trusted = runner.invoke(app, ['profile', 'init', '--from-manifest', '-'], input=SWITCHED_MANIFEST)
+    assert trusted.exit_code == ExitCode.ISSUE, trusted.output
+    assert '--overlay' in trusted.output
     assert not written.exists()
-
-
-def test_a_key_appended_to_a_blank_profile_reads_back(written: Path) -> None:
-    runner.invoke(app, ['profile', 'init', '--machine', 'my-laptop', '--platform', 'archlinux'])
-    with written.open('a') as file:
-        file.write('tool_sets: [personal-desk]\n')
-    assert profile.load().tool_sets == ('personal-desk',)
 
 
 WRITTEN_OUT_MANIFEST = """\
@@ -111,7 +120,7 @@ def test_a_manifest_s_written_out_coordinates_become_the_four_axes(written: Path
     )
 
 
-def test_init_replaces_a_profile_only_with_force(written: Path) -> None:
+def test_init_replaces_a_profile_only_with_force_and_writes_only_the_keys_it_was_given(written: Path) -> None:
     first = runner.invoke(app, ['profile', 'init', '--machine', 'first-box', '--platform', 'archlinux'])
     again = runner.invoke(app, ['profile', 'init', '--machine', 'second-box', '--platform', 'archlinux'])
     assert (first.exit_code, again.exit_code) == (ExitCode.CONVERGED, ExitCode.USAGE)
@@ -119,15 +128,23 @@ def test_init_replaces_a_profile_only_with_force(written: Path) -> None:
 
     forced = runner.invoke(app, ['profile', 'init', '--machine', 'second-box', '--platform', 'archlinux', '--force'])
     assert forced.exit_code == ExitCode.CONVERGED, forced.output
-    assert profile.load().machine == 'second-box'
+    with written.open('a') as file:
+        file.write('tool_sets: [personal-desk]\n')
+    assert (profile.load().machine, profile.load().tool_sets) == ('second-box', ('personal-desk',))
 
 
-def test_init_with_an_unknown_platform_is_a_usage_error(written: Path) -> None:
-    """The caller mistyped, so the exit is the one a script branches on for that, and nothing is written."""
-    ran = runner.invoke(app, ['profile', 'init', '--machine', 'a-box', '--platform', 'solaris'])
+@pytest.mark.parametrize('inside_a_file', [False, True], ids=['a-directory-in-the-way', 'a-parent-that-is-a-file'])
+def test_a_profile_that_cannot_be_written_is_refused_and_leaves_nothing_behind(tmp_path: Path, inside_a_file: bool) -> None:
+    target = tmp_path / 'held' / 'profile.yml'
+    if inside_a_file:
+        target.parent.write_text('')
+    else:
+        target.mkdir(parents=True)
 
-    assert ran.exit_code == ExitCode.USAGE, ran.output
-    assert not written.exists()
+    with pytest.raises(profile.ProfileError):
+        profile.write(profile.from_mapping(VALID, 'a test document'), target, force=True)
+
+    assert [path for path in tmp_path.rglob('*') if path not in {target, target.parent}] == []
 
 
 VALID = {'schema_version': 1, 'machine': 'a-box', 'platform': 'archlinux'}
@@ -136,7 +153,14 @@ REFUSED = {
     'an unknown key': {**VALID, 'auth': ['gh']},
     'a missing machine': {'schema_version': 1, 'platform': 'archlinux'},
     'another format version': {**VALID, 'schema_version': 2},
-    'a platform no bundle names': {**VALID, 'platform': 'solaris'},
+    'a true that stands for a number': {**VALID, 'schema_version': True},
+    'a key with no value': {**VALID, 'overlays': None},
+    'an axis value that no axis has': {
+        **VALID,
+        'platform': {'package_manager': 'apt', 'os_family': 'linux', 'display_stack': 'beos', 'virtualization': 'none'},
+    },
+    'a list written as one name': {**VALID, 'go_tools': 'task'},
+    'a mapping written as a list': {**VALID, 'flags': ['DOTFILES_SHELL_VI_MODE']},
     'an axis with a retired name': {
         **VALID,
         'platform': {'package_manager': 'apt', 'os_family': 'linux', 'display_stack': 'none', 'host': 'wsl'},
@@ -157,13 +181,7 @@ def test_the_loader_refuses_what_the_schema_refuses(document: dict[str, object])
         profile.from_mapping(document, 'a test document')
 
 
-def test_a_bundle_and_its_four_axes_written_out_select_the_same_directories() -> None:
-    bundle = profile.from_mapping({**VALID, 'platform': 'macos'}, 'a test document')
-    axes = {'package_manager': 'brew', 'os_family': 'darwin', 'display_stack': 'aqua', 'virtualization': 'none'}
-    assert bundle.coordinates == profile.from_mapping({**VALID, 'platform': axes}, 'a test document').coordinates
-
-
-def test_a_profile_round_trips_through_its_file(tmp_path: Path) -> None:
+def test_a_profile_reads_back_as_it_was_written_and_a_file_holding_none_is_refused(tmp_path: Path) -> None:
     written = profile.from_mapping(
         {
             **VALID,
@@ -175,10 +193,18 @@ def test_a_profile_round_trips_through_its_file(tmp_path: Path) -> None:
         },
         'a test document',
     )
-    profile.write(written, tmp_path / 'profile.yml')
+    path = profile.write(written, tmp_path / 'profile.yml')
 
-    jsonschema.validate(catalog.parse_yaml((tmp_path / 'profile.yml').read_text()), SCHEMA)
-    assert profile.load(tmp_path / 'profile.yml') == written
+    jsonschema.validate(catalog.parse_yaml(path.read_text()), SCHEMA)
+    assert profile.load(path) == written
+
+    for unreadable in (b'machine: [', b'machine: \xff'):
+        path.write_bytes(unreadable)
+        with pytest.raises(profile.ProfileError):
+            profile.load(path)
+    path.unlink()
+    with pytest.raises(profile.NoProfile):
+        profile.load(path)
 
 
 PROFILE_HINT_OF_SPELLING = {

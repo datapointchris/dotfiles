@@ -1,24 +1,20 @@
-"""What a rendered run record says, which is what a person reads after an install.
+"""What `report` says of the runs on this box, read from records that the real writer serialized.
 
-Every case here is one a real record hit and no test noticed, because `runs.py`
-was tested against hand-typed verdict strings rather than the ones the writer
-serializes — so the record round-tripped perfectly and rendered wrong.
-
-`report path` is covered by the fact that it is one `print`; what needed covering
-is the rendering that omitted the same path while answering every other question.
+`tests/matrix/test_report_bundle_network.py` holds how a run is found, what each
+verb does with an empty store or an unreadable record, and what ends a streak.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
-import socket
 from pathlib import Path
 
 import pytest
+from runlogs import MACHINE
+from runlogs import ran
 from typer.testing import CliRunner
 
-from dotfiles import paths
 from dotfiles import runs
 from dotfiles import sinks
 from dotfiles.commands import report
@@ -27,6 +23,7 @@ from dotfiles.event import Refusal
 from dotfiles.main import app
 from dotfiles.output import Phrase
 from dotfiles.plan import Stage
+from dotfiles.providers import Kind
 from dotfiles.resources import Change
 from dotfiles.resources import Outcome
 from dotfiles.resources import OutcomeStatus
@@ -35,293 +32,128 @@ from dotfiles.resources import Verdict
 
 runner = CliRunner()
 
-MACHINE = 'wsl-work-workstation'
-BEGAN = dt.datetime(2026, 8, 10, 14, 30, 0, tzinfo=dt.UTC)
+
+def change(resource: str, item: str, verdict: Verdict = Verdict.MISSING) -> Change:
+    return Change(resource, Stage.TOOLS, item, verdict, repair=Repair.AUTOMATIC)
 
 
-@pytest.fixture
-def runs_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Shadows the one in `conftest.py`, which answers to a different box.
-
-    No assertion below reads the host. It is answered so the filenames a failure
-    prints are the same on every desk as the `machine` the records carry.
-    """
-    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
-    monkeypatch.setattr(socket, 'gethostname', lambda: MACHINE)
-    return paths.runs_dir()
-
-
-def change(item: str, verdict: Verdict) -> Change:
-    return Change('packages', Stage.TOOLS, item, verdict, repair=Repair.AUTOMATIC)
-
-
-def by_hand(item: str, resource: str = 'env') -> Change:
-    """An item that differs and only a person can repair. `BY_HAND` refuses to
-    construct without advice, which is why this is a helper rather than a literal."""
-    return Change(resource, Stage.ENVIRONMENT, item, Verdict.MISSING, repair=Repair.BY_HAND, advice=f'set {item}')
+def by_hand(item: str) -> Change:
+    return Change('env', Stage.ENVIRONMENT, item, Verdict.MISSING, repair=Repair.BY_HAND, advice=f'set {item}')
 
 
 def recorded(runs_dir: Path, *events: Event, verb: str = 'apply') -> Path:
-    identity = runs.Identity(id='abc123abc123', machine=MACHINE, verb=verb, started=BEGAN)
+    identity = runs.Identity(id='abc123abc123', machine=MACHINE, verb=verb, started=dt.datetime(2026, 8, 10, tzinfo=dt.UTC))
     return runs.write(sinks.record(events, identity), runs_dir=runs_dir)
 
 
-def test_the_rendering_names_the_file_it_came_from(runs_dir: Path) -> None:
-    """What a person does with a record is send it somewhere, and the header that
-    answered id, machine, verb, verdict and duration did not say where it was —
-    leaving `$XDG_STATE_HOME` to be searched by hand for a file the command was
-    already holding open."""
-    written = recorded(runs_dir, Event('packages', change('zk', Verdict.MISSING)))
-
-    result = runner.invoke(app, ['report', 'latest'])
-
-    assert str(written) in result.stdout
-
-
-def test_the_id_a_rendering_leads_with_is_one_show_accepts(runs_dir: Path) -> None:
-    """Every rendering opens with the record's id, and the lookup read filenames
-    alone — which never carry it. The one identifier in front of the reader was
-    the only one that did not resolve."""
-    recorded(runs_dir, Event('packages', change('zk', Verdict.MISSING)))
-
-    result = runner.invoke(app, ['report', 'show', 'abc123abc123'])
-
-    assert result.exit_code == 0
-    assert 'abc123abc123' in result.stdout
-
-
-def test_the_list_names_the_resource_that_did_not_converge(runs_dir: Path) -> None:
-    """The list was names alone, so finding the run that failed meant opening each
-    record in turn — and `runs/` is shared by the whole fleet, which is exactly
-    when that stops being viable."""
-    recorded(runs_dir, Event('packages', Refusal('packages could not be examined')))
-
-    result = runner.invoke(app, ['report', 'list'])
-
-    assert 'packages' in result.stdout
-    assert 'unconverged' in result.stdout
-
-
-def test_the_list_calls_a_run_with_nothing_wrong_ok(runs_dir: Path) -> None:
-    recorded(runs_dir, Event('packages', Outcome(change('zk', Verdict.MISSING), OutcomeStatus.DONE)))
-
-    result = runner.invoke(app, ['report', 'list'])
-
-    assert 'unconverged' not in result.stdout
-    assert 'ok' in result.stdout
-
-
-def test_a_run_where_nothing_drifted_says_converged(runs_dir: Path) -> None:
-    """`converged` compared the serialized verdict against `'MATCHED'`, which a
-    `StrEnum` of lower-case values can never equal, so every record ever rendered
-    claimed drift — including the ones with nothing wrong."""
-    recorded(runs_dir, Event('packages', change('zk', Verdict.MATCHED)), verb='check')
-
-    result = runner.invoke(app, ['report', 'latest'])
-
-    assert result.stdout.splitlines()[0].endswith('converged')
-
-
-def test_a_run_that_changed_something_says_drift(runs_dir: Path) -> None:
-    recorded(runs_dir, Event('packages', change('zk', Verdict.MISSING)))
-
-    result = runner.invoke(app, ['report', 'latest'])
-
-    assert result.stdout.splitlines()[0].endswith('drift')
-
-
-def test_why_an_item_failed_is_rendered(runs_dir: Path) -> None:
-    """The line `apply` prints on failure points here, so this is where "why" has
-    to be — an offline install whose four failures render as a status and nothing
-    else is a record that cannot be diagnosed off the machine that wrote it."""
-    failed = Outcome(change('win32yank', Verdict.MISSING), OutcomeStatus.FAILED, 'no asset for this platform')
-    recorded(runs_dir, Event('packages', failed))
-
-    assert 'no asset for this platform' in runner.invoke(app, ['report', 'latest']).stdout
-
-
-def test_a_successful_item_does_not_repeat_its_detail_below_the_table(runs_dir: Path) -> None:
-    """A provider hands back a detail line for a success too. Printing those buries
-    the handful that say why something did not work under one line per install."""
-    done = Outcome(change('zk', Verdict.MISSING), OutcomeStatus.DONE, 'installed zk 0.14')
-    recorded(runs_dir, Event('packages', done))
-
-    result = runner.invoke(app, ['report', 'latest'])
-
-    assert result.exit_code == 0
-    assert 'zk' in result.stdout, 'the row is in the table, and only its detail line is withheld'
-    assert 'installed zk 0.14' not in result.stdout
-
-
-def churn_record(machine: str, started: str, *done: str) -> runs.RunRecord:
-    identity = runs.Identity(id='r' + started[-6:], machine=machine, verb='apply', started=BEGAN)
-    record = sinks.record([Event('packages', change(name, Verdict.MISSING)) for name in done], identity)
-    record.started_at = started
-    for outcome in record.outcomes:
-        outcome.action = 'done'
-    return record
-
-
-def test_an_item_installed_every_apply_is_named_as_unconverged(runs_dir: Path) -> None:
-    """The failure this exists to surface: the install succeeds, the evidence check
-    cannot see its result, and the item is reinstalled forever while the run
-    reports converged. pkg-config did it thirteen times unnoticed."""
-    for day in ('01', '02', '03', '04'):
-        runs.write(churn_record(MACHINE, f'2026-08-{day}T00:00:00Z', 'zk'), runs_dir)
-
-    found = report.never_converged([runs.read(path) for path in runs.list_runs(runs_dir)])
-
-    assert [(entry.address, entry.applies) for entry in found] == [('packages/zk', 4)]
-
-
-def test_an_item_the_newest_apply_left_alone_is_not_named(runs_dir: Path) -> None:
-    """A converged item is absent from the record rather than present with no
-    action, so absence is what ends a streak. Counting through it reported two
-    long-fixed faults — an App Store rename and a dead awscli branch — as
-    current, on streaks made entirely of history."""
-    for day in ('01', '02', '03'):
-        runs.write(churn_record(MACHINE, f'2026-08-{day}T00:00:00Z', 'zk'), runs_dir)
-    runs.write(churn_record(MACHINE, '2026-08-04T00:00:00Z', 'other'), runs_dir)
-
-    found = report.never_converged([runs.read(path) for path in runs.list_runs(runs_dir)])
-
-    assert not [entry for entry in found if entry.address == 'packages/zk']
-
-
-def test_a_short_streak_is_not_yet_a_fault(runs_dir: Path) -> None:
-    """An item legitimately installs twice running — a release lands between two
-    applies, or the first was the machine's first."""
-    for day in ('03', '04'):
-        runs.write(churn_record(MACHINE, f'2026-08-{day}T00:00:00Z', 'zk'), runs_dir)
-
-    assert not report.never_converged([runs.read(path) for path in runs.list_runs(runs_dir)])
-
-
-def test_the_json_list_carries_the_same_outcome_the_table_prints(runs_dir: Path) -> None:
-    """Identifiers alone made this stream answer a narrower question than the table
-    beside it: a caller asking which machine is unhealthy got filenames and had to
-    open each record, which is the fan-out the table stopped doing."""
-    recorded(runs_dir, Event('packages', Refusal('packages could not be examined')))
-
-    result = runner.invoke(app, ['report', 'list', '--json'])
-
-    assert result.exit_code == 0
-    rows = json.loads(result.stdout)
-    assert rows, result.stdout
-    assert set(rows[0]) == {'run', 'machine', 'host', 'verb', 'verdict', 'unconverged', 'attention', 'outcome'}
-    assert 'unconverged' in rows[0]['outcome']
-    # `show --json` is the record and nothing else, so this row is the only door
-    # the word the rendering leads with is reachable through.
-    assert rows[0]['verdict'] == 'issue'
-
-
-def test_the_json_list_says_ok_for_a_run_with_nothing_wrong(runs_dir: Path) -> None:
-    recorded(runs_dir, Event('packages', Outcome(change('zk', Verdict.MISSING), OutcomeStatus.DONE)))
-
-    rows = json.loads(runner.invoke(app, ['report', 'list', '--json']).stdout)
-
-    assert rows[0]['outcome'] == 'ok'
-
-
-def test_a_check_that_found_something_only_a_person_can_fix_does_not_say_ok(runs_dir: Path) -> None:
-    """The failure this listing exists to stop. A `check` attempts no writes, so
-    an item only a person can repair is the only fault it can find — and this cell
-    is what a reader of the listing takes to decide a box needs a look."""
-    recorded(runs_dir, Event('env', by_hand('FRESHRSS_URL')), verb='check')
-
-    rows = json.loads(runner.invoke(app, ['report', 'list', '--json']).stdout)
-
-    assert rows[0]['verdict'] == 'issue'
-    assert rows[0]['outcome'] == f'1 {Phrase.NEED_ATTENTION}: env/FRESHRSS_URL'
-
-
-def test_drift_is_not_reported_as_something_needing_attention(runs_dir: Path) -> None:
-    """An item `apply` repairs is not a fault. Listed here, every machine between
-    two applies reads as needing a look and the column stops being read."""
-    recorded(runs_dir, Event('packages', change('zk', Verdict.MISSING)), verb='plan')
-
-    rows = json.loads(runner.invoke(app, ['report', 'list', '--json']).stdout)
-
-    assert rows[0]['verdict'] == 'drift'
-    assert rows[0]['outcome'] == 'ok'
-
-
-def test_one_failed_write_is_counted_once_rather_than_at_both_altitudes(runs_dir: Path) -> None:
-    """A failed write is recorded as an Issue at the resource and an outcome at
-    the item, both on purpose. The item row names which one, so the resource row
-    has nothing left to add and the two are one fault."""
-    recorded(runs_dir, Event('packages', Outcome(change('zk', Verdict.MISSING), OutcomeStatus.FAILED, 'pacman exited 1')))
-
-    rows = json.loads(runner.invoke(app, ['report', 'list', '--json']).stdout)
-
-    assert rows[0]['outcome'] == '1 unconverged: packages/zk'
-
-
-def test_a_resource_that_refused_is_still_named_when_no_item_covers_it(runs_dir: Path) -> None:
-    """A checker that crashed produces an Issue and no outcome at all, so nothing
-    is naming that resource except the Issue itself."""
-    recorded(runs_dir, Event('packages', Refusal('pacman is not installed')), verb='check')
-
-    rows = json.loads(runner.invoke(app, ['report', 'list', '--json']).stdout)
-
-    assert rows[0]['outcome'] == '1 unconverged: packages'
-
-
-def test_a_refusal_survives_a_failed_install_in_the_same_resource(runs_dir: Path) -> None:
-    """The two Issue writers land at the same address. A failed outcome writes one
-    the item row already names; a `Refusal` writes one nothing else names, and the
-    raising item survives only inside a message no cell renders. Dropping by
-    address alone loses the second whenever the first is present."""
-    recorded(
+UNSET = ('LOGIN', 'PASSWORD', 'PORT', 'TOKEN', 'URL')
+LISTED = {
+    'converged': ('check', [Event('packages', change('packages', 'zk', Verdict.MATCHED))], 'converged', [], [], 'ok'),
+    'drift-that-an-apply-repairs': ('plan', [Event('packages', change('packages', 'zk'))], 'drift', [], [], 'ok'),
+    'what-only-a-person-can-set': (
+        'check',
+        [Event('env', by_hand(name)) for name in reversed(UNSET)],
+        'issue',
+        [],
+        [f'env/{name}' for name in UNSET],
+        f'5 {Phrase.NEED_ATTENTION}: env/LOGIN, env/PASSWORD, env/PORT',
+    ),
+    'every-kind-of-fault': (
+        'apply',
+        [
+            Event('packages', Outcome(change('packages', 'zk'), OutcomeStatus.FAILED, 'pacman exited 1')),
+            Event('packages', Refusal('pacman is not installed')),
+            Event('plugins', Outcome(change('plugins', 'tpm'), OutcomeStatus.FAILED, 'git exited 128')),
+            Event('plugins', Outcome(change('plugins', 'yazi'), OutcomeStatus.REFUSED, 'no git')),
+            Event('symlinks', Refusal('no checkout')),
+            Event('env', by_hand('URL')),
+        ],
+        'issue',
+        ['packages', 'packages/zk', 'plugins/tpm', 'plugins/yazi', 'symlinks'],
+        ['env/URL'],
+        f'5 unconverged: packages, packages/zk, plugins/tpm; 1 {Phrase.NEED_ATTENTION}: env/URL',
+    ),
+}
+
+
+@pytest.mark.parametrize(('verb', 'events', 'verdict', 'unconverged', 'attention', 'outcome'), LISTED.values(), ids=LISTED.keys())
+def test_a_listed_run_names_each_fault_that_no_later_apply_clears_once(
+    runs_dir: Path, verb: str, events: list[Event], verdict: str, unconverged: list[str], attention: list[str], outcome: str
+) -> None:
+    """A failed write is recorded at its resource and at its item, and a refused resource is recorded at the resource alone."""
+    recorded(runs_dir, *events, verb=verb)
+
+    (row,) = json.loads(runner.invoke(app, ['report', 'list', '--json']).stdout)
+
+    assert (row['verdict'], row['outcome']) == (verdict, outcome)
+    assert (row[report.UNCONVERGED_KIND], row[report.ATTENTION_KIND]) == (unconverged, attention)
+
+
+def test_an_unreadable_record_keeps_a_row_of_the_same_shape_and_stops_no_lookup_by_id(runs_dir: Path) -> None:
+    good = recorded(runs_dir, Event('env', by_hand('URL')), verb='check')
+    broken = runs_dir / f'20260810T150000Z-{MACHINE}-check.json'
+    broken.write_text('{"id": "abc')
+
+    unreadable, readable = json.loads(runner.invoke(app, ['report', 'list', '--json']).stdout)
+    shown = runner.invoke(app, ['report', 'show', 'abc123abc123'])
+
+    assert (unreadable['run'], readable['run']) == (broken.stem, good.stem)
+    assert set(unreadable) == set(readable)
+    assert (unreadable[report.UNCONVERGED_KIND], unreadable[report.ATTENTION_KIND]) == ([], [])
+    assert shown.exit_code == 0
+    assert str(good) in shown.stdout
+    assert broken.name in ''.join(shown.stderr.split())
+
+
+def test_a_rendering_says_where_the_record_is_why_an_item_failed_and_where_the_time_went(runs_dir: Path) -> None:
+    """A provider hands back a detail line for a success too, which would bury the ones that say why something failed."""
+    written = recorded(
         runs_dir,
-        Event('packages', Outcome(change('zk', Verdict.MISSING), OutcomeStatus.FAILED, 'pacman exited 1')),
-        Event('packages', Refusal('pacman is not installed')),
+        Event('packages', Outcome(change('packages', 'zk'), OutcomeStatus.DONE, 'installed zk 0.14')),
+        Event('packages', Outcome(change('packages', 'win32yank'), OutcomeStatus.FAILED, 'no asset for this platform')),
     )
+    commands = (ran('git status', seconds=0.5), ran('go install', seconds=9.0))
+    written.with_suffix('.jsonl').write_text(''.join(json.dumps(command) + '\n' for command in commands))
 
-    rows = json.loads(runner.invoke(app, ['report', 'list', '--json']).stdout)
+    said = runner.invoke(app, ['report', 'latest']).stdout
 
-    assert rows[0][report.UNCONVERGED_KIND] == ['packages', 'packages/zk']
-    assert rows[0]['outcome'] == '2 unconverged: packages, packages/zk'
-
-
-def test_the_json_row_carries_both_buckets_entire(runs_dir: Path) -> None:
-    """The cell names three and the row is the machine door. Recovering the rest
-    from the sentence means reimplementing the fold that produced it."""
-    unset = [f'FRESHRSS_{name}' for name in ('URL', 'LOGIN', 'PASSWORD', 'TOKEN', 'PORT')]
-    recorded(runs_dir, *(Event('env', by_hand(name)) for name in unset), verb='check')
-
-    rows = json.loads(runner.invoke(app, ['report', 'list', '--json']).stdout)
-
-    assert rows[0][report.ATTENTION_KIND] == sorted(f'env/{name}' for name in unset)
-    assert rows[0]['outcome'].startswith(f'5 {Phrase.NEED_ATTENTION}: ')
-    assert '…' not in rows[0]['outcome'], 'the count leads and the run column is the handle'
+    assert said.splitlines()[0].endswith(str(runs.read(written).verdict))
+    assert str(written) in said.splitlines()
+    assert 'packages/zk' in said
+    assert 'packages/win32yank: no asset for this platform' in said
+    assert 'installed zk 0.14' not in said
+    assert said.index('go install') < said.index('git status')
+    assert 'dotfiles logs show abc123abc123' in said
 
 
-def test_an_unreadable_row_carries_the_same_keys_as_a_readable_one(runs_dir: Path) -> None:
-    """`runs/` is shared, so a truncated record is least surprising and least
-    acceptable to omit. A consumer reading the buckets must not have to branch on
-    whether a row parsed."""
-    good = recorded(runs_dir, Event('env', by_hand('FRESHRSS_URL')), verb='check')
-    (runs_dir / '20260810T150000Z-wsl-work-workstation-check.json').write_text('{"id": "abc')
-
-    rows = json.loads(runner.invoke(app, ['report', 'list', '--json']).stdout)
-    broken = next(row for row in rows if row['outcome'] == 'unreadable')
-
-    assert set(broken) == set(next(row for row in rows if row['run'] == good.stem))
-    assert broken[report.UNCONVERGED_KIND] == []
-    assert broken[report.ATTENTION_KIND] == []
-
-
-def test_both_kinds_of_fault_are_named_rather_than_one_of_them(runs_dir: Path) -> None:
-    """A failed write and an unset value take different repairs, so a cell showing
-    whichever sorted first sends a reader away having fixed one of them."""
-    recorded(
-        runs_dir,
-        Event('packages', Outcome(change('zk', Verdict.MISSING), OutcomeStatus.FAILED, 'pacman exited 1')),
-        Event('env', by_hand('FRESHRSS_URL')),
-        verb='apply',
+def test_stats_ranks_what_is_slow_what_fails_most_and_what_the_newest_applies_keep_installing(runs_dir: Path) -> None:
+    """`gone` was installed by three applies and left alone by the newest one, so it converged."""
+    applies = (
+        [('gone', 'done', '', 1.0)],
+        [('gone', 'done', '', 1.0), ('zk', 'done', '', 1.0), *((name, 'failed', '', 0.5) for name in 'edcba')],
+        [('gone', 'done', '', 1.0), ('zk', 'done', '', 7.0), ('b', 'failed', '', 0.5), ('held', 'skipped', '', 0.0)],
+        [('zk', 'done', '', 1.0), ('held', 'skipped', '', 0.0)],
+        [('zk', 'done', '', 1.0), ('held', 'skipped', '', 0.0), ('net', 'failed', str(Kind.DOWNLOAD_FAILED), 0.1)],
     )
+    for day, items in enumerate(applies, start=1):
+        started = f'2026-08-{day:02d}T00:00:00Z'
+        outcomes = [
+            runs.RunOutcome(f'packages/{name}', str(Verdict.MISSING), action, runs.Timing(started, seconds), kind=kind)
+            for name, action, kind, seconds in items
+        ]
+        runs.write(runs.RunRecord(f'run{day}', MACHINE, 'apply', {}, started, outcomes=outcomes), runs_dir)
 
-    rows = json.loads(runner.invoke(app, ['report', 'list', '--json']).stdout)
+    document = json.loads(runner.invoke(app, ['report', 'stats', '--json']).stdout)
+    tables = runner.invoke(app, ['report', 'stats'], env={'COLUMNS': '200'}).stdout
 
-    assert rows[0]['outcome'] == f'1 unconverged: packages/zk; 1 {Phrase.NEED_ATTENTION}: env/FRESHRSS_URL'
+    assert list(document['durations'])[:3] == ['packages/zk', 'packages/gone', 'packages/b']
+    assert document['durations']['packages/zk'] == {'runs': 4, 'total': 10.0, 'median': 1.0, 'slowest': 7.0}
+    unnamed, network = document['failures_by_cause']
+    assert (unnamed['cause'], unnamed['items']) == (report.CAUSE_NOT_RECORDED, 6)
+    assert [(one['address'], one['items']) for one in unnamed['addresses']] == [
+        (f'packages/{name}', 2 if name == 'b' else 1) for name in 'bacde'
+    ]
+    assert (network['cause'], network['items']) == (str(Kind.DOWNLOAD_FAILED), 1)
+    assert document['unconverged'] == [{'address': 'packages/zk', 'applies': 4}]
+    assert 'packages/b 2, packages/a 1, packages/c 1, +2' in tables
+    assert (tables.count('packages/zk'), tables.count('packages/gone')) == (2, 1)

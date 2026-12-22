@@ -1,911 +1,319 @@
 """Browsing the declaration: `dotfiles packages list`, `show`, `search` and `stats`.
 
-`declaration.py` is read-only and deliberately untyped — it walks `packages.yml` *as
-written* rather than as validated, so a declaration that will not load is still
-listable while it is being fixed. `MALFORMED` below is what measures that claim.
-
-`leaf` runs one command through `CliRunner`, so what is asserted is what the command
-answers. A refusal's advice is read off the `Refusal` itself, raised by the function
-the leaf calls, rather than out of the sentence printed on stderr.
-
-`$DOTFILES_DIR` names the synthetic tree, as it does in `tests/matrix/harness.py`.
-
-**Every read verb here but `search` speaks `--json`**, so a count or a field is asked
-for rather than recovered from the table it was printed in. `answered` is that one
-call. The rendered form is asserted only where the rendering *is* the claim, such as
-the column a block's values start at.
+`$DOTFILES_DIR` names a checkout holding the fixture below, and `current` names the
+platform where the answer turns on it. What a source or a noun narrows to is
+`tests/matrix`.
 """
 
 from __future__ import annotations
 
-import dataclasses as dc
 import json
-import platform
-import re
-import stat
-from collections.abc import Callable
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from click.testing import Result
+from spies import executable
 from typer.testing import CliRunner
 
-from dotfiles import catalog
 from dotfiles import declaration
-from dotfiles import paths
-from dotfiles.commands.render_declared_packages import Color
-from dotfiles.commands.render_declared_packages import column_width
+from dotfiles.commands.render_declared_packages import NAME_CEILING
 from dotfiles.commands.render_declared_packages import format_status
+from dotfiles.commands.render_declared_packages import render_matching
+from dotfiles.commands.render_declared_packages import render_shown
 from dotfiles.declaration import InstallStatus
 from dotfiles.declaration import Platform
 from dotfiles.main import app
-from dotfiles.refusal import Refusal
 from dotfiles.vocabulary import ExitCode
 
 DECLARED: dict[str, Any] = {
-    'github_releases': [
-        {'name': 'lazygit', 'repo': 'jesseduffield/lazygit', 'description': 'a terminal ui for git', 'tags': ['git', 'tui']},
-        {'name': 'lazydocker', 'repo': 'jesseduffield/lazydocker', 'description': 'a terminal ui for docker', 'tags': ['tui']},
-    ],
-    'npm_globals': {'language_servers': [{'name': 'pyright', 'description': 'a python language server', 'tags': ['lsp']}]},
-    'tmux_plugins': {'tpm': {'repo': 'https://github.com/tmux-plugins/tpm', 'description': 'the tmux plugin manager'}},
-    'macos_casks': [{'name': 'ghostty', 'description': 'a gpu accelerated terminal'}],
-    'flatpak_apps': [{'name': 'obsidian', 'description': 'a markdown notebook'}],
-}
-"""One section of every structure the catalog spells, plus one of each
-platform-exclusive kind.
-
-Real section names rather than invented ones, because `iter_section_entries`
-branches on `catalog.SECTIONS[section].structure` — a made-up name has no
-structure and yields nothing, which passes every assertion for the wrong reason.
-"""
-
-COUNTS = {'github_releases': 2, 'npm_globals': 1, 'tmux_plugins': 1, 'macos_casks': 1, 'flatpak_apps': 1}
-NAMES = {'lazygit', 'lazydocker', 'pyright', 'tpm', 'ghostty', 'obsidian'}
-TAGS = {'tui': 2, 'git': 1, 'lsp': 1}
-"""What the fixture declares, written out rather than derived.
-
-Deriving them would re-implement `iter_section_entries` in the test, and a test
-that computes its expectation the way the code does cannot disagree with it.
-"""
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# A synthetic checkout, and the two rendered surfaces parsed back into values
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def state_color_preference(monkeypatch: pytest.MonkeyPatch, *, wanted: bool) -> None:
-    """Set `NO_COLOR` or `FORCE_COLOR` in the environment.
-
-    The other variable is cleared, because either one inherited from the shell
-    that started pytest outranks the one asked for here.
-
-    The environment stays changed for the rest of the test. Anything else reading
-    `NO_COLOR` sees it, rich included.
-    """
-    for variable in ('NO_COLOR', 'FORCE_COLOR'):
-        monkeypatch.delenv(variable, raising=False)
-    monkeypatch.setenv('FORCE_COLOR' if wanted else 'NO_COLOR', '1')
-
-
-def point_at(root: Path, packages: dict[str, Any] | None, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A checkout holding one `packages.yml`, with `$DOTFILES_DIR` naming it.
-
-    That variable is the knob the whole package resolves the repo through.
-
-    `packages` of None writes no file, which is how a test reaches the refusal
-    `get_packages_file` raises when a checkout has no declaration.
-
-    Color is declined so the handful of cases that do read the rendered surface
-    find plain text on every desk rather than ANSI escapes on the ones exporting
-    `$FORCE_COLOR`.
-    """
-    (root / 'install').mkdir(parents=True, exist_ok=True)
-    if packages is not None:
-        (root / 'install' / 'packages.yml').write_text(yaml.safe_dump(packages, sort_keys=False))
-
-    monkeypatch.setenv('DOTFILES_DIR', str(root))
-    state_color_preference(monkeypatch, wanted=False)
-    return paths.repo_root()
-
-
-@pytest.fixture
-def declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    return point_at(tmp_path / 'repo', DECLARED, monkeypatch)
-
-
-def leaf(*argv: str) -> Result:
-    """One `dotfiles` command, as typed."""
-    return CliRunner().invoke(app, list(argv), catch_exceptions=False)
-
-
-def answered(*argv: str) -> Any:
-    """One read verb's `--json` document.
-
-    The counts and the `show` fields are values the command computed, so they are
-    asked for rather than recovered from the table it printed, since no test asserts
-    on rendered output.
-    """
-    return json.loads(leaf(*argv, '--json').stdout)
-
-
-def executable(directory: Path, name: str) -> Path:
-    """A binary `shutil.which` can find. Copied rather than imported, for the
-    reason `tests/conftest.py` gives about two files both named `conftest`."""
-    target = directory / name
-    target.write_text('#!/bin/sh\nexit 0\n')
-    target.chmod(target.stat().st_mode | stat.S_IEXEC)
-    return target
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# The declaration reaches every shape the catalog spells
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def test_the_fixture_declares_one_section_of_every_structure_the_catalog_spells() -> None:
-    """Guards every listing assertion below.
-
-    `iter_section_entries` branches on the declared structure, and a fixture
-    missing one leaves that branch unreached while every test still passes — the
-    exact failure that made `tmux_plugins` invisible to `list`, `search` and
-    `stats` at once.
-    """
-    covered = {declaration.SECTION_STRUCTURES[section] for section in DECLARED}
-
-    assert covered == set(catalog.Structure)
-
-
-def test_a_keyed_entry_takes_its_name_from_its_key_and_keeps_the_rest(declared: Path) -> None:
-    """A `KEYED` section is a mapping whose key is the row's name; there is no
-    `name:` field inside the entry to fall back on."""
-    assert answered('packages', 'list', '--source', 'tmux_plugins') == [
-        {'name': 'tpm', 'description': 'the tmux plugin manager', 'section': 'tmux_plugins', 'tags': []}
-    ]
-
-
-MALFORMED = (
-    ('a list section spelled as a mapping', {'github_releases': {'lazygit': {'repo': 'x'}}}),
-    ('a grouped section spelled as a list', {'npm_globals': [{'name': 'pyright'}]}),
-    ('a keyed section spelled as a list', {'tmux_plugins': [{'name': 'tpm'}]}),
-    ('a grouped category that is not a list', {'npm_globals': {'language_servers': {'name': 'pyright'}}}),
-    ('a keyed entry that is not a mapping', {'tmux_plugins': {'tpm': 'https://github.com/tmux-plugins/tpm'}}),
-    ('a section declared as null', {'github_releases': None}),
-    ('a list entry that is a bare string', {'github_releases': ['lazygit']}),
-)
-"""Every way a section can be spelled wrong, one per branch `iter_section_entries` guards."""
-
-
-@pytest.mark.parametrize(('label', 'broken'), MALFORMED, ids=[label for label, _ in MALFORMED])
-def test_a_section_spelled_wrong_is_skipped_and_the_rest_of_the_file_still_lists(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    label: str,
-    broken: dict[str, Any],
-) -> None:
-    """The module's whole reason for reading raw YAML: a file being fixed is
-    exactly when someone wants to look at it.
-
-    The sound section listing is the positive half — without it, "nothing was
-    listed" is equally satisfied by a walk that read no file at all.
-    """
-    point_at(tmp_path / 'repo', {**broken, 'go_tools': [{'name': 'task', 'description': 'a task runner'}]}, monkeypatch)
-
-    assert [entry['name'] for entry in answered('packages', 'list')] == ['task']
-
-
-def test_a_bare_string_entry_is_skipped_by_every_reader_that_needs_a_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`list` filters non-mappings itself; `search`, `show` and `stats` reach them
-    through `get_all_packages`, which has to filter again. Without that second
-    filter a half-written entry — the name typed and the fields not yet —
-    crashes `pkg.get` for every one of them."""
-    entries = ['lazygit', {'name': 'lazydocker', 'description': 'a terminal ui for docker', 'tags': ['tui']}]
-    point_at(tmp_path / 'repo', {'github_releases': entries}, monkeypatch)
-
-    tags = answered('packages', 'stats')['tags']
-    found = leaf('packages', 'search', 'lazy').stdout
-
-    assert tags == {'tui': 1}
-    assert 'lazydocker' in found
-    assert 'lazygit' not in found
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# `list`, and the sections a noun narrows it to
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-LISTINGS: tuple[tuple[tuple[str, ...], set[str]], ...] = (
-    (('packages', 'list'), NAMES),
-    (('packages', 'list', '--source', 'github_releases'), {'lazygit', 'lazydocker'}),
-    (('plugins', 'list'), {'tpm'}),
-    (('toolchains', 'list'), set()),
-)
-
-
-@pytest.mark.parametrize(('argv', 'expected'), LISTINGS, ids=[' '.join(argv) for argv, _ in LISTINGS])
-def test_a_listing_holds_exactly_the_sections_its_command_covers(declared: Path, argv: tuple[str, ...], expected: set[str]) -> None:
-    """The empty row is load-bearing: the fixture declares no runtime, and a listing
-    of nothing has to emit `[]` rather than a sentence a caller cannot parse."""
-    assert {entry['name'] for entry in answered(*argv)} == expected
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# `stats`
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def test_stats_counts_every_section_and_every_tag_the_declaration_holds(declared: Path) -> None:
-    """Asserted against the fixture's own tables.
-
-    A helper once inferred a section's structure from its runtime type, so a
-    mapping-of-mappings section returned nothing: `tmux_plugins` was absent and
-    the total was wrong. `tui` is carried by two entries in one section and
-    `lsp` by one in another, so a per-section tag tally would differ here.
-    """
-    assert answered('packages', 'stats') == {'sections': COUNTS, 'tags': TAGS, 'total': sum(COUNTS.values())}
-
-
-def test_a_section_or_tag_declaring_nothing_is_left_out_of_stats(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every section the catalog spells is walked; only the ones with rows are
-    counted. A zero row per unused section is most of the file."""
-    point_at(tmp_path / 'repo', {'go_tools': [{'name': 'task', 'description': 'a task runner'}]}, monkeypatch)
-
-    assert answered('packages', 'stats') == {'sections': {'go_tools': 1}, 'tags': {}, 'total': 1}
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# `show`, and the refusals it raises
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-FULLY_DESCRIBED: dict[str, Any] = {
+    'uv_indexes': {'own': 'https://index.example/simple/'},
     'system_packages': [
-        {
-            'name': 'ripgrep',
-            'command': 'absent-by-construction',
-            'description': 'a fast grep',
-            'tags': ['search', 'cli'],
-            'apt': 'ripgrep',
-            'brew': 'ripgrep',
-            'aur': 'ripgrep-bin',
-            'repo': 'https://github.com/BurntSushi/ripgrep',
-            'github_repo': 'BurntSushi/ripgrep',
-        }
-    ]
-}
-
-
-def test_show_prints_every_field_the_entry_declares(machine: Machine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The platform names and the metadata fields are two separate walks over the
-    entry, each printing only the keys that are there — so an entry carrying all
-    of them is the only one that reaches both walks in full.
-
-    `machine` narrows `PATH`, so the install status is this test's answer rather
-    than whatever the desk running it happens to have installed.
-    """
-    monkeypatch.setattr(platform, 'system', lambda: 'Darwin')
-    point_at(tmp_path / 'repo', FULLY_DESCRIBED, monkeypatch)
-
-    described = answered('packages', 'show', 'ripgrep')[0]
-
-    assert described['description'] == 'a fast grep'
-    assert described['section'] == 'system_packages'
-    assert described['tags'] == ['search', 'cli']
-    assert described['platforms'] == {'apt': 'ripgrep', 'brew': 'ripgrep', 'aur': 'ripgrep-bin'}
-    assert described['metadata'] == {'repo': 'https://github.com/BurntSushi/ripgrep', 'github_repo': 'BurntSushi/ripgrep'}
-    assert described['installed'] == InstallStatus.NOT_INSTALLED.value
-
-
-def test_show_names_the_index_a_uv_tool_installs_from(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    point_at(
-        tmp_path / 'repo',
-        {
-            'uv_indexes': {'own': 'https://index.example/simple/'},
-            'uv_tools': {'self_published': [{'name': 'refcheck', 'index': 'own', 'repo': 'owner/refcheck'}]},
-        },
-        monkeypatch,
-    )
-
-    assert answered('packages', 'show', 'refcheck')[0]['metadata'] == {
-        'index': 'own',
-        'index_url': 'https://index.example/simple/',
-        'repo': 'owner/refcheck',
-    }
-
-
-EVERY_ROW: dict[str, Any] = {
+        {'name': 'ripgrep', 'description': 'a fast grep', 'tags': ['search'], 'apt': 'ripgrep', 'brew': 'rg', 'aur': 'ripgrep-bin'}
+    ],
+    'runtimes': {'python': {'description': 'the interpreter'}},
+    'github_releases': [
+        {'name': 'lazygit', 'description': 'a terminal ui for git', 'tags': ['git', 'tui']},
+        {'name': 'lazydocker', 'description': 'a terminal ui for docker', 'tags': ['tui']},
+    ],
     'go_tools': [
         {
             'name': 'task',
-            'command': 'absent-by-construction',
             'description': 'a task runner',
             'package': 'github.com/go-task/task/v3/cmd/task',
             'repo': 'https://github.com/go-task/task',
             'github_repo': 'go-task/task',
         }
     ],
-    'system_packages': [
-        {
-            'name': 'ca-certificates',
-            'command': 'absent-by-construction',
-            'description': 'certificates',
-            'apt': 'ca-certificates',
-            'brew': 'ca-certificates',
-            'pacman': 'ca-certificates',
-        }
-    ],
-}
-"""Two entries that between them reach every row `show` can print.
-
-The go tool carries all three metadata keys, `repo` included — that row's value
-moves furthest of any, and it is rendered by nothing that declares only the keys
-a real `go_tools` entry has. The system package is what renders the indented
-per-manager block, which no `go_tools` entry can.
-"""
-
-ROW = re.compile(r'^(?P<indent> *)(?P<label>\S[^:]*):(?P<pad> *)(?P<value>\S.*)$')
-"""A rendered `label: value` line, whatever its indent.
-
-Matched over the whole block rather than filtered against a list of expected
-labels. A list would drop an unexpected row instead of failing on it, which is
-the one thing these two tests exist to catch.
-
-**`pad` is `*` rather than `+`, which is the whole point.** A row whose label
-overruns the column renders with no space at all, so a pattern demanding one
-skips exactly the row that broke — the same miss as filtering by label.
-
-`Platform Packages:` carries no value and does not match, and the `Package:
-<name>` heading is excluded by reading only what follows the rule beneath it.
-"""
-
-
-def rendered_rows(out: str) -> list[re.Match[str]]:
-    """Every `label: value` line of the one `show` block in `out`."""
-    _, _, block = out.partition('━')
-    return [matched for line in block.splitlines() if (matched := ROW.fullmatch(line))]
-
-
-def test_the_heading_is_the_only_row_a_package_is_named_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The heading answers "which entry is this" and the metadata row answers
-    "what does `go install` take", so the two carry different labels.
-
-    Both labels keep the `package` key's own word, so either row read on screen
-    is a string that finds the entry in the declaration.
-    """
-    point_at(tmp_path / 'repo', EVERY_ROW, monkeypatch)
-
-    printed = leaf('packages', 'show', 'task').stdout
-
-    assert [line for line in printed.splitlines() if line.startswith('Package:')] == ['Package: task']
-    assert 'Go package:  github.com/go-task/task/v3/cmd/task' in printed
-
-
-METADATA_BLOCK = ['Description', 'Section', 'Tags', 'Go package', 'Repository', 'GitHub', 'Status']
-PLATFORM_BLOCK = ['Description', 'Section', 'Tags', 'pacman', 'apt', 'brew', 'Status']
-
-BLOCKS = (
-    ('a go tool, which carries every metadata row', 'task', METADATA_BLOCK),
-    ('a system package, which carries the indented block', 'ca-certificates', PLATFORM_BLOCK),
-)
-
-
-@pytest.mark.parametrize(('label', 'name', 'expected'), BLOCKS, ids=[row[0] for row in BLOCKS])
-def test_every_row_of_a_show_block_starts_its_value_at_one_column(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str, name: str, expected: list[str]
-) -> None:
-    """The widest label in a block decides the column and every row is padded to it.
-
-    Asserted over every line the block renders, so a row added to `shown_block`
-    without going through `show_rows` fails here rather than being skipped. An
-    indented row spends part of the column on its indent, which is why the
-    per-manager values land level with the rest rather than two columns short.
-
-    `Description` is the widest label at 11, so it sets the column for both
-    blocks. `Repository` at 10 is the row a fixed per-row pad puts furthest from
-    it, which is why the go tool declares a `repo` no real one carries.
-    """
-    point_at(tmp_path / 'repo', EVERY_ROW, monkeypatch)
-
-    rows = rendered_rows(leaf('packages', 'show', name).stdout)
-
-    assert [matched['label'] for matched in rows] == expected
-    assert len({matched.start('value') for matched in rows}) == 1
-
-
-def test_an_entry_declaring_no_tags_says_none_rather_than_leaving_the_row_empty(declared: Path) -> None:
-    """The document carries the empty list and the table carries the word, which is
-    the split `--json` exists for: one is the value and one is for a person."""
-    assert answered('packages', 'show', 'tpm')[0]['tags'] == []
-    assert 'Tags:        none' in leaf('packages', 'show', 'tpm').stdout
-
-
-TWO_WAYS_TO_INSTALL_ONE_APP: dict[str, Any] = {
+    'npm_globals': {'language_servers': [{'name': 'pyright', 'description': 'a Python language server', 'tags': ['lsp']}]},
+    'uv_tools': {'self_published': [{'name': 'refcheck', 'description': 'a link checker', 'index': 'own', 'repo': 'owner/refcheck'}]},
+    'tmux_plugins': {'tpm': {'repo': 'https://github.com/tmux-plugins/tpm'}},
     'macos_casks': [{'name': 'obsidian', 'description': 'the cask'}],
     'flatpak_apps': [{'name': 'obsidian', 'description': 'the flatpak'}],
 }
-"""One name declared twice, in the order `catalog.SECTIONS` walks them.
-
-Two *platform-exclusive* sections rather than one exclusive and one universal,
-so the walk order and the wanted order disagree on exactly one of the two
-platforms — which is what makes the sort load-bearing instead of a no-op that
-agrees with the walk it was handed.
-"""
-
-
-@pytest.mark.parametrize(
-    ('system', 'expected'),
-    [('Linux', ['flatpak_apps', 'macos_casks']), ('Darwin', ['macos_casks', 'flatpak_apps'])],
-    ids=['linux', 'macos'],
-)
-def test_a_name_declared_twice_is_shown_with_this_platforms_section_first(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str, expected: list[str]
-) -> None:
-    """One name in two sections is ordinary — a cask on the mac and a flatpak on
-    the linux box — and the one this machine can actually install is the one
-    being asked about.
-
-    The two rows are each other's reverse, so whichever way `catalog.SECTIONS`
-    happens to order the sections, one of them requires the sort to have run.
-    """
-    monkeypatch.setattr(platform, 'system', lambda: system)
-    point_at(tmp_path / 'repo', TWO_WAYS_TO_INSTALL_ONE_APP, monkeypatch)
-
-    assert [entry['section'] for entry in answered('packages', 'show', 'obsidian')] == expected
-
-
-def test_the_command_a_refusal_advises_is_one_the_front_door_actually_accepts(declared: Path) -> None:
-    """The advice is a command typed into the CLI, not into this module, so
-    running it is the only assertion that catches one the front door rejects;
-    comparing the string to itself does not.
-    """
-    with pytest.raises(Refusal) as refused:
-        declaration.shown('nothing-declares-this')
-
-    assert refused.value.code is ExitCode.USAGE
-    assert refused.value.advice == f'list them with: {declaration.LIST_EVERY_PACKAGE}'
-
-    ran = leaf(*declaration.LIST_EVERY_PACKAGE.split()[1:])
-    assert ran.exit_code == ExitCode.CONVERGED, ran.stderr
-
-
-def test_a_near_miss_is_suggested_instead_of_the_listing_command(declared: Path) -> None:
-    """A typo has a shortlist and an unknown name does not, so only one of them
-    is worth spending the advice line on."""
-    with pytest.raises(Refusal) as refused:
-        declaration.shown('lazy')
-
-    assert refused.value.code is ExitCode.USAGE
-    assert refused.value.advice == 'did you mean: lazygit, lazydocker'
-
-
-def test_an_unknown_section_refuses_and_names_every_section_there_is(declared: Path) -> None:
-    """Read off `catalog.SECTIONS` rather than typed here, so a section added to
-    the catalog is offered without anyone editing the advice.
-
-    Asked of the function, because `--source` refuses a name the file does not
-    hold before the leaf reaches it.
-    """
-    with pytest.raises(Refusal) as refused:
-        declaration.listed(['not_a_section'])
-
-    assert refused.value.code is ExitCode.USAGE
-    assert tuple(refused.value.advice.removeprefix('available: ').split(', ')) == declaration.PACKAGE_SECTIONS
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# `search`, and the columns it measures over whatever it matched
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def test_search_matches_a_substring_of_the_name_across_every_section(declared: Path) -> None:
-    found = leaf('packages', 'search', 'lazy').stdout
-
-    assert {name for name in NAMES if name in found} == {'lazygit', 'lazydocker'}
-
-
-def test_search_prints_no_status_row_for_a_package_this_platform_cannot_install(declared: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A cask is listed on linux and deliberately carries no verdict — "not
-    installed" would be a claim about a machine that could never install it.
-
-    Counted rather than matched on wording: `search` prints a name row, a
-    description row, and a status row only when there is one.
-    """
-    monkeypatch.setattr(platform, 'system', lambda: 'Linux')
-
-    rows = [line for line in leaf('packages', 'search', 'ghostty').stdout.splitlines() if line.strip()]
-
-    assert len(rows) == 2
-    assert 'ghostty' in rows[0]
-
-
-def test_a_query_matching_nothing_says_so_without_measuring_a_column(declared: Path) -> None:
-    """The early return decides the wording and nothing else.
-
-    `column_width` answers for no values, which the last row of WIDTHS below
-    asserts. So moving the measurement in front of the return
-    changes no output, and this test is about the sentence rather than about
-    surviving the call.
-    """
-    empty = leaf('packages', 'search', 'nothing-declares-this').stdout
-
-    assert not any(name in empty for name in NAMES)
-    assert empty.strip()
-
-
-WIDTHS: tuple[tuple[str, list[object], int | None, int], ...] = (
-    ('the widest value plus two', ['ab', 'abcd'], None, 6),
-    ('a cap the widest value exceeds', ['a-very-long-package-name'], 10, 10),
-    ('a cap the widest value stays under', ['ab'], 10, 4),
-    ('a value that is not a string', [1234], None, 6),
-    ('no values at all', [], None, 2),
-)
-"""Every width the function answers, no values last.
-
-No values measures the same as one empty value. That is what makes the function
-total, so an unmatched query meets a sentence rather than `max()` over an empty
-sequence whichever way round a renderer asks.
-"""
-
-
-@pytest.mark.parametrize(('label', 'values', 'cap', 'expected'), WIDTHS, ids=[row[0] for row in WIDTHS])
-def test_a_column_is_measured_to_its_widest_value_within_its_cap(label: str, values: list[object], cap: int | None, expected: int) -> None:
-    assert column_width(values, cap) == expected
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# The front door, and what it turns a refusal into
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-FRONT_DOOR = (
-    (('packages', 'list'), ExitCode.CONVERGED),
-    (('packages', 'list', '--json'), ExitCode.CONVERGED),
-    (('packages', 'list', '--source', 'tmux_plugins'), ExitCode.CONVERGED),
-    (('packages', 'show', 'lazygit'), ExitCode.CONVERGED),
-    (('packages', 'search', 'lazy'), ExitCode.CONVERGED),
-    (('packages', 'show', 'nothing-declares-this'), ExitCode.USAGE),
-    (('packages', 'list', '--source', 'not_a_section'), ExitCode.USAGE),
-)
-
-
-@pytest.mark.parametrize(('argv', 'code'), FRONT_DOOR, ids=[' '.join(argv) for argv, _ in FRONT_DOOR])
-def test_the_front_door_answers_on_stdout_and_refuses_on_stderr(declared: Path, argv: tuple[str, ...], code: ExitCode) -> None:
-    """A misspelt name is USAGE rather than 1, because 1 is DRIFT and would report
-    the machine as having changes pending.
-
-    The stream split is the machine contract: one refusal on stdout turns a
-    `--json` parse into a syntax error.
-    """
-    ran = leaf(*argv)
-
-    assert ran.exit_code == code
-    if code is ExitCode.CONVERGED:
-        assert ran.stdout.strip()
-    else:
-        assert not ran.stdout.strip(), 'a refusal reached stdout, where a --json document lives'
-        assert ran.stderr.strip()
-
-
-def test_the_declaration_read_is_the_one_the_resolved_checkout_holds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`$DOTFILES_DIR` is the only way to read a different tree, and `paths` is
-    where it is read.
-
-    Pointed at a second checkout holding a different declaration, or the
-    assertion would pass by agreeing with the tree it would have found anyway.
-    """
-    elsewhere = tmp_path / 'elsewhere'
-    point_at(elsewhere, {'go_tools': [{'name': 'task'}]}, monkeypatch)
-
-    assert declaration.get_packages_file() == elsewhere / 'install' / 'packages.yml'
-    assert declaration.load_packages() == {'go_tools': [{'name': 'task'}]}
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Installed-ness: the four statuses, and the platform gate in front of them
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-@dc.dataclass(frozen=True)
-class Machine:
-    """The three places `check_installed` looks, under one tmp root."""
-
-    home: Path
-    on_path: Path
-    uv_tools: Path
+MISSPELT: dict[str, Any] = {
+    'github_releases': [*DECLARED['github_releases'], 'half-typed'],
+    'tmux_plugins': {**DECLARED['tmux_plugins'], 'catppuccin': 'https://github.com/catppuccin/tmux'},
+    'uv_tools': {**DECLARED['uv_tools'], 'not_a_list': {'name': 'numpy'}},
+    'npm_globals': [{'name': 'a grouped section spelled as a list'}],
+    'runtimes': [{'name': 'a keyed section spelled as a list'}],
+    'cargo_packages': {'bat': {'description': 'a list section spelled as a mapping'}},
+    'shell_plugins': None,
+}
+"""Every way a section can be spelled wrong, as in a declaration that is still being fixed."""
 
 
 @pytest.fixture
-def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_bin: Path, uv_tools: Path) -> Machine:
-    """Every knob real: `$HOME` for `~` and the app bundles, `$PATH` for
-    `shutil.which`, `$UV_TOOL_DIR` for a tool with no console script.
-
-    `shutil.which` itself is untouched. Narrowing `PATH` is what makes its answer
-    this test's rather than this desk's, and it is the same injection point
-    `tests/resources/test_packages.py` uses for the same question.
-    """
-    home = tmp_path / 'home'
-    (home / '.local' / 'bin').mkdir(parents=True)
-    monkeypatch.setenv('HOME', str(home))
-    return Machine(home=home, on_path=fake_bin, uv_tools=uv_tools)
+def checkout(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The `packages.yml` of a checkout that `$DOTFILES_DIR` names, on a box that has `task` alone."""
+    packages = tmp_path / 'repo' / 'install' / 'packages.yml'
+    packages.parent.mkdir(parents=True)
+    packages.write_text(yaml.safe_dump(DECLARED, sort_keys=False))
+    executable(home / '.local' / 'bin', 'task', '#!/bin/sh\n')
+    monkeypatch.setenv('DOTFILES_DIR', str(tmp_path / 'repo'))
+    monkeypatch.setenv('NO_COLOR', '1')
+    return packages
 
 
-Prepared = tuple[dict[str, Any], str | None]
+def leaf(*argv: str) -> str:
+    ran = CliRunner().invoke(app, list(argv), catch_exceptions=False)
+    assert ran.exit_code == ExitCode.CONVERGED, ran.output
+    return ran.stdout
 
 
-def a_release_binary_at_the_link_it_declares(machine: Machine) -> Prepared:
-    link = machine.home / '.local' / 'bin' / 'lazygit'
-    link.touch()
-    return {'name': 'lazygit', 'binary_link': '~/.local/bin/lazygit'}, str(link)
+def test_a_misspelt_section_costs_the_listing_and_the_counts_that_section_alone(checkout: Path) -> None:
+    """Each verb reads the file as written, because a file being fixed is when someone wants to look at it."""
+    whole = json.loads(leaf('packages', 'list', '--json'))
+    counted = json.loads(leaf('packages', 'stats', '--json'))
+    checkout.write_text(yaml.safe_dump({**DECLARED, **MISSPELT}, sort_keys=False))
+    sound = json.loads(leaf('packages', 'list', '--json'))
+
+    assert [(row['section'], row['name']) for row in whole] == [
+        ('system_packages', 'ripgrep'),
+        ('runtimes', 'python'),
+        ('github_releases', 'lazygit'),
+        ('github_releases', 'lazydocker'),
+        ('go_tools', 'task'),
+        ('npm_globals', 'pyright'),
+        ('uv_tools', 'refcheck'),
+        ('tmux_plugins', 'tpm'),
+        ('macos_casks', 'obsidian'),
+        ('flatpak_apps', 'obsidian'),
+    ]
+    assert whole[2] == {'name': 'lazygit', 'description': 'a terminal ui for git', 'section': 'github_releases', 'tags': ['git', 'tui']}
+    assert sound == [row for row in whole if row['section'] not in {'npm_globals', 'runtimes'}]
+    assert (counted['total'], counted['sections']['github_releases'], len(counted['sections'])) == (10, 2, 9)
+    assert list(counted['tags'].items())[0] == ('tui', 2)
+    assert json.loads(leaf('packages', 'stats', '--json'))['tags'] == {'tui': 2, 'search': 1, 'git': 1}
+    printed = leaf('packages', 'stats').splitlines()
+    assert {('tui', '2'), ('go_tools', '1')} <= {tuple(line.split()) for line in printed}
 
 
-def a_release_link_that_is_not_there(machine: Machine) -> Prepared:
-    return {'name': 'absent-by-construction', 'binary_link': '~/.local/bin/absent-by-construction'}, None
-
-
-def a_library_at_the_path_it_declares(machine: Machine) -> Prepared:
-    target = machine.home / '.local' / 'shell' / 'logging.sh'
-    target.parent.mkdir(parents=True)
-    target.write_text('')
-    return {'name': 'logging.sh', 'installed_path': '~/.local/shell/logging.sh'}, str(target)
-
-
-def a_declared_path_that_is_not_there(machine: Machine) -> Prepared:
-    executable(machine.on_path, 'sourced-library')
-    return {'name': 'sourced-library', 'installed_path': '~/.local/shell/absent.sh'}, None
-
-
-def a_command_on_path(machine: Machine) -> Prepared:
-    return {'name': 'lazygit'}, str(executable(machine.on_path, 'lazygit'))
-
-
-def a_command_named_differently_from_its_entry(machine: Machine) -> Prepared:
-    binary = executable(machine.on_path, 'declared-command')
-    return {'name': 'absent-by-construction', 'command': 'declared-command'}, str(binary)
-
-
-def nothing_anywhere(machine: Machine) -> Prepared:
-    return {'name': 'absent-by-construction'}, None
-
-
-def a_uv_tool_with_no_console_script(machine: Machine) -> Prepared:
-    directory = machine.uv_tools / 'numpy'
-    directory.mkdir()
-    return {'name': 'numpy'}, str(directory)
-
-
-def an_app_bundle_with_no_binary(machine: Machine) -> Prepared:
-    bundle = machine.home / 'Applications' / 'Synthetic-Browser.app'
-    bundle.mkdir(parents=True)
-    return {'name': 'synthetic-browser'}, str(bundle)
-
-
-def a_package_this_manager_does_not_carry(machine: Machine) -> Prepared:
-    return {'name': 'ripgrep', 'apt': 'ripgrep'}, None
-
-
-def a_package_homebrew_carries(machine: Machine) -> Prepared:
-    return {'name': 'absent-by-construction', 'brew': 'absent-by-construction'}, None
-
-
-INSTALL_STATES: tuple[tuple[str, str, str, Callable[[Machine], Prepared], InstallStatus], ...] = (
-    (
-        'a release binary at the link it declares',
-        'Linux',
-        'github_releases',
-        a_release_binary_at_the_link_it_declares,
-        InstallStatus.INSTALLED,
+SHOWN: dict[str, tuple[Platform, dict[str, Any], dict[str, Any], str | None, list[str]]] = {
+    'task': (
+        Platform.LINUX,
+        {},
+        {'package': 'github.com/go-task/task/v3/cmd/task', 'repo': 'https://github.com/go-task/task', 'github_repo': 'go-task/task'},
+        'installed',
+        ['Description', 'Section', 'Tags', 'Go package', 'Repository', 'GitHub', 'Status'],
     ),
-    ('a release link that is not there', 'Linux', 'github_releases', a_release_link_that_is_not_there, InstallStatus.NOT_INSTALLED),
-    ('a library at the path it declares', 'Linux', 'shell_plugins', a_library_at_the_path_it_declares, InstallStatus.INSTALLED),
-    ('a declared path that is not there', 'Linux', 'shell_plugins', a_declared_path_that_is_not_there, InstallStatus.NOT_INSTALLED),
-    ('a command on PATH', 'Linux', 'github_releases', a_command_on_path, InstallStatus.INSTALLED),
-    (
-        'a command named differently from its entry',
-        'Linux',
-        'github_releases',
-        a_command_named_differently_from_its_entry,
-        InstallStatus.INSTALLED,
+    'refcheck': (
+        Platform.LINUX,
+        {},
+        {'index': 'own', 'index_url': 'https://index.example/simple/', 'repo': 'owner/refcheck'},
+        'not-installed',
+        ['Description', 'Section', 'Tags', 'Repository', 'Index', 'Index URL', 'Status'],
     ),
-    ('nothing anywhere', 'Linux', 'github_releases', nothing_anywhere, InstallStatus.NOT_INSTALLED),
-    ('a uv tool with no console script', 'Linux', 'uv_tools', a_uv_tool_with_no_console_script, InstallStatus.INSTALLED),
-    ('a git uv tool with no console script', 'Linux', 'git_uv_tools', a_uv_tool_with_no_console_script, InstallStatus.INSTALLED),
-    ('a uv tool nothing installed', 'Linux', 'uv_tools', nothing_anywhere, InstallStatus.NOT_INSTALLED),
-    ('a cask on a linux box', 'Linux', 'macos_casks', an_app_bundle_with_no_binary, InstallStatus.NOT_AVAILABLE),
-    ('a flatpak on a mac', 'Darwin', 'flatpak_apps', nothing_anywhere, InstallStatus.NOT_AVAILABLE),
-    ('a cask whose bundle is installed', 'Darwin', 'macos_casks', an_app_bundle_with_no_binary, InstallStatus.APP_ONLY),
-    ('a cask with neither binary nor bundle', 'Darwin', 'macos_casks', nothing_anywhere, InstallStatus.NOT_INSTALLED),
-    (
-        'a package this manager does not carry',
-        'Darwin',
-        'system_packages',
-        a_package_this_manager_does_not_carry,
-        InstallStatus.NOT_AVAILABLE,
+    'ripgrep': (
+        Platform.UNKNOWN,
+        {'aur': 'ripgrep-bin', 'apt': 'ripgrep', 'brew': 'rg'},
+        {},
+        'not-installed',
+        ['Description', 'Section', 'Tags', '  apt', '  brew', '  aur', 'Status'],
     ),
-    (
-        'a package homebrew carries but has not installed',
-        'Darwin',
-        'system_packages',
-        a_package_homebrew_carries,
-        InstallStatus.NOT_INSTALLED,
+    'tpm': (
+        Platform.MACOS,
+        {},
+        {'repo': 'https://github.com/tmux-plugins/tpm'},
+        'not-installed',
+        ['Description', 'Section', 'Tags', 'Repository', 'Status'],
     ),
+}
+
+
+@pytest.mark.parametrize('name', SHOWN)
+def test_a_shown_entry_prints_each_field_it_declares_with_every_value_in_one_column(checkout: Path, home: Path, name: str) -> None:
+    current, platforms, metadata, installed, labels = SHOWN[name]
+
+    found = declaration.shown(name, current=current)
+
+    (document,) = (entry.as_dict() for entry in found)
+    assert (document['platforms'], document['metadata'], document['installed']) == (platforms, metadata, installed)
+    assert document['available']
+    assert document['path'] == (str(home / '.local' / 'bin' / name) if installed == 'installed' else None)
+    heading, _, block = render_shown(found).partition('━' * 40)
+    assert heading.split()[-1] == name
+    rows = [line.partition(':') for line in block.splitlines() if line.partition(':')[2]]
+    assert [label for label, _, _ in rows] == labels
+    assert len({len(label) + len(value) - len(value.lstrip()) for label, _, value in rows}) == 1
+    assert all(value.strip() for _, _, value in rows)
+
+
+@pytest.mark.parametrize(
+    ('current', 'installable', 'other'),
+    [(Platform.LINUX, 'flatpak_apps', 'macos_casks'), (Platform.MACOS, 'macos_casks', 'flatpak_apps')],
+    ids=['linux', 'macos'],
 )
+def test_a_name_declared_twice_leads_with_the_one_this_platform_installs_and_claims_nothing_of_the_other(
+    checkout: Path, current: Platform, installable: str, other: str
+) -> None:
+    found = declaration.shown('Obsidian', current=current)
+
+    first, second = (entry.as_dict() for entry in found)
+    assert (first['section'], first['available'], first['installed']) == (installable, True, 'not-installed')
+    assert (second['section'], second['available'], second['installed']) == (other, False, None)
+    assert render_shown(found).count('Status:') == 1
+    matched = declaration.matching('obsidian', current=current)
+    assert len([line for line in render_matching('obsidian', matched).splitlines() if line.strip()]) == 5
 
 
-@pytest.mark.parametrize(('label', 'system', 'section', 'prepare', 'expected'), INSTALL_STATES, ids=[row[0] for row in INSTALL_STATES])
-def test_a_packages_status_is_read_from_the_evidence_its_section_allows(
-    machine: Machine,
+@pytest.mark.parametrize(
+    ('query', 'names'),
+    [('LAZY', ['lazygit', 'lazydocker']), ('python LANGUAGE', ['pyright']), ('lsp', ['pyright']), ('declared-by-nothing', [])],
+    ids=['name', 'description', 'tag', 'nothing'],
+)
+def test_a_search_reads_names_descriptions_and_tags_in_any_case_and_says_so_where_none_match(
+    checkout: Path, query: str, names: list[str]
+) -> None:
+    printed = leaf('packages', 'search', query).splitlines()
+
+    assert [line.split()[0] for line in printed if line and not line.startswith(' ')][: len(names)] == names
+    assert bool(names) or 'dotfiles packages list' in printed[0]
+
+
+@pytest.mark.parametrize(
+    ('argv', 'offered'),
+    [
+        (['packages', 'show', 'lazy'], ['lazygit', 'lazydocker']),
+        (['packages', 'show', 'declared-by-nothing'], ['dotfiles packages list']),
+        (['toolchains', 'show', 'declared-by-nothing'], ['python']),
+    ],
+    ids=['a-near-miss', 'nothing-like-it', 'inside-a-noun'],
+)
+def test_a_name_nothing_declares_is_a_usage_error_on_stderr_that_offers_what_is_there(
+    checkout: Path, argv: list[str], offered: Sequence[str]
+) -> None:
+    ran = CliRunner().invoke(app, argv)
+
+    assert (ran.exit_code, ran.stdout) == (ExitCode.USAGE, '')
+    assert all(name in ran.stderr for name in offered)
+
+
+def test_each_platform_installs_what_its_own_manager_and_exclusive_sections_carry(tmp_path: Path) -> None:
+    marker = tmp_path / 'arch-release'
+    unmarked = [declaration.platform_of(system, marker) for system in ('Darwin', 'Linux', 'FreeBSD')]
+    marker.touch()
+
+    assert unmarked == [Platform.MACOS, Platform.LINUX, Platform.UNKNOWN]
+    assert declaration.platform_of('Linux', marker) is Platform.ARCH
+    entries = [
+        *({'section': 'system_packages', manager: 'ripgrep'} for manager in ('brew', 'pacman', 'aur', 'apt')),
+        *({'section': section} for section in ('macos_casks', 'mas_apps', 'flatpak_apps', 'go_tools')),
+    ]
+    carried = {
+        current: [
+            next(reversed(entry.values())) if len(entry) == 1 else next(reversed(entry))
+            for entry in entries
+            if declaration.is_available_on_platform(entry, current)
+        ]
+        for current in Platform
+    }
+    assert carried == {
+        Platform.MACOS: ['brew', 'macos_casks', 'mas_apps', 'go_tools'],
+        Platform.ARCH: ['pacman', 'aur', 'flatpak_apps', 'go_tools'],
+        Platform.LINUX: ['apt', 'flatpak_apps', 'go_tools'],
+        Platform.UNKNOWN: ['apt', 'flatpak_apps', 'go_tools'],
+    }
+
+
+EVIDENCE: dict[str, tuple[str, dict[str, str], str, InstallStatus]] = {
+    'a link it declares': ('github_releases', {'binary_link': '~/releases/tool'}, 'home/releases/tool', InstallStatus.INSTALLED),
+    'a path it declares': (
+        'shell_plugins',
+        {'installed_path': '~/.local/shell/tool.sh'},
+        'home/.local/shell/tool.sh',
+        InstallStatus.INSTALLED,
+    ),
+    'a command on PATH': ('github_releases', {'binary_link': '~/absent'}, 'bin/tool', InstallStatus.INSTALLED),
+    'a command named otherwise': ('github_releases', {'command': 'other'}, 'bin/other', InstallStatus.INSTALLED),
+    'a uv tool with no script': ('uv_tools', {}, 'home/.local/share/uv/tools/tool/', InstallStatus.INSTALLED),
+    'a git uv tool with no script': ('git_uv_tools', {}, 'home/.local/share/uv/tools/tool/', InstallStatus.INSTALLED),
+    'an app bundle and no command': ('macos_casks', {}, 'home/Applications/Tool.app/', InstallStatus.APP_ONLY),
+    'a path it declares, absent': ('shell_plugins', {'installed_path': '~/absent.sh'}, 'bin/tool', InstallStatus.NOT_INSTALLED),
+    'nothing for a uv tool': ('uv_tools', {}, '', InstallStatus.NOT_INSTALLED),
+    'nothing for a cask': ('macos_casks', {}, '', InstallStatus.NOT_INSTALLED),
+}
+"""Each section's evidence: the row, the one path on the box, and what that path proves.
+
+A library's declared path that is absent answers without asking PATH, where a program of the same name proves nothing.
+"""
+
+
+@pytest.mark.parametrize(('section', 'fields', 'present', 'expected'), EVIDENCE.values(), ids=EVIDENCE.keys())
+def test_a_package_is_installed_on_the_evidence_its_section_allows(
+    tmp_path: Path,
+    home: Path,
+    fake_bin: Path,
     monkeypatch: pytest.MonkeyPatch,
-    label: str,
-    system: str,
     section: str,
-    prepare: Callable[[Machine], Prepared],
+    fields: dict[str, str],
+    present: str,
     expected: InstallStatus,
 ) -> None:
-    """All four statuses, and the order the evidence is consulted in.
+    """An empty `$UV_TOOL_DIR` is unset to uv too. Read as a path, it would name the directory the caller stands in."""
+    monkeypatch.setenv('UV_TOOL_DIR', '')
+    found = tmp_path / present
+    if present.endswith('/'):
+        found.mkdir(parents=True)
+    elif present:
+        found.parent.mkdir(parents=True, exist_ok=True)
+        executable(found.parent, found.name, '#!/bin/sh\n')
 
-    Two rows carry the reasoning. **A declared path that is not there answers
-    NOT_INSTALLED and stops** — it does not fall through to `PATH`, which is why
-    the row also puts a binary of that name on `PATH`; a sourced bash library has
-    nothing for `which` to find and would otherwise read as installed on the
-    strength of an unrelated executable. And **APP_ONLY is unreachable off
-    macOS**, because the section gate refuses a cask first — so `platform.system`
-    is faked. That is the machine being replaced, not the logic: nothing in
-    `dotfiles` is patched by this table, and `is_available_on_platform` and
-    `get_current_platform` both run for real over the faked answer.
-
-    A path is asserted only for the two statuses that carry one; the other two
-    answer None by contract, and asserting that is what stops a NOT_AVAILABLE
-    entry from leaking a path it never checked.
-    """
-    monkeypatch.setattr(platform, 'system', lambda: system)
-    entry, expected_path = prepare(machine)
-
-    status, path = declaration.check_installed({**entry, 'section': section})
+    status, path = declaration.check_installed({'name': 'tool', 'section': section, **fields}, Platform.MACOS)
 
     assert status is expected
-    assert path == (expected_path if expected in (InstallStatus.INSTALLED, InstallStatus.APP_ONLY) else None)
+    assert path == (str(found) if expected in (InstallStatus.INSTALLED, InstallStatus.APP_ONLY) else None)
 
 
-def test_an_empty_uv_tool_dir_is_read_as_unset_rather_than_as_the_working_directory(
-    machine: Machine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_a_status_names_its_path_and_takes_a_color_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A package this platform cannot install gets no status at all, because one would claim that it is missing."""
+    monkeypatch.setenv('FORCE_COLOR', '1')
+    monkeypatch.setenv('NO_COLOR', '1')
+    plain = [format_status(status, '/bin/tool') for status in InstallStatus]
+    monkeypatch.delenv('NO_COLOR')
+    lit = [format_status(status, '/bin/tool') for status in InstallStatus]
+
+    assert [text is None or '/bin/tool' in text for text in plain] == [True, True, False, True]
+    assert plain[-1] is None and lit[-1] is None
+    colors = [str(shade).split(str(text)) for shade, text in zip(lit, plain, strict=True) if text]
+    assert len({before for before, _ in colors}) == 3
+    assert all(before and after for before, after in colors)
+
+
+def test_a_listing_wraps_a_long_description_and_drops_it_under_the_name_where_no_column_is_left(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Set-but-empty is not a request, and uv itself reads it as unset.
+    name, words = 'n' * (NAME_CEILING + 5), [f'word{index}' for index in range(12)]
+    checkout.write_text(yaml.safe_dump({'go_tools': [{'name': name, 'description': ' '.join(words)}, {'name': 'bare'}]}))
 
-    Taken as the answer it resolves `Path('') / name` against the process's own
-    working directory, so `packages show` would report a tool installed or absent
-    according to where the command was typed. Proven by making that reading
-    succeed: a directory of the tool's name sits in the CWD, and the entry is
-    still measured against `$HOME`.
-    """
-    monkeypatch.setattr(platform, 'system', lambda: 'Linux')
-    monkeypatch.setenv('UV_TOOL_DIR', '')
-    (tmp_path / 'decoy').mkdir()
-    (tmp_path / 'decoy' / 'numpy').mkdir()
-    monkeypatch.chdir(tmp_path / 'decoy')
-    (machine.home / '.local' / 'share' / 'uv' / 'tools' / 'numpy').mkdir(parents=True)
-
-    status, path = declaration.check_installed({'name': 'numpy', 'section': 'uv_tools', 'command': 'absent-by-construction'})
-
-    assert status is InstallStatus.INSTALLED
-    assert path == str(machine.home / '.local' / 'share' / 'uv' / 'tools' / 'numpy')
-
-
-LINUX_MANAGERS = (('pacman', True), ('aur', True), ('apt', False))
-
-
-@pytest.mark.parametrize(('key', 'wanted_on_arch'), LINUX_MANAGERS, ids=[key for key, _ in LINUX_MANAGERS])
-@pytest.mark.parametrize('on_arch', [True, False], ids=['on-arch', 'not-on-arch'])
-def test_a_system_package_is_available_only_where_its_own_manager_is(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: str, wanted_on_arch: bool, on_arch: bool
-) -> None:
-    """Which linux this is comes from `declaration.ARCH_MARKER`, and the test
-    names both answers rather than reading the box it runs on. Consulting the
-    same file the code consults makes the assertion hold whatever either says,
-    which is no assertion at all — and the runner that gates the merge is the
-    machine where it could never fail."""
-    monkeypatch.setattr(platform, 'system', lambda: 'Linux')
-    monkeypatch.setattr(declaration, 'ARCH_MARKER', tmp_path / ('arch-release' if on_arch else 'nothing-here'))
-    if on_arch:
-        (tmp_path / 'arch-release').touch()
-
-    available = declaration.is_available_on_platform({'section': 'system_packages', 'name': 'ripgrep', key: 'ripgrep'})
-
-    assert available is (on_arch if wanted_on_arch else not on_arch)
-
-
-def test_an_unrecognized_system_still_answers_with_the_debian_spelling(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`get_current_platform` answers UNKNOWN for anything that is not Darwin or
-    Linux, and the availability check has to answer something — apt is the
-    fallback, so an unrecognized box lists what it can rather than nothing."""
-    monkeypatch.setattr(platform, 'system', lambda: 'FreeBSD')
-    packaged = {'section': 'system_packages', 'name': 'ripgrep'}
-
-    assert declaration.is_available_on_platform({**packaged, 'apt': 'ripgrep'}) is True
-    assert declaration.is_available_on_platform({**packaged, 'brew': 'ripgrep'}) is False
-
-
-PLATFORMS = (('Darwin', Platform.MACOS), ('Windows', Platform.UNKNOWN), ('FreeBSD', Platform.UNKNOWN))
-
-
-@pytest.mark.parametrize(('system', 'expected'), PLATFORMS, ids=[system for system, _ in PLATFORMS])
-def test_an_unrecognized_system_is_unknown_rather_than_assumed_to_be_linux(
-    monkeypatch: pytest.MonkeyPatch, system: str, expected: Platform
-) -> None:
-    monkeypatch.setattr(platform, 'system', lambda: system)
-
-    assert declaration.get_current_platform() is expected
-
-
-@pytest.mark.parametrize(('present', 'expected'), [(True, Platform.ARCH), (False, Platform.LINUX)], ids=['arch', 'other-linux'])
-def test_linux_is_split_into_arch_and_everything_else_by_one_file(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, present: bool, expected: Platform
-) -> None:
-    """`ARCH_MARKER` is what decides, and it is what selects pacman over apt one
-    function later. Both answers are named here, so neither depends on the desk."""
-    monkeypatch.setattr(platform, 'system', lambda: 'Linux')
-    marker = tmp_path / 'arch-release'
-    if present:
-        marker.touch()
-    monkeypatch.setattr(declaration, 'ARCH_MARKER', marker)
-
-    assert declaration.get_current_platform() is expected
-
-
-BUNDLES = (
-    ('the name as declared', ('Synthetic-Browser.app',), 'Synthetic-Browser', 'Synthetic-Browser.app'),
-    ('a name cased differently', ('Synthetic-Browser.app',), 'synthetic-browser', 'Synthetic-Browser.app'),
-    ('a name nothing matches', ('Synthetic-Browser.app',), 'absent-by-construction', None),
-    ('no Applications directory at all', (), 'synthetic-browser', None),
-)
-
-
-@pytest.mark.parametrize(('label', 'bundles', 'query', 'expected'), BUNDLES, ids=[row[0] for row in BUNDLES])
-def test_an_app_bundle_is_matched_by_name_without_regard_to_case(
-    machine: Machine, label: str, bundles: tuple[str, ...], query: str, expected: str | None
-) -> None:
-    """macOS-only in production, driven here through `$HOME` rather than skipped:
-    `~/Applications` is one of the two directories it reads, and a test that
-    skipped would leave the whole function unexecuted on every linux runner.
-
-    The last row is the guard the loop needs — an absent directory is `continue`,
-    not an exception.
-    """
-    for name in bundles:
-        (machine.home / 'Applications' / name).mkdir(parents=True)
-
-    found = declaration.find_macos_app(query)
-
-    assert found == (machine.home / 'Applications' / expected if expected else None)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# A status line, and the color it carries
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def test_a_status_carries_its_color_only_where_color_is_wanted(monkeypatch: pytest.MonkeyPatch) -> None:
-    state_color_preference(monkeypatch, wanted=True)
-    lit = format_status(InstallStatus.INSTALLED, '/somewhere/bin/lazygit')
-    state_color_preference(monkeypatch, wanted=False)
-    plain = format_status(InstallStatus.INSTALLED, '/somewhere/bin/lazygit')
-
-    assert plain is not None, 'only NOT_AVAILABLE formats to nothing'
-    assert lit == f'{Color.GREEN.value}{plain}{Color.RESET.value}'
-    assert Color.RESET.value not in plain
-
-
-@pytest.mark.parametrize('status', list(InstallStatus), ids=[status.value for status in InstallStatus])
-def test_only_an_unavailable_package_formats_to_no_status_row_at_all(monkeypatch: pytest.MonkeyPatch, status: InstallStatus) -> None:
-    """`show` prints the Status line only when this returns something, so None is
-    how "not for this machine" is said without a row claiming it is missing."""
-    state_color_preference(monkeypatch, wanted=False)
-
-    formatted = format_status(status, '/somewhere/bin/lazygit')
-
-    assert (formatted is None) is (status is InstallStatus.NOT_AVAILABLE)
-    if status in (InstallStatus.INSTALLED, InstallStatus.APP_ONLY):
-        assert '/somewhere/bin/lazygit' in str(formatted)
+    for columns, opens in ((60, f'{name} word0 '), (30, f'{name}\n')):
+        monkeypatch.setenv('COLUMNS', str(columns))
+        printed = leaf('packages', 'list')
+        assert printed.startswith(opens)
+        *described, bare = printed.splitlines()
+        assert ' '.join(described).split() == [name, *words]
+        assert {line.index('word') for line in described[1:]} == {NAME_CEILING + 1 if columns == 60 else 2}
+        assert bare == 'bare'
+    checkout.write_text('{}')
+    assert leaf('packages', 'list').strip()

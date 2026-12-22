@@ -57,6 +57,8 @@ def repo(tmp_path: Path) -> Path:
         'install/manifests/work-box.yml': MANIFEST,
         f'{local_overlay.TRUST_VARIANT}/.config/dotfiles/config.toml': BOX_CONFIG,
         'install/flags.yml': yaml.safe_dump(FLAGS),
+        'install/packages.yml': '{}',
+        'install/tool-sets/interactive-shell.yml': '{}',
     }
     for relative, text in files.items():
         (repo / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -76,13 +78,17 @@ def test_the_printed_step_writes_the_profile_and_the_box_s_own_overlay(repo: Pat
     monkeypatch.setenv('HOME', str(home))
     monkeypatch.setenv('XDG_CONFIG_HOME', str(home / '.config'))
     monkeypatch.setenv('XDG_STATE_HOME', str(home / '.local/state'))
-    monkeypatch.setattr(paths, 'clone', lambda: repo)
+    monkeypatch.setenv('DOTFILES_DIR', str(repo))
     runner = CliRunner()
 
     refused = runner.invoke(app, ['plan'])
     assert refused.exit_code == ExitCode.USAGE, refused.output
     printed = re.search(r'(git -C \S+ show \S+) \| (dotfiles profile init [^.]+)\.', ' '.join(refused.output.split()))
     assert printed is not None, refused.output
+
+    from_the_wrong_commit = runner.invoke(app, [*shlex.split(printed.group(2))[1:-1], 'HEAD'], input=MANIFEST)
+    assert from_the_wrong_commit.exit_code == ExitCode.USAGE, from_the_wrong_commit.output
+    assert not local_overlay.default_path().exists()
 
     manifest = subprocess.run(shlex.split(printed.group(1)), check=True, capture_output=True, text=True).stdout
     written = runner.invoke(app, shlex.split(printed.group(2))[1:], input=manifest)

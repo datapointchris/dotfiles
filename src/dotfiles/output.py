@@ -66,12 +66,6 @@ class Phrase(StrEnum):
     typed count is: true when it is written, and out of step with its siblings the
     moment one of them is reworded, with nothing that runs to say so.
 
-    **An enum rather than a wall of constants, because the membership is then the
-    set.** `list(Phrase)` is what `tests/cli/test_conformance.py` walks, so a
-    member added here is inside every guard without a second declaration. A
-    tuple gathering those constants for the guard to walk is a second copy of the
-    set, and a phrase left out of it narrows the guard in silence.
-
     **Most of these wordings are killed by no test, and that is the intended
     state.** `task test:mutation:diff` classifies a member's value as `logic`, so
     each one is planted and most survive. Asserting on rendered output is exactly

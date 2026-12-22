@@ -31,46 +31,9 @@ def masks_read_afresh() -> Iterator[None]:
     redaction.secret_masks.cache_clear()
 
 
-@pytest.fixture
-def named_shapes() -> dict:
-    """The shapes file this machine names, read the way `secret_masks` reads it."""
-    found = settings.resolve(redaction.SECRET_SHAPES_FILE, settings.read_config())
-    if not found or not Path(found.expanded).is_file():
-        pytest.skip('this machine names no secret-shapes.json')
-    return json.loads(Path(found.expanded).read_text())
-
-
 @pytest.mark.parametrize('prefix, body', SHAPES)
 def test_a_token_shape_is_scrubbed(prefix: str, body: str) -> None:
-    secret = prefix + body
-    assert secret not in redaction.redacted(f'the answer is {secret} today')
-    assert '[redacted]' in redaction.redacted(secret)
-
-
-def test_with_no_shapes_file_named_the_compiled_rows_mask_and_keep_their_groups(no_ambient_answer: Path) -> None:
-    url = 'https://deploy:' + 'EXAMPLE-password' + '@git.example.com/repo.git'
-    assert redaction.redacted(url) == 'https://deploy:[redacted]@git.example.com/repo.git'
-
-
-def test_a_named_shapes_file_is_what_masks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    row = {'id': 'widget', 'regex': r'(serial=)\d+', 'keep_before': [1], 'keep_after': [], 'example': '', 'near_miss': ''}
-    shapes = tmp_path / 'secret-shapes.json'
-    shapes.write_text(json.dumps({'purpose': '', 'mask': '<gone>', 'shapes': [row]}))
-    monkeypatch.setenv('DOTFILES_SECRET_SHAPES_JSON', str(shapes))
-    assert redaction.redacted('serial=12345') == 'serial=<gone>'
-
-
-def test_every_row_of_the_named_shapes_file_is_compiled_in(named_shapes: dict) -> None:
-    """A machine with no file masks with the compiled rows, so a row added to the file and missing here leaks there."""
-    assert named_shapes['mask'] == redaction.SECRET_MASK
-    assert redaction.shapes_in(named_shapes) == redaction.SECRET_SHAPES
-
-
-def test_every_example_in_the_named_shapes_file_is_masked(named_shapes: dict) -> None:
-    for row in named_shapes['shapes']:
-        masked = redaction.redacted(row['example'])
-        assert named_shapes['mask'] in masked, row['id']
-        assert masked != row['example'], row['id']
+    assert redaction.redacted(f'the answer is {prefix}{body} today') == f'the answer is {redaction.SECRET_MASK} today'
 
 
 def test_ordinary_output_is_untouched() -> None:
@@ -80,8 +43,37 @@ def test_ordinary_output_is_untouched() -> None:
         assert redaction.redacted(answer) == answer
 
 
-def test_a_command_asked_for_a_credential_is_recognized() -> None:
-    assert redaction.yields_credential(['gh', 'auth', 'token'])
-    assert redaction.yields_credential(['bbkt', 'config', 'path', 'token'])
-    assert not redaction.yields_credential(['gh', 'auth', 'status'])
-    assert not redaction.yields_credential(['go', 'version'])
+@pytest.mark.parametrize(
+    ('named', 'masked'),
+    [
+        pytest.param(None, 'serial=12345 https://deploy:{mask}@git.example.com', id='no file named'),
+        pytest.param('{"mask": ', 'serial=12345 https://deploy:{mask}@git.example.com', id='a file that will not parse'),
+        pytest.param(
+            json.dumps({'mask': '<gone>', 'shapes': [{'id': 'widget', 'regex': r'(serial=)\d+', 'keep_before': [1], 'keep_after': []}]}),
+            'serial=<gone> https://deploy:EXAMPLE-password@git.example.com',
+            id='a file of its own rows',
+        ),
+    ],
+)
+def test_the_shapes_file_a_machine_names_masks_in_place_of_the_compiled_rows(
+    named: str | None, masked: str, tmp_path: Path, no_ambient_answer: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if named is not None:
+        shapes = tmp_path / 'secret-shapes.json'
+        shapes.write_text(named)
+        monkeypatch.setenv('DOTFILES_SECRET_SHAPES_JSON', str(shapes))
+
+    said = redaction.redacted('serial=12345 https://deploy:' + 'EXAMPLE-password' + '@git.example.com')
+
+    assert said == masked.format(mask=redaction.SECRET_MASK)
+
+
+def test_every_row_of_the_named_shapes_file_is_compiled_in() -> None:
+    """A machine with no file masks with the compiled rows, so a row added to the file and missing here leaks there."""
+    found = settings.resolve(redaction.SECRET_SHAPES_FILE, settings.read_config())
+    if not found or not Path(found.expanded).is_file():
+        pytest.skip('this machine names no secret-shapes.json')
+    named = json.loads(Path(found.expanded).read_text())
+
+    assert named['mask'] == redaction.SECRET_MASK
+    assert redaction.shapes_in(named) == redaction.SECRET_SHAPES

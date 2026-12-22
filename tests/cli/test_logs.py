@@ -1,200 +1,105 @@
-"""Reading a run's debug stream, including the run that has not finished.
+"""Reading a run's debug stream back, and asking which runs left one.
 
-The property worth pinning is the one `report` cannot have: a stream is opened at
-the start of a run and its record is written at the end, so for the whole
-duration of the run the stream exists and the record does not. Every discovery
-path here goes through the `.jsonl` files for that reason, and a reader routed
-through the records would find the live run last rather than first.
-
-The other half is a directory copied from another box. Another machine's stream can
-sit in the same directory, so "the newest file" and "the newest run on this box"
-are different questions and only the second one is ever being asked.
+`tests/cli/test_logs_follow.py` holds a stream that is still being written.
 """
 
 from __future__ import annotations
 
 import json
-import logging as stdlib_logging
+import os
 from pathlib import Path
 
 import pytest
-import structlog
-from runlogs import MACHINE
 from runlogs import ran
 from runlogs import stream
 from typer.testing import CliRunner
 
-from dotfiles import logging as dotfiles_logging
-from dotfiles import runs
-from dotfiles.commands import logs
 from dotfiles.main import app
 
 runner = CliRunner()
 
 
-def test_a_run_in_progress_is_found_before_it_has_a_record(runs_dir: Path) -> None:
-    """The whole reason this does not go through `runs.list_runs`.
-
-    A run opens its stream first and writes its record last, so the run a
-    follower exists to show is precisely the one with no `.json` beside it.
-    Discovery routed through the records would rank it nowhere.
-    """
-    stream(runs_dir, '20260815T100000Z', ran('git status'))
-    live = stream(runs_dir, '20260815T110000Z', ran('go install'))
-    (runs_dir / '20260815T100000Z-archlinux-check.json').write_text('{}')
-
-    assert runs.latest_event_log() == live
-    assert runs.list_runs() == [runs_dir / '20260815T100000Z-archlinux-check.json']
+@pytest.fixture
+def three_runs(runs_dir: Path) -> dict[str, Path]:
+    """The newest one opened its log and wrote nothing, and the oldest one's file was written last."""
+    recorded = {
+        'silent': stream(runs_dir, '20260815T120000Z'),
+        'newer': stream(runs_dir, '20260815T110000Z', ran('go install', run_id='444455556666')),
+        'older': stream(runs_dir, '20260815T100000Z', ran('git status', run_id='111122223333')),
+    }
+    for written_at, path in enumerate(recorded.values()):
+        os.utime(path, (written_at, written_at))
+    return recorded
 
 
-def test_a_run_id_resolves_as_well_as_a_filename_prefix(runs_dir: Path) -> None:
-    """The two identifiers a reader holds come from different places: `report`
-    prints the run id, and the directory shows the stem."""
-    stream(runs_dir, '20260815T100000Z', ran('git status', run_id='111122223333'))
-    wanted = stream(runs_dir, '20260815T110000Z', ran('go install', run_id='444455556666'))
-
-    assert logs.resolve('4444') == wanted
-    assert logs.resolve('20260815T11') == wanted
-
-
-def test_an_ambiguous_identifier_is_refused_rather_than_guessed(runs_dir: Path) -> None:
-    stream(runs_dir, '20260815T100000Z', ran('git status'))
-    stream(runs_dir, '20260815T110000Z', ran('go install'))
-
-    result = runner.invoke(app, ['logs', 'show', '202608'])
-    assert result.exit_code == 2
-    assert 'matches 2 runs' in result.output
-
-
-def test_the_json_stream_is_passed_through_one_object_per_line(runs_dir: Path) -> None:
-    """`--json` is what feeds lnav and jq, so every line has to parse back into
-    exactly the object that was written — and be on a line of its own.
-
-    Two entries rather than one, because that is what the property needs to be
-    visible at all. Written first with `output.emit_text`, which ends every write
-    with `''` because its job is a file's bytes, this emitted the whole stream as
-    one unparseable line — and a single-entry version of this test passed.
-    """
-    first = ran('go install github.com/x/y@latest', returncode=0, seconds=5.8)
-    second = ran('git status', returncode=1)
-    stream(runs_dir, '20260815T100000Z', first, second)
-
-    result = runner.invoke(app, ['logs', 'show', '--json'])
-    assert result.exit_code == 0
-    assert [json.loads(line) for line in result.output.splitlines() if line.strip()] == [first, second]
-
-
-def test_a_half_written_line_is_shown_rather_than_dropped(runs_dir: Path) -> None:
-    """A follower reads a file a live process is still writing, so the last line
-    is routinely truncated. Skipping it hides the newest thing that happened,
-    which is the one thing the reader is watching for."""
-    path = runs_dir / f'20260815T100000Z-{MACHINE}-check.jsonl'
-    path.write_text(json.dumps(ran('git status')) + '\n{"argv": ["go", "inst')
-
-    result = runner.invoke(app, ['logs', 'show'])
-    assert result.exit_code == 0
-    assert 'go", "inst' in result.output
-
-
-def test_a_seconds_field_is_not_rendered_twice(runs_dir: Path) -> None:
-    """`measured` carries `seconds` as an ordinary field, and the trailer formats
-    it too — so the fallback that spells unknown fields `key=value` printed it a
-    second time on every resource row."""
-    stream(
-        runs_dir,
-        '20260815T100000Z',
-        {
-            'event': 'measured',
-            'logger': 'engine',
-            'resource': 'packages',
-            'seconds': 0.369,
-            'changes': 5,
-            'timestamp': '2026-08-15T19:14:29.550416Z',
-        },
-    )
-
-    result = runner.invoke(app, ['logs', 'show'])
-    assert 'changes=5' in result.output
-    assert 'seconds=0.369' not in result.output
-
-
-def test_a_newer_run_is_chosen_by_name_rather_than_mtime(runs_dir: Path) -> None:
-    """`Identity.stem` leads with a UTC timestamp precisely so the directory
-    sorts chronologically as text. Comparing mtimes would instead follow
-    whichever file was written last. That is not the name order, because a copy
-    arriving from another machine is written when it arrives."""
-    current = stream(runs_dir, '20260815T100000Z', ran('git status'))
-    later = stream(runs_dir, '20260815T110000Z', ran('go install'))
-    later.touch()
-    current.touch()
-
-    assert logs.newer_than(current) == later
-    assert logs.newer_than(later) is None
-
-
-def test_a_command_line_carrying_brackets_survives_rendering(runs_dir: Path) -> None:
-    """Rich reads `[...]` as a style tag, which is the defect `report._render`
-    carries a comment about. Every row here renders arbitrary command lines and
-    file paths, so it reaches this on any run that names an array or a version."""
-    stream(runs_dir, '20260815T100000Z', ran('eza -1 [abc] --color'))
-
-    result = runner.invoke(app, ['logs', 'show'])
-    assert '[abc]' in result.output
-
-
-def test_nothing_recorded_is_an_issue_rather_than_an_empty_answer(runs_dir: Path) -> None:
-    result = runner.invoke(app, ['logs', 'show'])
-    assert result.exit_code == 3
-
-
-LIMITS: tuple[tuple[list[str], int], ...] = (([], 2), (['--limit', '1'], 1), (['--limit', '0'], 0), (['--limit', '9'], 2))
-
-
-@pytest.mark.parametrize(('extra', 'kept'), LIMITS, ids=['unbounded', 'bounded', 'nothing-asked-for', 'more-than-there-is'])
-def test_a_limit_of_zero_is_a_request_for_nothing_and_not_a_request_for_everything(runs_dir: Path, extra: list[str], kept: int) -> None:
-    """`lines[-limit:] if limit else lines` reads zero as unset and prints the file.
-
-    Every row is here because the falsy test passes three of them: unbounded and
-    bounded are what it was written for, and asking for more lines than the run
-    holds is the harmless end of the same slice. Zero is the one that inverts, and
-    it is the value a caller computing its own bound arrives at.
-    """
-    stream(runs_dir, '20260815T100000Z', ran('git status'), ran('go install'))
+@pytest.mark.parametrize(
+    ('extra', 'first'), [([], 0), (['--limit', '1'], 1), (['--limit', '0'], 2), (['--limit', '9'], 0)], ids=['all', 'one', 'none', 'more']
+)
+def test_a_stream_is_passed_through_one_object_a_line_from_its_newest_end(runs_dir: Path, extra: list[str], first: int) -> None:
+    """The long argument is there because a console would wrap it, and a wrapped line parses as nothing."""
+    entries = [ran('go install github.com/x/' + 'y' * 90, returncode=0, seconds=5.8), ran('git status', returncode=1)]
+    stream(runs_dir, '20260815T100000Z', *entries)
 
     result = runner.invoke(app, ['logs', 'show', '--json', *extra])
 
     assert result.exit_code == 0
-    assert len([line for line in result.stdout.splitlines() if line.strip()]) == kept
+    assert [json.loads(line) for line in result.stdout.splitlines()] == entries[first:]
 
 
-# The binding that makes a stream answerable about which resource spent the time
+def test_a_rendered_line_keeps_what_the_entry_said_and_a_half_written_one_is_shown(runs_dir: Path) -> None:
+    """Rich reads `[abc]` as a style, and a live run's last line is routinely cut short."""
+    entries = (
+        ran('eza -1 [abc] --color', returncode=7, seconds=1.25),
+        {'event': 'measured', 'logger': 'engine', 'resource': 'packages', 'seconds': 0.369, 'changes': 5},
+    )
+    path = stream(runs_dir, '20260815T100000Z', *entries)
+    with path.open('a') as handle:
+        handle.write('{"argv": ["go", "inst')
+
+    result = runner.invoke(app, ['logs', 'show'])
+
+    assert result.exit_code == 0
+    command, measured, cut_short = result.stdout.splitlines()
+    assert 'eza -1 [abc] --color' in command
+    assert '1.250' in command
+    assert command.split()[-1] == '7'
+    assert 'changes=5' in measured
+    assert measured.count('0.369') == 1
+    assert cut_short == '{"argv": ["go", "inst'
 
 
-@pytest.fixture
-def restore_logging():
-    handlers = list(stdlib_logging.root.handlers)
-    level = stdlib_logging.root.level
-    yield
-    dotfiles_logging.clear_run()
-    structlog.reset_defaults()
-    stdlib_logging.root.handlers = handlers
-    stdlib_logging.root.setLevel(level)
+@pytest.mark.parametrize(('extra', 'kept'), [([], 3), (['--limit', '2'], 2), (['--limit', '0'], 0)], ids=['every-run', 'two', 'none'])
+def test_a_listing_is_newest_first_by_name_and_carries_both_of_a_runs_identifiers(
+    three_runs: dict[str, Path], extra: list[str], kept: int
+) -> None:
+    ids = {'silent': '', 'newer': '444455556666', 'older': '111122223333'}
+    wanted = [{'stem': path.stem, 'run_id': ids[key], 'bytes': path.stat().st_size, 'path': str(path)} for key, path in three_runs.items()]
+
+    listed = runner.invoke(app, ['logs', 'list', '--json', *extra])
+    rendered = runner.invoke(app, ['logs', 'list', *extra])
+
+    assert (listed.exit_code, rendered.exit_code) == (0, 0)
+    assert json.loads(listed.stdout) == wanted[:kept]
+    assert [line.split()[1] for line in rendered.stdout.splitlines()] == [row['stem'] for row in wanted[:kept]]
 
 
-def test_an_event_inside_the_block_carries_the_resource_and_gives_it_back(tmp_path: Path, restore_logging: None) -> None:
-    """`processes` is below the walk and cannot name the resource it is serving, so
-    contextvars are what carry the answer across that gap. The taking-back half
-    matters as much: a field that leaked would attribute the checkout probe, which
-    runs outside the walk entirely, to whichever resource happened to run last.
-    """
-    event_log = tmp_path / 'run.jsonl'
-    dotfiles_logging.configure(event_log=event_log)
-    log = dotfiles_logging.get_logger('processes')
+@pytest.mark.parametrize(
+    ('identifier', 'expected', 'code'),
+    [(None, 'silent', 0), ('20260815T10', 'older', 0), ('4444', 'newer', 0), ('nosuchrun', '', 2), ('202608', '', 2)],
+    ids=['newest', 'by-stem', 'by-run-id', 'no-match', 'ambiguous'],
+)
+def test_the_path_verb_answers_with_one_bare_path_on_stdout(
+    three_runs: dict[str, Path], identifier: str | None, expected: str, code: int
+) -> None:
+    result = runner.invoke(app, ['logs', 'path', *([] if identifier is None else [identifier])])
 
-    with dotfiles_logging.bound(resource='packages'):
-        log.debug('ran', argv=['go', 'install'])
-    log.debug('ran', argv=['git', 'rev-parse'])
+    assert result.exit_code == code
+    assert result.stdout.strip() == (str(three_runs[expected]) if expected else '')
 
-    recorded = [json.loads(line) for line in event_log.read_text().splitlines()]
-    assert recorded[0]['resource'] == 'packages'
-    assert 'resource' not in recorded[1]
+
+@pytest.mark.parametrize('verb', ['list', 'path', 'show'])
+def test_a_box_that_has_recorded_nothing_exits_three_with_nothing_on_stdout(runs_dir: Path, verb: str) -> None:
+    result = runner.invoke(app, ['logs', verb])
+
+    assert result.exit_code == 3
+    assert result.stdout == ''

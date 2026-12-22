@@ -1,18 +1,10 @@
-"""Self-update: where the checkout thinks it is, and what a pull invalidates.
+"""Self-update: where the clone stands, what a pull invalidates, and what an index serves.
 
-Nothing here stubs git. Each test builds a real repository and a real clone of it
-under `tmp_path`, and hands the path to `checkout.read` — the seam that function
-already has.
-
-The command itself is exercised through `DOTFILES_DIR`, which is the documented
-way to point the whole package at another tree. `UV_TOOL_DIR` points at an empty
-directory, so no case reads the receipt of the engine this box runs. It runs in a
-subprocess, on a copy of the package stamped with the commit its engine was built
-from, because the suite's own editable install names none, and an engine that
-names no commit is always reinstalled. `dotfiles` and `uv` are shadowed by spies
-in every case, because both repairs write to the machine running the suite. Each
-clone starts with a repair recorded at the commit it was cloned at: a checkout
-with none relinks.
+Each clone is a real clone of a real repository under `tmp_path`, and `$DOTFILES_DIR`
+names it. `update` runs in a child, on a copy of the package stamped with the commit its
+engine was built from. The suite's own editable install names no commit, and an engine
+that names none is always reinstalled. `dotfiles` and `uv` are spies in every case,
+because both repairs write to the machine running the suite.
 """
 
 from __future__ import annotations
@@ -26,25 +18,25 @@ import sys
 from pathlib import Path
 
 import pytest
-import typer
+from fake_upstreams import FakeUpstreams
 from matrix.harness import unwrapped
-from spies import executable
 from spies import install_spy
 from spies import recorded
+from typer.testing import CliRunner
 
 import dotfiles
 from dotfiles import checkout
 from dotfiles import installed_engine
 from dotfiles import paths
-from dotfiles import python_index
 from dotfiles.commands import manage
-from dotfiles.processes import Completed
-from dotfiles.providers import Kind
-from dotfiles.providers import Result
-from dotfiles.providers import uvtool
+from dotfiles.main import app
 from dotfiles.vocabulary import ExitCode
 
 NOW = dt.datetime(2026, 8, 8, 12, 0, tzinfo=dt.UTC)
+
+LOCKED = 'typer==0.20.0\nhelper @ git+https://example.invalid/helper@abc123\n'
+
+RELINK = ['symlinks', 'apply']
 
 
 def git(repo: Path, *args: str) -> str:
@@ -57,11 +49,16 @@ def git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def commit(repo: Path, name: str, text: str) -> None:
-    (repo / name).parent.mkdir(parents=True, exist_ok=True)
-    (repo / name).write_text(text)
-    git(repo, 'add', name)
-    git(repo, 'commit', '-m', f'add {name}')
+def head(repo: Path) -> str:
+    return git(repo, 'rev-parse', 'HEAD')
+
+
+def commit(repo: Path, *names: str) -> None:
+    for name in names:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text('version = 1\n')
+    git(repo, 'add', *names)
+    git(repo, 'commit', '-m', f'add {names[0]}')
 
 
 @pytest.fixture
@@ -70,110 +67,99 @@ def remote(tmp_path: Path) -> Path:
     origin = tmp_path / 'origin'
     origin.mkdir()
     git(origin, 'init', '--quiet', '--initial-branch=main')
-    (origin / 'src' / 'dotfiles').mkdir(parents=True)
-    (origin / 'src' / 'dotfiles' / '__init__.py').write_text('')
-    git(origin, 'add', 'src')
-    commit(origin, str(paths.REPO_MARKER), 'first\n')
+    commit(origin, 'src/dotfiles/__init__.py', str(paths.REPO_MARKER))
     return origin
 
 
 @pytest.fixture
 def clone(tmp_path: Path, remote: Path) -> Path:
-    """A checkout of it, tracking `origin/main` and nothing fetched since."""
+    """A checkout of it, whose last update repaired the commit it was cloned at."""
     working = tmp_path / 'clone'
     subprocess.run(['git', 'clone', '--quiet', str(remote), str(working)], check=True)
-    repair_record(working).write_text(json.dumps({'checkout': str(working.resolve()), 'commit': git(working, 'rev-parse', 'HEAD')}))
+    record(working).parent.mkdir(parents=True)
+    record(working).write_text(json.dumps(repaired_at_head(working)))
     return working
 
 
-def repair_record(repo: Path) -> Path:
-    """Where `update` keeps the commit it last repaired `repo` at, under the state home `run_update` gives it."""
-    record = repo.parent / 'state' / 'dotfiles' / paths.repaired_file().name
-    record.parent.mkdir(parents=True, exist_ok=True)
-    return record
+def record(repo: Path) -> Path:
+    """Where `update` keeps the commit it last repaired `repo` at, under the state home `update` gives it."""
+    return repo.parent / 'state' / 'dotfiles' / paths.repaired_file().name
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Reading the position
-# ─────────────────────────────────────────────────────────────────────────────
+def repaired_at_head(repo: Path) -> dict[str, str]:
+    return {'checkout': str(repo.resolve()), 'commit': head(repo)}
 
 
-def test_a_fresh_clone_reports_that_nothing_has_fetched(clone: Path) -> None:
-    """`git clone` writes no FETCH_HEAD, so there is no measurement to date.
+@pytest.fixture(autouse=True)
+def repairs(fake_bin: Path, tmp_path: Path) -> Path:
+    """`dotfiles` and `uv` shadowed by recording spies, and the file they write to.
 
-    Reported rather than smoothed into "up to date", and asked to fetch: this is
-    the case where a converged-looking answer means nobody has asked.
+    Autouse, because a case that forgot it would run the real reinstall. The guard on
+    installing commands patches this process alone, and `update` runs in a child.
     """
-    position = checkout.read(clone)
-    assert position is not None
-    assert position.fetched is None
-    assert position.describe(NOW) == ('level with origin/main (nothing has fetched since the clone) — run: dotfiles update')
+    calls = tmp_path / 'repairs'
+    install_spy(fake_bin, calls, name='dotfiles')
+    install_spy(fake_bin, calls, name='uv')
+    return calls
 
 
-def test_a_clone_behind_its_upstream_counts_what_it_is_missing(clone: Path, remote: Path) -> None:
-    commit(remote, 'second.md', 'second\n')
-    commit(remote, 'third.md', 'third\n')
+@pytest.fixture(scope='module')
+def engine(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A copy of this package for each case to stamp, so the children share one set of compiled modules."""
+    copied = tmp_path_factory.mktemp('engine')
+    shutil.copytree(
+        Path(dotfiles.__file__).parent,
+        copied / 'dotfiles',
+        ignore=shutil.ignore_patterns('__pycache__', '_typing_probe_*', installed_engine.STAMP),
+    )
+    return copied
+
+
+def update(engine: Path, repo: Path, *args: str, built_from: str = '') -> subprocess.CompletedProcess[str]:
+    """`dotfiles update` on the clone `repo`, by an engine built from the commit `built_from`, or from none."""
+    stamp = engine / 'dotfiles' / installed_engine.STAMP
+    stamp.write_text(f'{built_from}\n')
+    if not built_from:
+        stamp.unlink()
+    env = {
+        **os.environ,
+        'DOTFILES_DIR': str(repo),
+        'XDG_STATE_HOME': str(repo.parent / 'state'),
+        'PYTHONPATH': str(engine),
+        'PYTHONDONTWRITEBYTECODE': '',
+    }
+    return subprocess.run([sys.executable, '-m', 'dotfiles.main', 'update', *args], check=False, capture_output=True, text=True, env=env)
+
+
+def test_a_clones_position_is_read_from_its_own_git_directory(clone: Path, remote: Path) -> None:
+    """The age dates the last fetch, even one that brought nothing. A detached HEAD has no position to give."""
+
+    def stands() -> tuple[str, int, int]:
+        position = checkout.read(clone)
+        assert position is not None
+        return position.upstream, position.ahead, position.behind
+
+    never = checkout.read(clone)
+    assert never == checkout.Position('origin/main', 0, 0, None)
+    assert never.describe(NOW) == 'level with origin/main (nothing has fetched since the clone) — run: dotfiles update'
+
+    commit(remote, 'second.md')
+    commit(remote, 'third.md')
     git(clone, 'fetch', '--quiet')
+    assert stands() == ('origin/main', 0, 2)
+    commit(clone, 'mine.md')
+    assert stands() == ('origin/main', 1, 2)
 
-    position = checkout.read(clone)
-    assert position is not None
-    assert (position.ahead, position.behind) == (0, 2)
-    assert position.upstream == 'origin/main'
-    assert 'dotfiles update' in position.describe(NOW)
-
-
-def test_a_local_commit_reads_as_ahead_rather_than_as_drift(clone: Path) -> None:
-    """An unpushed commit is the normal state of a machine being worked on."""
-    commit(clone, 'local.md', 'local\n')
-
-    position = checkout.read(clone)
-    assert position is not None
-    assert (position.ahead, position.behind) == (1, 0)
-    assert 'unpushed' in position.describe(NOW)
-
-
-def test_a_diverged_checkout_reports_both_sides(clone: Path, remote: Path) -> None:
-    """Counted from the merge base, so neither side hides the other."""
-    commit(remote, 'theirs.md', 'theirs\n')
-    commit(clone, 'mine.md', 'mine\n')
-    git(clone, 'fetch', '--quiet')
-
-    position = checkout.read(clone)
-    assert position is not None
-    assert (position.ahead, position.behind) == (1, 1)
-    described = position.describe(NOW)
-    assert 'ahead' in described and 'behind' in described
-
-
-def test_a_detached_head_has_no_position_and_says_nothing(clone: Path) -> None:
-    """Mid-bisect is somewhere someone meant to be, not a fault to report."""
-    git(clone, 'checkout', '--quiet', '--detach', 'HEAD')
-    assert checkout.read(clone) is None
-
-
-def test_the_age_dates_the_last_look_not_the_last_change(clone: Path) -> None:
-    """A fetch that brings nothing still counts as having asked.
-
-    This is why the remote-tracking refs are not the measurement: they move only
-    when something new arrives, so a machine that fetches hourly and is up to
-    date would read as never having checked.
-    """
-    git(clone, 'fetch', '--quiet')
-    marker = clone / '.git' / 'FETCH_HEAD'
-    os.utime(marker, (0, 0))
-
+    os.utime(clone / '.git' / 'FETCH_HEAD', (0, 0))
     stale = checkout.read(clone)
     git(clone, 'fetch', '--quiet')
     fresh = checkout.read(clone)
+    assert stale is not None and stale.fetched == dt.datetime.fromtimestamp(0, dt.UTC)
+    assert fresh is not None and fresh.fetched is not None and fresh.fetched > stale.fetched
 
-    assert stale is not None and fresh is not None
-    assert stale.fetched is not None and fresh.fetched is not None
-    assert fresh.fetched > stale.fetched
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# What the line says
-# ─────────────────────────────────────────────────────────────────────────────
+    git(clone, 'checkout', '--quiet', '--detach', 'HEAD')
+    assert checkout.read(clone) is None
+    assert checkout.stray_branch(clone) is None
 
 
 @pytest.mark.parametrize(
@@ -183,427 +169,284 @@ def test_the_age_dates_the_last_look_not_the_last_change(clone: Path) -> None:
         (0, 1, 5, '1 commit behind origin/main (fetched 5 minutes ago) — run: dotfiles update'),
         (0, 3, 90, '3 commits behind origin/main (fetched 1 hour ago) — run: dotfiles update'),
         (2, 0, 60, '2 commits ahead of origin/main, unpushed (fetched 1 hour ago)'),
-        (
-            2,
-            0,
-            60 * 24 * 3,
-            '2 commits ahead of origin/main, unpushed (fetched 3 days ago) — run: dotfiles update',
-        ),
+        (2, 0, 60 * 24 * 3, '2 commits ahead of origin/main, unpushed (fetched 3 days ago) — run: dotfiles update'),
         (1, 1, 60, '1 commit ahead of and 1 commit behind origin/main (fetched 1 hour ago) — run: dotfiles update'),
     ],
 )
 def test_the_line_names_the_counts_and_its_own_age(ahead: int, behind: int, minutes: int, expected: str) -> None:
-    """Singular and plural both, because "1 commits behind" is what makes a
-    generated line read as generated and stop being trusted.
-
-    The two unpushed rows differ only in the age of the reading. Ahead-and-not-
-    behind is a claim about where the upstream was when someone last looked, so
-    at three days it asks for a fetch and at one hour it does not.
-    """
+    """The two unpushed rows differ only in the age of the reading, and a reading three days old asks for a fetch."""
     fetched = NOW - dt.timedelta(minutes=minutes)
     assert checkout.Position('origin/main', ahead, behind, fetched).describe(NOW) == expected
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# What a pull invalidates
-# ─────────────────────────────────────────────────────────────────────────────
+def test_an_update_applies_only_what_changed_since_the_last_one(clone: Path, remote: Path, repairs: Path, engine: Path) -> None:
+    """Measured from the last repair rather than from this pull, because a commit also arrives by a pull made by hand."""
 
+    def updated() -> subprocess.CompletedProcess[str]:
+        ran = update(engine, clone, built_from=head(remote))
+        assert ran.returncode == ExitCode.CONVERGED, ran.stderr
+        assert json.loads(record(clone).read_text()) == {'checkout': str(clone.resolve()), 'commit': head(remote)}
+        return ran
 
-def test_the_deployed_prefixes_are_directories_this_repo_actually_has() -> None:
-    for prefix in manage.DEPLOYED_PREFIXES:
-        assert (paths.repo_root() / prefix).is_dir(), f'{prefix} no longer exists — a pull would never relink'
+    current = updated()
+    assert 'dotfiles is up to date' in current.stderr
+    assert 'deploying from branch' not in current.stderr
+    assert current.stdout == ''
 
-
-def engine_built_from(repo: Path, built_from: str) -> Path:
-    """A copy of this package stamped with `built_from`, as `uv tool install` leaves an engine built from that commit."""
-    engine = repo.parent / 'engine'
-    shutil.rmtree(engine, ignore_errors=True)
-    shutil.copytree(Path(dotfiles.__file__).parent, engine / 'dotfiles', ignore=shutil.ignore_patterns('__pycache__', '_typing_probe_*'))
-    (engine / 'dotfiles' / installed_engine.STAMP).write_text(f'{built_from}\n')
-    return engine
-
-
-def run_update(repo: Path, *args: str, built_from: str = '') -> subprocess.CompletedProcess[str]:
-    """The command in a subprocess, pointed at `repo` by `$DOTFILES_DIR`.
-
-    `built_from` names the commit the running engine was built from. Left empty, the
-    engine names none, as an editable install does.
-    """
-    scratch = repo.parent
-    env = {**os.environ, 'DOTFILES_DIR': str(repo), 'XDG_STATE_HOME': str(scratch / 'state'), 'UV_TOOL_DIR': str(scratch / 'uv-tools')}
-    if built_from:
-        env['PYTHONPATH'] = str(engine_built_from(repo, built_from))
-    return subprocess.run([sys.executable, '-m', 'dotfiles.main', 'update', *args], check=False, capture_output=True, text=True, env=env)
-
-
-def head(repo: Path) -> str:
-    return git(repo, 'rev-parse', 'HEAD')
-
-
-def test_update_pulls_and_names_what_came_in(clone: Path, remote: Path) -> None:
-    commit(remote, 'second.md', 'second\n')
-
-    result = run_update(clone, built_from=head(remote))
-
-    assert result.returncode == ExitCode.CONVERGED, result.stderr
-    assert 'add second.md' in result.stdout
-    assert (clone / 'second.md').exists()
-
-
-def test_update_on_a_current_checkout_says_so_and_pulls_nothing(clone: Path) -> None:
-    result = run_update(clone, built_from=head(clone))
-
-    assert result.returncode == ExitCode.CONVERGED, result.stderr
-    assert 'dotfiles is up to date' in result.stderr
-    assert result.stdout == ''
-
-
-def test_update_refuses_to_merge_a_diverged_checkout(clone: Path, remote: Path) -> None:
-    """`--ff-only` is what stops a self-update inventing a merge commit, and the
-    local work has to still be there afterwards — this never reaches for `reset`."""
-    commit(remote, 'theirs.md', 'theirs\n')
-    commit(clone, 'mine.md', 'mine\n')
-    head = git(clone, 'rev-parse', 'HEAD')
-
-    result = run_update(clone)
-
-    assert result.returncode != ExitCode.CONVERGED
-    assert 'pull refused' in result.stderr
-    assert git(clone, 'rev-parse', 'HEAD') == head
-    assert (clone / 'mine.md').exists()
-
-
-def test_update_check_reports_the_position_without_pulling(clone: Path, remote: Path) -> None:
-    """The explicit fetch: `check` reads the cache, this is how it gets refreshed."""
-    commit(remote, 'second.md', 'second\n')
-
-    result = run_update(clone, '--check')
-
-    assert result.returncode == ExitCode.DRIFT
-    assert '1 commit behind origin/main' in result.stdout
-    assert not (clone / 'second.md').exists()
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# The two repairs, which is the half of `update` that changes the machine
-#
-# Both shell out. A spy first on PATH is what lets them run — and `uv tool
-# install --reinstall` replaces the tool this suite may be running from, so the
-# assertion that the spy recorded the call is also the proof the real one did
-# not. `tests/conftest.py`'s `INSTALLING` guard cannot reach here: it patches
-# `subprocess` in this process, and the command under test is a child.
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-@pytest.fixture(autouse=True)
-def repairs(fake_bin: Path, tmp_path: Path) -> Path:
-    """`dotfiles` and `uv` shadowed by recording spies, and the file they write to.
-
-    Autouse, because a case that forgot it would run the real reinstall. A case
-    with a spy of its own writes it over this one.
-    """
-    record = tmp_path / 'repairs.jsonl'
-    install_spy(fake_bin, record, name='dotfiles')
-    install_spy(fake_bin, record, name='uv')
-    return record
-
-
-def deployed_commit(repo: Path, name: str = 'configs/common/.config/x.conf') -> None:
-    (repo / name).parent.mkdir(parents=True, exist_ok=True)
-    (repo / name).write_text('changed\n')
-    git(repo, 'add', name)
-    git(repo, 'commit', '-m', f'change {name}')
-
-
-def test_a_pull_touching_a_deployed_file_rebuilds_the_symlinks(clone: Path, remote: Path, repairs: Path) -> None:
-    """A moved file under `configs/` leaves the machine linked to a path that no
-    longer exists, and nothing else notices until the program that reads it fails."""
-    deployed_commit(remote)
-
-    result = run_update(clone, built_from=head(remote))
-
-    assert result.returncode == ExitCode.CONVERGED, result.stderr
-    assert recorded(repairs) == [['symlinks', 'apply']]
-
-
-def test_a_pull_touching_nothing_deployed_leaves_the_symlinks_alone(clone: Path, remote: Path, repairs: Path) -> None:
-    """The negative half, because a repair that always runs is indistinguishable
-    from one that runs when it should."""
-    commit(remote, 'notes.md', 'prose\n')
-
-    result = run_update(clone, built_from=head(remote))
-
-    assert result.returncode == ExitCode.CONVERGED, result.stderr
+    commit(remote, 'notes.md')
+    assert 'add notes.md' in updated().stdout
+    assert (clone / 'notes.md').exists()
     assert recorded(repairs) == []
 
-
-def test_a_pull_past_the_engine_s_commit_reinstalls_it_from_a_copy_of_the_new_one(clone: Path, remote: Path, repairs: Path) -> None:
-    """The engine is a copy rather than editable, so every commit it was not built
-    from needs a rebuild. It installs from a scratch clone of the commit, so an
-    uncommitted edit never reaches the engine. The relink follows, because the
-    new engine carries the base that `~` links from."""
-    built_from = head(clone)
-    commit(remote, 'notes.md', 'prose\n')
-
-    result = run_update(clone, built_from=built_from)
-
-    assert result.returncode == ExitCode.CONVERGED, result.stderr
-    install, relink = recorded(repairs)
-    assert install[:3] == ['tool', 'install', '--reinstall']
-    assert Path(install[-1]) != clone
-    assert relink == ['symlinks', 'apply']
-
-
-def test_an_engine_that_names_no_commit_is_reinstalled_as_a_copy(clone: Path, repairs: Path) -> None:
-    """An editable install names no commit, and this is how a box leaves one."""
-    result = run_update(clone)
-
-    assert result.returncode == ExitCode.CONVERGED, result.stderr
-    assert [call[:3] for call in recorded(repairs)] == [['tool', 'install', '--reinstall'], ['symlinks', 'apply']]
-
-
-def test_both_repairs_run_in_the_order_the_venv_rebuild_demands(clone: Path, remote: Path, repairs: Path) -> None:
-    """The relink runs the pulled source, which can import a dependency only the
-    rebuilt venv has. Relinked first, a pull adding one fails every first update."""
-    (remote / 'configs' / 'common' / '.config').mkdir(parents=True)
-    (remote / 'configs' / 'common' / '.config' / 'x.conf').write_text('changed\n')
-    (remote / 'uv.lock').write_text('version = 1\n')
-    git(remote, 'add', 'configs', 'uv.lock')
-    git(remote, 'commit', '-m', 'change both')
-
-    result = run_update(clone, built_from=head(clone))
-
-    assert result.returncode == ExitCode.CONVERGED, result.stderr
-    assert [call[0] for call in recorded(repairs)] == ['export', 'tool', 'symlinks']
-
-
-def test_a_failed_venv_rebuild_exits_issue_rather_than_reporting_success(clone: Path, remote: Path, fake_bin: Path, tmp_path: Path) -> None:
-    """`os._exit` skips every handler, so the code it carries is the only answer a
-    caller gets — and it is chosen from the reinstall rather than from the pull."""
-    record = tmp_path / 'failed.jsonl'
-    install_spy(fake_bin, record, name='uv', code=1)
-    commit(remote, 'notes.md', 'prose\n')
-
-    result = run_update(clone, built_from=head(clone))
-
-    assert result.returncode == ExitCode.ISSUE
-    assert [call[:3] for call in recorded(record)] == [['tool', 'install', '--reinstall']]
-
-
-LOCKING_UV = """#!{python}
-import json, pathlib, sys
-argv = sys.argv[1:]
-held = {{argv[at]: pathlib.Path(argv[at + 1]).read_text() for at in range(len(argv) - 1) if argv[at] in ('--constraints', '--overrides')}}
-pathlib.Path({record!r}).open("a").write(json.dumps({{'argv': argv, 'held': held}}) + "\\n")
-if argv[:1] == ['export']:
-    sys.stdout.write({exported!r})
-sys.exit({code} if argv[:1] == ['export'] else 0)
-"""
-"""uv, answering `export` with a lock's lines and recording what each install's files held.
-
-The files are read while uv runs, because `update` deletes them once it returns.
-"""
-
-
-def locking_uv(fake_bin: Path, record: Path, exported: str, *, export_exits: int = 0) -> None:
-    executable(fake_bin, 'uv', LOCKING_UV.format(python=sys.executable, record=str(record), exported=exported, code=export_exits))
-
-
-def test_a_rebuilt_venv_is_held_to_the_lock_the_pull_brought(clone: Path, remote: Path, fake_bin: Path, tmp_path: Path) -> None:
-    record = tmp_path / 'locked.jsonl'
-    locking_uv(fake_bin, record, 'typer==0.20.0\nhelper @ git+https://example.invalid/helper@abc123\n')
-    commit(remote, 'uv.lock', 'version = 1\n')
-
-    result = run_update(clone, built_from=head(clone))
-    export, install = (json.loads(line) for line in record.read_text().splitlines())
-
-    assert result.returncode == ExitCode.CONVERGED, result.stderr
-    assert export['argv'][0] == 'export'
-    assert install['argv'][:3] == ['tool', 'install', '--reinstall']
-    assert '--editable' not in install['argv']
-    assert install['held'] == {'--constraints': 'typer==0.20.0\n', '--overrides': 'helper @ git+https://example.invalid/helper@abc123\n'}
-
-
-def test_a_lock_uv_will_not_export_leaves_the_venv_alone(clone: Path, remote: Path, fake_bin: Path, tmp_path: Path) -> None:
-    """The venv already there is the one the previous lock built."""
-    record = tmp_path / 'refused.jsonl'
-    locking_uv(fake_bin, record, '', export_exits=2)
-    commit(remote, 'uv.lock', 'version = 99\n')
-
-    result = run_update(clone, built_from=head(clone))
-
-    assert result.returncode == ExitCode.ISSUE
-    assert [json.loads(line)['argv'][0] for line in record.read_text().splitlines()] == ['export']
-    assert 'was not rebuilt' in unwrapped(result.stderr)
-
-
-def test_a_commit_pulled_by_something_else_is_repaired_by_the_next_update(clone: Path, remote: Path, repairs: Path) -> None:
-    """A second job pulling the checkout first leaves this pull with nothing to bring."""
-    deployed_commit(remote)
+    commit(remote, 'configs/common/.config/x.conf', 'apps/common/tool', 'shell/common/x.sh', 'docs/x.md')
     git(clone, 'pull', '--quiet', '--ff-only')
+    pulled_by_hand = updated()
+    assert 'add configs/common/.config/x.conf' in pulled_by_hand.stdout
+    assert '3 config file(s) changed' in unwrapped(pulled_by_hand.stderr)
+    assert recorded(repairs) == [RELINK]
 
-    first = run_update(clone, built_from=head(clone))
-    second = run_update(clone, built_from=head(clone))
+    record(clone).unlink()
+    updated()
+    assert recorded(repairs) == [RELINK, RELINK]
 
-    assert first.returncode == ExitCode.CONVERGED, first.stderr
-    assert 'change configs/common/.config/x.conf' in first.stdout
-    assert recorded(repairs) == [['symlinks', 'apply']]
-    assert second.stdout == ''
+
+def test_a_record_that_names_no_commit_of_this_clone_reads_as_no_earlier_update(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A record that cannot be written costs the next update a repeat, so it is a warning."""
+    monkeypatch.setenv('XDG_STATE_HOME', str(clone.parent / 'state'))
+    here, at_head = clone.resolve(), head(clone)
+    assert manage.last_repaired(here) == at_head
+
+    for unusable in (
+        {'checkout': '/another/checkout', 'commit': at_head},
+        {'checkout': str(here), 'commit': '0' * 40},
+        {'checkout': str(here), 'commit': 7},
+        {'checkout': str(here)},
+        ['not', 'a', 'record'],
+    ):
+        record(clone).write_text(json.dumps(unusable))
+        assert manage.last_repaired(here) is None, unusable
+    record(clone).write_text('{')
+    assert manage.last_repaired(here) is None
+
+    record(clone).unlink()
+    record(clone).mkdir()
+    manage.record_repair(here, at_head)
+    assert 'could not record the repair' in unwrapped(capsys.readouterr().err)
+
+
+def test_an_engine_not_built_from_head_is_rebuilt_from_a_copy_held_to_its_lock_before_the_relink(
+    clone: Path, remote: Path, repairs: Path, engine: Path, fake_bin: Path
+) -> None:
+    """The relink runs the new engine, which can import a dependency only the rebuilt environment has.
+
+    The build reads a scratch clone, so an uncommitted edit never reaches the engine. The
+    spy copies the files each flag names, because `update` deletes them once uv returns.
+    """
+    held = repairs.with_name('held')
+    install_spy(
+        fake_bin,
+        repairs,
+        name='uv',
+        does=f"""
+        import json, pathlib
+        if argv[0] == 'export':
+            sys.stdout.write({LOCKED!r})
+        else:
+            pinned = {{flag: argv[argv.index(flag) + 1] for flag in ('--constraints', '--overrides')}}
+            read = {{flag: pathlib.Path(path).read_text() for flag, path in pinned.items()}}
+            stamp = pathlib.Path(argv[-1]) / 'src/dotfiles' / {installed_engine.STAMP!r}
+            pathlib.Path({str(held)!r}).write_text(json.dumps([read, stamp.read_text()]))
+        """,
+    )
+    built_from = head(clone)
+    commit(remote, 'uv.lock')
+
+    ran = update(engine, clone, built_from=built_from)
+
+    assert ran.returncode == ExitCode.CONVERGED, ran.stderr
+    export, install, relink = recorded(repairs)
+    assert (export[0], install[:3], relink) == ('export', ['tool', 'install', '--reinstall'], RELINK)
+    assert '--editable' not in install
+    assert Path(install[-1]) != clone
+    constraint, override = LOCKED.splitlines(keepends=True)
+    assert json.loads(held.read_text()) == [{'--constraints': constraint, '--overrides': override}, f'{head(remote)}\n']
+    assert json.loads(record(clone).read_text()) == repaired_at_head(clone)
 
 
 @pytest.mark.parametrize(
-    'record',
+    ('failing', 'said', 'ran'),
     [
-        None,
-        {'checkout': '/another/checkout', 'commit': 'HEAD'},
-        {'checkout': 'CLONE', 'commit': '0' * 40},
-        ['not', 'a', 'record'],
+        ('relink', 'this update is not recorded', ['symlinks']),
+        ('install', 'the engine is not a build of this checkout', ['export', 'tool', 'symlinks']),
+        ('export', 'the engine was not rebuilt', ['export', 'symlinks']),
     ],
-    ids=['absent', 'another-checkout', 'unknown-commit', 'malformed'],
 )
-def test_a_checkout_with_no_usable_record_relinks_and_records_it(
-    clone: Path, repairs: Path, record: dict[str, str] | list[str] | None
+def test_a_repair_that_failed_is_an_issue_left_for_the_next_update_to_retry(
+    clone: Path, remote: Path, repairs: Path, engine: Path, fake_bin: Path, failing: str, said: str, ran: list[str]
 ) -> None:
-    head = git(clone, 'rev-parse', 'HEAD')
-    if record is None:
-        repair_record(clone).unlink()
+    """An engine that names no commit, as an editable install does, is rebuilt even with nothing to pull."""
+    built_from = head(clone)
+    commit(remote, 'configs/common/.config/x.conf', 'uv.lock')
+    if failing == 'relink':
+        built_from = head(remote)
+        install_spy(fake_bin, repairs, name='dotfiles', code=1)
+    elif failing == 'export':
+        install_spy(fake_bin, repairs, name='uv', code=1)
     else:
-        if isinstance(record, dict):
-            record = {
-                key: str(clone.resolve()) if value == 'CLONE' else head if value == 'HEAD' else value for key, value in record.items()
-            }
-        repair_record(clone).write_text(json.dumps(record))
+        built_from = ''
+        install_spy(fake_bin, repairs, name='uv', does='sys.exit(argv[0] == "tool")')
+        git(clone, 'pull', '--quiet', '--ff-only')
+        record(clone).write_text(json.dumps(repaired_at_head(clone)))
+    was = record(clone).read_text()
 
-    result = run_update(clone, built_from=head)
-
-    assert result.returncode == ExitCode.CONVERGED, result.stderr
-    assert [call[0] for call in recorded(repairs)] == ['symlinks']
-    assert json.loads(repair_record(clone).read_text()) == {'checkout': str(clone.resolve()), 'commit': head}
-
-
-def test_a_failed_relink_is_not_recorded_so_the_next_update_retries_it(clone: Path, remote: Path, fake_bin: Path, tmp_path: Path) -> None:
-    failing, passing = tmp_path / 'failing.jsonl', tmp_path / 'passing.jsonl'
-    install_spy(fake_bin, failing, name='dotfiles', code=1)
-    deployed_commit(remote)
-
-    failed = run_update(clone, built_from=head(remote))
-    install_spy(fake_bin, passing, name='dotfiles')
-    retried = run_update(clone, built_from=head(remote))
+    failed = update(engine, clone, built_from=built_from)
 
     assert failed.returncode == ExitCode.ISSUE
-    assert 'not recorded' in failed.stderr
-    assert retried.returncode == ExitCode.CONVERGED, retried.stderr
-    assert recorded(passing) == [['symlinks', 'apply']]
+    assert said in unwrapped(failed.stderr)
+    assert [call[0] for call in recorded(repairs)] == ran
+    assert record(clone).read_text() == was
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# The three refusals
-# ─────────────────────────────────────────────────────────────────────────────
+def test_a_diverged_clone_is_refused_and_keeps_its_own_work(clone: Path, remote: Path, repairs: Path, engine: Path) -> None:
+    commit(remote, 'theirs.md')
+    git(clone, 'checkout', '--quiet', '-b', 'side', '--track', 'origin/main')
+    commit(clone, 'mine.md')
+    mine = head(clone)
+
+    ran = update(engine, clone)
+
+    assert ran.returncode == ExitCode.ISSUE
+    assert 'deploying from branch side' in unwrapped(ran.stderr)
+    assert 'pull refused' in ran.stderr
+    assert head(clone) == mine
+    assert recorded(repairs) == []
 
 
-def test_update_with_no_clone_and_no_index_in_the_receipt_refuses(tmp_path: Path, repairs: Path) -> None:
-    """`DOTFILES_DIR` naming a tree that is not a checkout, on an engine no index installed.
-
-    Neither source can name a newer engine, so update refuses and repairs nothing.
-    """
-    bare = tmp_path / 'not-a-repo'
-    bare.mkdir()
-
-    result = run_update(bare)
-
-    assert result.returncode != ExitCode.CONVERGED
-    assert recorded(repairs) == [], 'nothing may be repaired with no source to repair from'
-
-
-def test_check_reports_an_unreachable_remote_rather_than_a_position(clone: Path) -> None:
-    """The fetch is the network call, and a machine that cannot reach the remote
-    knows nothing about where it stands — reporting `converged` would be a guess."""
-    git(clone, 'remote', 'set-url', 'origin', str(clone / 'nowhere'))
-
-    result = run_update(clone, '--check')
-
-    assert result.returncode == ExitCode.ISSUE
-    assert 'could not reach the remote' in result.stderr
-
-
-def test_check_on_a_checkout_tracking_nothing_says_so_and_converges(clone: Path) -> None:
-    """A branch with no upstream is a legitimate state, not a fault: there is
-    nothing to be behind."""
-    git(clone, 'checkout', '--quiet', '-b', 'local-only')
-
-    result = run_update(clone, '--check', built_from=head(clone))
-
-    assert result.returncode == ExitCode.CONVERGED
-    assert 'tracks no upstream branch' in result.stderr
-
-
-def test_check_reads_an_engine_built_from_another_commit_as_drift(clone: Path) -> None:
-    """The base rides inside the engine, so a HEAD the engine was not built from has not reached the machine."""
+def test_check_fetches_and_says_what_an_update_would_bring_without_bringing_it(
+    clone: Path, remote: Path, repairs: Path, engine: Path
+) -> None:
     built_from = head(clone)
-    commit(clone, 'mine.md', 'mine\n')
+    commit(remote, 'second.md')
+    behind = update(engine, clone, '--check', built_from=built_from)
+    assert behind.returncode == ExitCode.DRIFT
+    assert '1 commit behind origin/main' in behind.stdout
+    assert head(clone) == built_from
 
-    result = run_update(clone, '--check', built_from=built_from)
+    git(clone, 'pull', '--quiet', '--ff-only')
+    old_engine = update(engine, clone, '--check', built_from=built_from)
+    assert old_engine.returncode == ExitCode.DRIFT
+    assert built_from[:12] in old_engine.stdout
 
-    assert result.returncode == ExitCode.DRIFT
+    git(clone, 'checkout', '--quiet', '-b', 'local-only')
+    untracked = update(engine, clone, '--check', built_from=head(clone))
+    assert untracked.returncode == ExitCode.CONVERGED
+    assert 'deploying from branch local-only' in unwrapped(untracked.stderr)
+    assert 'tracks no upstream branch' in untracked.stderr
+
+    git(clone, 'remote', 'set-url', 'origin', str(clone / 'nowhere'))
+    unreachable = update(engine, clone, '--check', built_from=head(clone))
+    assert unreachable.returncode == ExitCode.ISSUE
+    assert 'could not reach the remote' in unreachable.stderr
+    assert recorded(repairs) == []
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Updating from the package index, on a box that holds no clone
-#
-# In-process, because neither the index nor the reinstall can run here. The
-# receipt is real, so the index is read from where uv records it.
-# ─────────────────────────────────────────────────────────────────────────────
-
-INDEX = ('datapointchris', 'https://pypi.example.invalid/simple/')
+INDEX = 'https://pypi.example.invalid/simple/'
 
 
 @pytest.fixture
-def installed_from_the_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An engine at 0.1.0 whose receipt names the index, which lists a newer release and a newer prerelease."""
+def no_clone(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repairs: Path) -> Path:
+    """The receipt of an engine installed from `INDEX`, on a box whose declaration names that index and that holds no clone.
+
+    `git` answers the clone of the release's tag with a tree that holds no lock. An update
+    that installs ends in `os._exit`, which would end the test run as a success, so it raises here.
+    """
+    monkeypatch.setattr(os, '_exit', sys.exit)
+    declaration = tmp_path / 'base' / 'install' / 'packages.yml'
+    declaration.parent.mkdir(parents=True)
+    declaration.write_text(f'uv_indexes:\n  datapointchris: {INDEX}\n')
+    monkeypatch.setenv('DOTFILES_DIR', str(tmp_path / 'base'))
+    monkeypatch.setenv('UV_TOOL_DIR', str(tmp_path / 'uv-tools'))
+    install_spy(tmp_path / 'bin', repairs, name='git', does='os.mkdir(argv[-1])')
     receipt = tmp_path / 'uv-tools' / installed_engine.NAME / 'uv-receipt.toml'
     receipt.parent.mkdir(parents=True)
     receipt.write_text(
-        f'[tool]\nrequirements = [{{ name = "dotfiles" }}]\n\n[tool.options]\nindex = [{{ name = "{INDEX[0]}", url = "{INDEX[1]}" }}]\n'
+        f'[tool]\nrequirements = [{{ name = "dotfiles" }}]\n\n[tool.options]\nindex = [{{ name = "datapointchris", url = "{INDEX}" }}]\n'
     )
-    monkeypatch.setenv('UV_TOOL_DIR', str(tmp_path / 'uv-tools'))
-    monkeypatch.setattr(installed_engine, 'version', lambda: '0.1.0')
-    monkeypatch.setattr(python_index, 'listed', lambda _page: ['0.1.0', '0.3.0', '0.4.0rc1'])
+    return receipt
 
 
-def test_check_from_the_index_names_the_newest_release_as_drift(installed_from_the_index: None, capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(typer.Exit) as exited:
-        manage.update_from_index(check_only=True)
-
-    assert exited.value.exit_code == ExitCode.DRIFT
-    assert '0.3.0' in unwrapped(capsys.readouterr().out)
+def serve(upstreams: FakeUpstreams, *versions: str) -> None:
+    """The index's page. A checkout that holds no tags installs the suite's own engine as 0.0.0, the oldest version there is."""
+    upstreams.serve(f'{INDEX}dotfiles/', ''.join(f'<a>dotfiles-{version}-py3-none-any.whl</a>' for version in versions).encode())
 
 
-def test_update_from_the_index_installs_the_newest_release_then_relinks(
-    installed_from_the_index: None, monkeypatch: pytest.MonkeyPatch
+def test_a_box_with_no_clone_reinstalls_the_newest_release_its_index_serves_then_relinks(
+    no_clone: Path, upstreams: FakeUpstreams, repairs: Path, fake_bin: Path
 ) -> None:
-    """The install names the repo, because `uvtool.install` reads the release's lock at its tag there."""
-    installs: list[object] = []
-    ran: list[list[str]] = []
+    """The release's own tag is cloned for its lock."""
+    serve(upstreams, '0.0.1', '999.0.0', '1000.0.0rc1')
 
-    def install(entry: object, *, offline: bool, again: bool = False) -> Result:
-        installs.append(entry)
-        return Result(True, 'dotfiles installed', kind=Kind.APPLIED)
+    checked = CliRunner().invoke(app, ['update', '--check'])
+    assert checked.exit_code == ExitCode.DRIFT
+    assert 'serves 999.0.0' in unwrapped(checked.stdout)
+    assert recorded(repairs) == []
 
-    def run(command: list[str], output: object) -> Completed:
-        ran.append(list(command))
-        return Completed(tuple(command), 0, '')
+    assert CliRunner().invoke(app, ['update']).exit_code == ExitCode.CONVERGED
+    tagged, install, relink = recorded(repairs)
+    assert tagged[-4:-1] == ['--branch', 'v999.0.0', 'https://github.com/datapointchris/dotfiles.git']
+    assert install == ['tool', 'install', '--reinstall', '--index', f'datapointchris={INDEX}', 'dotfiles==999.0.0']
+    assert relink == RELINK
 
-    def leave(code: int) -> None:
-        raise SystemExit(code)
+    install_spy(fake_bin, repairs, name='dotfiles', code=1)
+    assert CliRunner().invoke(app, ['update']).exit_code == ExitCode.ISSUE
+    install_spy(fake_bin, repairs, name='uv', code=1, said='no space left on device')
+    refused = CliRunner().invoke(app, ['update'])
+    assert refused.exit_code == ExitCode.ISSUE
+    assert 'no space left on device' in unwrapped(refused.stderr)
+    assert recorded(repairs)[-1] == install
 
-    monkeypatch.setattr(uvtool, 'install', install)
-    monkeypatch.setattr(manage, 'run', run)
-    monkeypatch.setattr(manage.os, '_exit', leave)
 
-    with pytest.raises(SystemExit) as exited:
-        manage.update_from_index(check_only=False)
+@pytest.mark.parametrize(
+    ('served', 'exits', 'said'),
+    [
+        ('0.0.0', ExitCode.CONVERGED, 'is the newest release on the datapointchris index'),
+        ('1000.0.0rc1', ExitCode.ISSUE, 'lists no release of dotfiles'),
+        ('', ExitCode.ISSUE, 'could not ask the datapointchris index for dotfiles'),
+    ],
+    ids=['nothing-newer', 'prerelease-alone', 'unreachable'],
+)
+def test_an_index_with_nothing_to_install_repairs_nothing(
+    no_clone: Path, upstreams: FakeUpstreams, repairs: Path, served: str, exits: ExitCode, said: str
+) -> None:
+    serve(upstreams, served)
+    if not served:
+        upstreams.down.add('pypi.example.invalid')
 
-    assert exited.value.code == ExitCode.CONVERGED
-    [entry] = installs
-    assert (entry.index, entry.index_url, entry.version, entry.repo) == (*INDEX, '0.3.0', 'datapointchris/dotfiles')  # type: ignore[attr-defined]
-    assert ran == [['dotfiles', 'symlinks', 'apply']]
+    for argv in (['update'], ['update', '--check']):
+        ran = CliRunner().invoke(app, argv)
+        assert ran.exit_code == exits
+    assert said in unwrapped(CliRunner().invoke(app, ['update']).stderr)
+    assert recorded(repairs) == []
+
+
+FROM_A_PATH = """[tool]
+requirements = [{ name = "dotfiles", editable = "/a/checkout" }]
+[tool.options]
+index = [{ url = "https://pypi.example.invalid/other/" }]
+"""
+
+
+@pytest.mark.parametrize('installed_from', ['', FROM_A_PATH], ids=['nothing', 'a-path'])
+def test_a_box_with_neither_a_clone_nor_an_index_is_told_the_install_that_records_one(
+    no_clone: Path, repairs: Path, installed_from: str
+) -> None:
+    no_clone.write_text(installed_from)
+
+    ran = CliRunner().invoke(app, ['update'])
+
+    assert ran.exit_code == ExitCode.ISSUE
+    assert ('/a/checkout' if installed_from else 'nowhere uv recorded') in unwrapped(ran.stderr)
+    assert f'uv tool install --force dotfiles --index datapointchris={INDEX}' in unwrapped(ran.stderr)
+    assert recorded(repairs) == []

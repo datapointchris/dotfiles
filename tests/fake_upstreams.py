@@ -25,6 +25,8 @@ API = 'api.github.com'
 ASSET_CDN = 'https://objects.githubusercontent.com/github-production-release-asset'
 CHECKSUMS = 'checksums.txt'
 WRONG_DIGEST = '0' * 64
+UNTRUSTED = '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1028)'
+"""What `httpx2` carries out of a handshake with a certificate no trusted CA signed, in OpenSSL's words."""
 
 
 @dc.dataclass
@@ -53,6 +55,9 @@ class FakeUpstreams:
 
     failing: set[str] = dc.field(default_factory=set)
     """Hosts that answer every request with a 502."""
+
+    intercepted: set[str] = dc.field(default_factory=set)
+    """Hosts behind a TLS-intercepting proxy whose certificate this machine does not trust."""
 
     asked: list[str] = dc.field(default_factory=list)
     """Every URL a run requested, in order, redirects included."""
@@ -139,6 +144,8 @@ class FakeUpstreams:
         self.requests.append(request)
         if request.url.host in self.down:
             raise httpx2.ConnectError('no route to host', request=request)
+        if request.url.host in self.intercepted:
+            raise httpx2.ConnectError(UNTRUSTED, request=request)
         if self.flaky.get(url, 0):
             self.flaky[url] -= 1
             raise httpx2.ConnectError(f'the connection to {url} was reset', request=request)

@@ -1,111 +1,66 @@
-"""The masthead, asserted on the four things that make it decoration rather than output.
+"""The masthead, asserted on what makes it decoration rather than output.
 
-Three of the four are silent failures. Art printed through Rich's markup parser
-comes back subtly wrong rather than raising — a row ending in `\\` escapes the
-closing tag after it — so the banner still prints and one line of it is corrupt.
-A banner on stdout corrupts a `--json` parse. A banner wider than the terminal
-wraps, and the overflow reads as two more rows of glyphs rather than as a banner
-that did not fit.
-
-The fourth is the gate itself: this must not reach the journal, where the
-scheduled `check` writes.
+Each failure is silent. Art printed through Rich's markup parser comes back subtly
+wrong: a row ending in `\\` escapes the closing tag after it. A banner on stdout
+corrupts a `--json` parse. A font wider than the terminal is cut off beside one that
+would have fitted. And a banner written off a terminal lands in the journal, where
+the scheduled `check` writes.
 """
 
 from __future__ import annotations
 
-import io
+import random
 
 import pytest
-from rich.console import Console
+from rich.text import Text
+from typer.testing import CliRunner
 
 from dotfiles import banner
-from dotfiles import output
 from dotfiles.main import app
 
 
-def captured(monkeypatch: pytest.MonkeyPatch, *, width: int = 200, terminal: bool = True) -> io.StringIO:
-    """A stderr console that renders like a terminal into a buffer."""
-    written = io.StringIO()
-    console = Console(file=written, force_terminal=terminal, no_color=True, highlight=False, width=width)
-    monkeypatch.setattr(output, 'err_console', console)
-    monkeypatch.setattr(banner, 'err_console', console)
-    return written
+@pytest.fixture
+def terminal(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """A stderr that Rich takes for a wide terminal. It reads each of these at every print."""
+    monkeypatch.delenv('NO_COLOR', raising=False)
+    monkeypatch.setenv('FORCE_COLOR', '1')
+    monkeypatch.setenv('TERM', 'xterm')
+    monkeypatch.setenv('COLUMNS', '200')
+    return monkeypatch
 
 
-@pytest.mark.parametrize('art', banner.FONTS, ids=lambda art: art[0][:12])
-def test_every_font_survives_rendering_unchanged(art: tuple[str, ...], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Figlet art is full of backslashes and square brackets, and both mean
-    something to Rich's markup parser. Rendering through `Text` is what keeps the
-    art literal, and this is what stops that being tidied back into an f-string."""
-    written = captured(monkeypatch)
-    monkeypatch.setattr(banner, 'fitting', lambda width: (art,))
-
-    banner.show()
-
-    printed = [line.rstrip() for line in written.getvalue().split('\n')]
-    assert [line for line in printed if line] == [line.rstrip() for line in art if line.strip()]
+def rows(printed: str) -> tuple[str, ...]:
+    return tuple(line.rstrip() for line in Text.from_ansi(printed).plain.splitlines() if line.strip())
 
 
-def test_the_banner_writes_nothing_to_stdout(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
-    """stdout is the channel `--json` owns. A banner there is a syntax error in
-    the caller's parser rather than the decoration it was meant to be."""
-    captured(monkeypatch)
+@pytest.mark.parametrize('width', [200, 61, 20])
+def test_a_terminal_is_shown_every_font_it_has_room_for_or_the_narrowest_cropped(
+    width: int, terminal: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """Seeded, so the sixty draws reach every font that fits on every run."""
+    terminal.setenv('COLUMNS', str(width))
+    fonts = [art for art in banner.FONTS if banner.widest(art) <= width] or [min(banner.FONTS, key=banner.widest)]
 
-    banner.show()
+    shown = set()
+    for seed in range(60):
+        random.seed(seed)
+        banner.show()
+        written = capsys.readouterr()
+        assert written.out == ''
+        shown.add(rows(written.err))
 
-    assert capsys.readouterr().out == ''
-
-
-def test_the_banner_is_silent_off_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The scheduled `check` writes into the journal, where six rows of block
-    capitals are noise nobody asked for."""
-    written = captured(monkeypatch, terminal=False)
-
-    banner.show()
-
-    assert written.getvalue() == ''
+    assert shown == {rows('\n'.join(line[:width] for line in art)) for art in fonts}
 
 
-def test_the_banner_is_silent_under_quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`-q` is a request for less of exactly this.
-
-    Driven through `DOTFILES_LOG_LEVEL` rather than by patching `resolved_console`, so the
-    test goes through the same threshold the flag moves. A patched return value
-    would have passed with a lowercase level the real code never produces."""
-    written = captured(monkeypatch)
-    monkeypatch.setenv('DOTFILES_LOG_LEVEL', 'warning')
+@pytest.mark.parametrize(('variable', 'value'), [('FORCE_COLOR', ''), ('DOTFILES_LOG_LEVEL', 'warning')], ids=['off a terminal', '-q'])
+def test_the_banner_is_silent_where_nobody_asked_for_it(
+    variable: str, value: str, terminal: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    terminal.setenv(variable, value)
 
     banner.show()
 
-    assert written.getvalue() == ''
-
-
-@pytest.mark.parametrize('width', [200, 72, 61, 50, 36, 20])
-def test_no_row_is_wider_than_the_terminal(width: int, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A wrapped banner is not a narrow banner. The overflow lands under the first
-    column and reads as two more rows of glyphs, so a font is chosen to fit and
-    the print crops whatever still does not."""
-    written = captured(monkeypatch, width=width)
-
-    banner.show()
-
-    assert all(len(line.rstrip()) <= width for line in written.getvalue().split('\n'))
-
-
-def test_a_narrow_terminal_still_gets_a_banner(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Narrower than every font is a crop, not a blank. Falling through to nothing
-    would make the feature vanish on a split pane rather than shrink."""
-    written = captured(monkeypatch, width=20)
-
-    banner.show()
-
-    assert written.getvalue().strip()
-
-
-def test_the_widest_font_fits_a_conventional_terminal() -> None:
-    """Eighty columns is the width every terminal opens at, and a banner that
-    needs more than that is one most sessions see cropped."""
-    assert max(banner.widest(art) for art in banner.FONTS) <= 80
+    assert capsys.readouterr().err == ''
 
 
 def test_every_ramp_colors_the_shortest_font_end_to_end() -> None:
@@ -117,7 +72,9 @@ def test_every_ramp_colors_the_shortest_font_end_to_end() -> None:
         assert set(banner.styles(shortest, ramp)) == set(ramp)
 
 
-def test_the_root_group_carries_the_masthead() -> None:
-    """`--help` and a bare `dotfiles` both exit during parsing and never reach the
-    root callback, so the banner on those two screens hangs on this class alone."""
-    assert app.info.cls is banner.Masthead
+def test_the_help_screen_opens_with_the_banner(terminal: pytest.MonkeyPatch) -> None:
+    """`--help` exits during parsing and never reaches the root callback, so the banner
+    there hangs on the root group's class."""
+    printed = rows(CliRunner().invoke(app, ['--help']).stderr)
+
+    assert printed in {rows('\n'.join(art)) for art in banner.FONTS}

@@ -15,27 +15,23 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import click
-import pytest
+from click.testing import CliRunner
 from typer.main import get_command
-from typer.testing import CliRunner
 
 import dotfiles
 from dotfiles.main import app
+
+ROOT = get_command(app)
 
 QUOTED = re.compile(r'`dotfiles ([^`]+)`')
 """A command quoted inline in the description."""
 
 EXAMPLE = re.compile(r'^dotfiles (.+?) — ', re.MULTILINE)
-"""A command opening a line of an examples block."""
+"""A command opening a line of an examples block.
 
-
-def written(command: click.Command) -> str:
-    """The description and the examples, as written rather than as rendered.
-
-    Read from the click command, so the rendering's wrapping and box drawing cannot
-    split a quoted command across two lines and hide it from the patterns.
-    """
-    return f'{command.help}\n\n{command.epilog}'
+Read from the click command rather than from the screen, so the rendering's wrapping
+and box drawing cannot split a command across two lines and hide it from the pattern.
+"""
 
 
 def nodes(command: click.Command, path: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], click.Command]]:
@@ -46,40 +42,34 @@ def nodes(command: click.Command, path: tuple[str, ...] = ()) -> Iterator[tuple[
             yield from nodes(child, (*path, name))
 
 
-def root_spelled_out() -> list[str]:
-    text = written(get_command(app))
-    return [*QUOTED.findall(text), *EXAMPLE.findall(text)]
+def test_every_screen_carries_an_example_and_a_bare_group_shows_its_own() -> None:
+    """The examples sit in the epilog, which only some help renderers print, so each group's screen is rendered.
+
+    `plan` then `apply` is the order a session takes, and `check` is the verb readers
+    confuse with `plan`. The root screen has to spell out all three as commands.
+    """
+    for path, command in nodes(ROOT):
+        assert EXAMPLE.search(command.epilog or ''), f'`dotfiles {" ".join(path)}` shows no example'
+        if isinstance(command, click.Group):
+            shown = CliRunner().invoke(ROOT, list(path)).output
+            assert 'Examples:' in shown, f'`dotfiles {" ".join(path)}` does not show its screen'
+
+    assert {'plan', 'apply', 'check'} <= {*QUOTED.findall(ROOT.help or ''), *EXAMPLE.findall(ROOT.epilog or '')}
 
 
-def every_example() -> list[str]:
-    examples: list[str] = []
-    for _, command in nodes(get_command(app)):
-        examples.extend(EXAMPLE.findall(command.epilog or ''))
-    return examples
-
-
-def test_the_root_help_spells_out_the_session_sequence() -> None:
-    """`plan` then `apply` is the order a session takes, and `check` is the verb
-    readers confuse with `plan`. All three have to be on the screen as commands."""
-    assert {'plan', 'apply', 'check'} <= set(root_spelled_out())
-
-
-def test_every_node_carries_an_example() -> None:
-    """A screen with no example leaves the reader to compose the command from the
-    flag list, which is the one thing an example exists to spare them."""
-    bare = [' '.join(path) for path, command in nodes(get_command(app)) if not EXAMPLE.search(command.epilog or '')]
-
-    assert bare == []
-
-
-@pytest.mark.parametrize('command', sorted({*root_spelled_out(), *every_example()}))
-def test_every_command_a_help_screen_spells_out_parses(command: str) -> None:
+def test_every_command_a_help_screen_spells_out_parses() -> None:
     """Appending `--help` resolves the whole path and parses every option before
     anything runs, so an unknown subcommand or flag fails here without the command
     touching the machine."""
-    ran = CliRunner().invoke(app, [*shlex.split(command), '--help'], catch_exceptions=False)
+    spelled_out = {*QUOTED.findall(ROOT.help or '')}.union(*(EXAMPLE.findall(command.epilog or '') for _, command in nodes(ROOT)))
 
-    assert ran.exit_code == 0, f'`dotfiles {command}` is refused: {ran.output}'
+    refused = {
+        example: ran.output
+        for example in sorted(spelled_out)
+        if (ran := CliRunner().invoke(ROOT, [*shlex.split(example), '--help'], catch_exceptions=False)).exit_code
+    }
+
+    assert refused == {}
 
 
 SOURCE = Path(dotfiles.__file__).parent
@@ -106,21 +96,12 @@ def printed_strings(source: Path) -> Iterator[str]:
             yield node.value
 
 
-def hinted_commands() -> list[tuple[str, tuple[str, ...]]]:
-    return [
-        (str(source.relative_to(SOURCE)), tuple(match.group(1).split()))
-        for source in sorted(SOURCE.rglob('*.py'))
-        for text in printed_strings(source)
-        for match in PRINTED.finditer(text)
-    ]
-
-
 def unknown_word(words: tuple[str, ...]) -> str | None:
     """The first word that names no subcommand where the tree has a group, or None.
 
     The walk stops at a leaf, because what follows a leaf is its arguments.
     """
-    command = get_command(app)
+    command: click.Command = ROOT
     for word in words:
         if not isinstance(command, click.Group):
             return None
@@ -133,18 +114,13 @@ def unknown_word(words: tuple[str, ...]) -> str | None:
 def test_every_command_a_hint_names_is_in_the_command_tree() -> None:
     """A hint names a sibling of the command that prints it, so renaming that
     sibling breaks the hint while every test of the printing command still passes."""
-    hinted = hinted_commands()
+    hinted = [
+        (source.relative_to(SOURCE), tuple(match.group(1).split()))
+        for source in sorted(SOURCE.rglob('*.py'))
+        for text in printed_strings(source)
+        for match in PRINTED.finditer(text)
+    ]
     missing = [f'{source}: dotfiles {" ".join(words)}' for source, words in hinted if unknown_word(words)]
 
     assert len(hinted) > 20
     assert missing == []
-
-
-def test_the_rendered_root_screen_shows_the_examples() -> None:
-    """The examples sit in the epilog, which only some help renderers print. This
-    is the screen a bare `dotfiles --help` produces."""
-    ran = CliRunner().invoke(app, ['--help'], catch_exceptions=False)
-
-    assert ran.exit_code == 0
-    assert 'Examples:' in ran.output
-    assert 'dotfiles apply' in ran.output
