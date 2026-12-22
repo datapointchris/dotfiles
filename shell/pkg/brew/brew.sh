@@ -2,8 +2,8 @@
 # shellcheck disable=SC2154
 # SC2154 = Variables referenced but not assigned (from sourced files)
 
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
-source "$SHELL_DIR/colors.sh"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
+source "$DOTFILES_SHELL_DIR/colors.sh"
 
 #@brew-maintenance
 #--> Run full brew maintenance - update, upgrade, cleanup, autoremove

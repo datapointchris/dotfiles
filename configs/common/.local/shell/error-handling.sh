@@ -10,7 +10,7 @@
 #   - Safe file operations
 #
 # Usage:
-#   source "$SHELL_DIR/error-handling.sh"
+#   source "$DOTFILES_SHELL_DIR/error-handling.sh"
 #
 #   # Register cleanup functions
 #   TMP_DIR=$(mktemp -d)
@@ -26,12 +26,12 @@
 # ================================================================
 
 # Source logging library
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
 export TERM=${TERM:-xterm}
 
 # Self-relative rather than a guessed install path — see formatting.sh.
-if [[ -f "$SHELL_DIR/logging.sh" ]]; then
-  source "$SHELL_DIR/logging.sh"
+if [[ -f "$DOTFILES_SHELL_DIR/logging.sh" ]]; then
+  source "$DOTFILES_SHELL_DIR/logging.sh"
 else
   source "$(dirname "${BASH_SOURCE[0]:-$0}")/logging.sh"
 fi

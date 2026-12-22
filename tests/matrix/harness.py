@@ -651,13 +651,13 @@ def silence_the_ambient_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Drop what the developer's shell exports and a CI runner does not.
 
     `$GITHUB_TOKEN` alone flips a private-repo entry from `BY_HAND` to `AUTOMATIC`,
-    so the same test passes at a desk and fails on the runner. `$LOG_LEVEL` moves the console threshold that `-v` and `-q` are being
-    asserted against, and the `DOTFILES_*` settings twins answer `config show`
-    before the config file can. `$ATUIN_CONFIG_DIR` reaches past `$XDG_CONFIG_HOME`
+    so the same test passes at a desk and fails on the runner. `$DOTFILES_LOG_LEVEL`
+    moves the console threshold that `-v` and `-q` are being asserted against, and the
+    `DOTFILES_*` settings twins answer `config show` before the config file can. `$ATUIN_CONFIG_DIR` reaches past `$XDG_CONFIG_HOME`
     to the desk's own atuin config, whose `auto_sync` decides whether a login is
     asked for at all.
     """
-    for variable in ('GITHUB_TOKEN', 'LOG_LEVEL', 'FORCE_COLOR', 'CLICOLOR_FORCE', 'ATUIN_CONFIG_DIR'):
+    for variable in ('GITHUB_TOKEN', 'DOTFILES_LOG_LEVEL', 'FORCE_COLOR', 'CLICOLOR_FORCE', 'ATUIN_CONFIG_DIR'):
         monkeypatch.delenv(variable, raising=False)
     for variable in list(os.environ):
         if variable.startswith('DOTFILES_') and variable not in {'DOTFILES_DIR', 'DOTFILES_BUNDLE'}:

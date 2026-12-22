@@ -69,11 +69,11 @@ def test_the_banner_is_silent_off_a_terminal(monkeypatch: pytest.MonkeyPatch) ->
 def test_the_banner_is_silent_under_quiet(monkeypatch: pytest.MonkeyPatch) -> None:
     """`-q` is a request for less of exactly this.
 
-    Driven through `LOG_LEVEL` rather than by patching `resolved_console`, so the
+    Driven through `DOTFILES_LOG_LEVEL` rather than by patching `resolved_console`, so the
     test goes through the same threshold the flag moves. A patched return value
     would have passed with a lowercase level the real code never produces."""
     written = captured(monkeypatch)
-    monkeypatch.setenv('LOG_LEVEL', 'warning')
+    monkeypatch.setenv('DOTFILES_LOG_LEVEL', 'warning')
 
     banner.show()
 

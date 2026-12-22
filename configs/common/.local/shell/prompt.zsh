@@ -8,9 +8,9 @@
 setopt PROMPT_SUBST
 
 # Source shared prompt utilities
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
-if [[ -f "$SHELL_DIR/prompt-lib.sh" ]]; then
-  source "$SHELL_DIR/prompt-lib.sh"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
+if [[ -f "$DOTFILES_SHELL_DIR/prompt-lib.sh" ]]; then
+  source "$DOTFILES_SHELL_DIR/prompt-lib.sh"
 fi
 
 # Disable virtualenv prompt modification (handled in custom prompt)

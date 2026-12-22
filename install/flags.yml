@@ -172,37 +172,37 @@ flags:
     consumers:
       - configs/common/.config/zsh/.zshrc
 
-  - name: SHELL_VI_MODE
+  - name: DOTFILES_SHELL_VI_MODE
     description: zsh-vi-mode modal editing
     default: true
     consumers:
       - configs/common/.config/zsh/.zshrc
 
-  - name: SHELL_AUTOSUGGESTIONS
+  - name: DOTFILES_SHELL_AUTOSUGGESTIONS
     description: Inline ghost-text suggestions ahead of the cursor
     default: true
     consumers:
       - configs/common/.config/zsh/.zshrc
 
-  - name: SHELL_SYNTAX_HIGHLIGHTING
+  - name: DOTFILES_SHELL_SYNTAX_HIGHLIGHTING
     description: Color the command line as it is typed
     default: true
     consumers:
       - configs/common/.config/zsh/.zshrc
 
-  - name: SHELL_HISTORY_DB
+  - name: DOTFILES_SHELL_HISTORY_DB
     description: atuin SQLite history capture, and its Ctrl-R search
     default: true
     consumers:
       - configs/common/.config/zsh/.zshrc
 
-  - name: SHELL_FORGIT
+  - name: DOTFILES_SHELL_FORGIT
     description: forgit fzf-backed git shortcuts (ga, gd, glo, ...)
     default: true
     consumers:
       - configs/common/.config/zsh/.zshrc
 
-  - name: SELF_UPDATE_CHECKS
+  - name: DOTFILES_SELF_UPDATE_CHECKS
     description: Each self-updating CLI asking GitHub for its own newer release as it runs. Off exports NO_AUTO_UPDATE, which every selfupdate library honors
     default: true
     consumers:

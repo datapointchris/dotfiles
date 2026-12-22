@@ -7,8 +7,8 @@ answerable if the detail was recorded while nobody wanted it. The terminal shows
 what is useful at the time, which today's output already gets right and is the
 bar to hold rather than to change for its own sake.
 
-`LOG_FORMAT=json` sends the console sink to JSON too, for a caller parsing
-stderr. `LOG_LEVEL` moves the console threshold, and `-v`/`-vv`/`-q` on a
+`DOTFILES_LOG_FORMAT=json` sends the console sink to JSON too, for a caller parsing
+stderr. `DOTFILES_LOG_LEVEL` moves the console threshold, and `-v`/`-vv`/`-q` on a
 reconcile verb beat it. The file sink stays at debug whatever any of them says,
 since a record that respected them would be missing exactly the detail it exists
 to keep.
@@ -35,22 +35,22 @@ DEFAULT_COLORS = 'auto'
 
 
 def console_level() -> str:
-    return os.environ.get('LOG_LEVEL', DEFAULT_LEVEL).upper()
+    return os.environ.get('DOTFILES_LOG_LEVEL', DEFAULT_LEVEL).upper()
 
 
 def console_format() -> str:
-    return os.environ.get('LOG_FORMAT', DEFAULT_FORMAT)
+    return os.environ.get('DOTFILES_LOG_FORMAT', DEFAULT_FORMAT)
 
 
 def color_choice() -> str:
-    return os.environ.get('LOG_COLORS', DEFAULT_COLORS)
+    return os.environ.get('DOTFILES_LOG_COLORS', DEFAULT_COLORS)
 
 
 QUIET_LEVEL = 'WARNING'
 VERBOSE_LEVEL = 'DEBUG'
 
 CONSOLE_CHOICE: tuple[str, bool] | None = None
-"""What the flags asked for, as (level, http_noise), or None to leave LOG_LEVEL
+"""What the flags asked for, as (level, http_noise), or None to leave DOTFILES_LOG_LEVEL
 in charge. Module state rather than an argument threaded through `sinks.open_log`
 and `reconcile.apply_machine`: `configure` runs twice in a recording verb — once
 from the root callback before a verb is known, once when the run opens its event
@@ -70,7 +70,7 @@ def choose_console(verbose: int = 0, quiet: bool = False) -> None:
     is the per-request line `_quiet_the_http_client` pins to WARNING.
 
     Called with neither flag it clears the choice, so the default restores
-    `LOG_LEVEL` instead of leaving a previous verb's answer in place.
+    `DOTFILES_LOG_LEVEL` instead of leaving a previous verb's answer in place.
     """
     global CONSOLE_CHOICE
     if quiet:
@@ -122,7 +122,7 @@ def identity_first(
 
 
 def use_colors() -> bool:
-    """LOG_COLORS forces the answer; otherwise ask the terminal.
+    """DOTFILES_LOG_COLORS forces the answer; otherwise ask the terminal.
 
     Forcing matters in a container, where TTY detection says no and the operator
     reading the output says otherwise.
@@ -185,7 +185,7 @@ def configure(event_log: Path | None = None) -> None:
 
     console = logging.root.handlers[0]
     # Through the name mapping rather than `getattr(logging, ...)`, which answers
-    # for any attribute the module happens to have: `LOG_LEVEL=basic_format` fetched
+    # for any attribute the module happens to have: `DOTFILES_LOG_LEVEL=basic_format` fetched
     # the format string and `setLevel` raised ValueError on it. WARN and FATAL are
     # in the mapping too, so the aliases still resolve.
     console.setLevel(logging.getLevelNamesMapping().get(level, logging.INFO))

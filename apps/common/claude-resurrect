@@ -9,11 +9,11 @@
 
 set -euo pipefail
 
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
 
 show_help() {
   # shellcheck source=/dev/null
-  source "$SHELL_DIR/formatting.sh"
+  source "$DOTFILES_SHELL_DIR/formatting.sh"
   help_header "claude-resurrect" "Resume a Claude Code session here, from the warehouse's copy."
   help_usage "claude-resurrect resume <session-id>"
 

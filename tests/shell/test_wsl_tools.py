@@ -119,7 +119,7 @@ def run(script: str, snippet: str, windows: Windows, *args: str, **environment: 
     settings = {
         'PATH': f'{windows.path}{os.pathsep}{os.environ["PATH"]}',
         'ARGV_LOG': str(windows.argv_log),
-        'SHELL_DIR': str(windows.shell_dir),
+        'DOTFILES_SHELL_DIR': str(windows.shell_dir),
     }
     settings.update(environment)
 
@@ -399,13 +399,13 @@ def test_help_works_off_wsl(windows: Windows) -> None:
     """The WSL guard sits after help, so `--help` answers on any machine. A tool
     that refuses to describe itself where it does not run is undiscoverable from
     the machine you would read about it on."""
-    result = shell_out('bash "$1" --help', TOOL, SHELL_DIR=str(windows.shell_dir))
+    result = shell_out('bash "$1" --help', TOOL, DOTFILES_SHELL_DIR=str(windows.shell_dir))
     assert result.ok
     assert 'Usage:' in result.stdout
 
 
 def test_a_verb_refuses_off_wsl(windows: Windows) -> None:
-    result = shell_out('bash "$1" status', TOOL, SHELL_DIR=str(windows.shell_dir))
+    result = shell_out('bash "$1" status', TOOL, DOTFILES_SHELL_DIR=str(windows.shell_dir))
     assert not result.ok
 
 
@@ -413,7 +413,7 @@ def test_a_bare_invocation_lists_the_verbs(windows: Windows) -> None:
     """The reason this is one binary instead of a wsl-* family. It is reached for
     a few times a year, so the common case is not knowing what it can do — and a
     bare run that did the work, or errored, would answer the wrong question."""
-    result = shell_out('bash "$1"', TOOL, SHELL_DIR=str(windows.shell_dir))
+    result = shell_out('bash "$1"', TOOL, DOTFILES_SHELL_DIR=str(windows.shell_dir))
 
     assert result.ok
     for verb in ('status', 'doctor', 'clean', 'compact', 'rebuild', 'bench', 'processes', 'mounts', 'startup'):
@@ -423,7 +423,7 @@ def test_a_bare_invocation_lists_the_verbs(windows: Windows) -> None:
 def test_every_listed_verb_is_dispatchable(windows: Windows) -> None:
     """A verb in the help that main does not accept is the failure this file
     exists to catch, and it is invisible until someone types it."""
-    listed = shell_out('bash "$1"', TOOL, SHELL_DIR=str(windows.shell_dir)).stdout
+    listed = shell_out('bash "$1"', TOOL, DOTFILES_SHELL_DIR=str(windows.shell_dir)).stdout
     accepted = uncommented(TOOL)
 
     # The allowlist is spread over more than one case line, so match on the arm

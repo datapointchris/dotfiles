@@ -25,14 +25,14 @@ set -euo pipefail
 # `linux` inside a container modeling WSL, and then failed on a coordinate
 # directory that machine never deploys. It cannot answer the trust or capacity
 # axes at all, because nothing on a box knows them.
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
 PROFILE="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/profile.yml"
 
 # A commit made where dotfiles was never deployed, such as a fix in a pod, has no machine to test.
-# A deployment always writes a pkg/ layer under $SHELL_DIR. A fix pod's image installs only
-# git-commit-hooks.sh there, so $SHELL_DIR existing proves nothing.
-if [[ ! -f "$HOME/.env" && ! -d "$SHELL_DIR/pkg" ]]; then
-  echo "Nothing is deployed here: no ~/.env and no $SHELL_DIR/pkg, so there is no machine to test."
+# A deployment always writes a pkg/ layer under $DOTFILES_SHELL_DIR. A fix pod's image installs only
+# git-commit-hooks.sh there, so $DOTFILES_SHELL_DIR existing proves nothing.
+if [[ ! -f "$HOME/.env" && ! -d "$DOTFILES_SHELL_DIR/pkg" ]]; then
+  echo "Nothing is deployed here: no ~/.env and no $DOTFILES_SHELL_DIR/pkg, so there is no machine to test."
   exit 0
 fi
 
@@ -57,14 +57,14 @@ fi
 # shell code is therefore invisible here and is gated on its own deployed file
 # further down.
 deploys_layer() {
-  [[ -d "$SHELL_DIR/$1" ]]
+  [[ -d "$DOTFILES_SHELL_DIR/$1" ]]
 }
 
 # The value this machine sits at on one axis, named by the directory deployed
 # under it.
 layer_value() {
   local path
-  for path in "$SHELL_DIR/$1"/*; do
+  for path in "$DOTFILES_SHELL_DIR/$1"/*; do
     [[ -d $path ]] || continue
     printf '%s\n' "${path##*/}"
     return 0
@@ -161,7 +161,7 @@ test_file "aliases.sh exists" "$HOME/.local/shell/aliases.sh"
 # Empty when none did, which names a path nothing can be at and so reports the
 # absence through the tracker rather than aborting the run.
 PKG=$(layer_value pkg) || PKG=''
-test_file "the ${PKG:-pkg} layer is deployed" "$SHELL_DIR/pkg/${PKG}/${PKG}.sh"
+test_file "the ${PKG:-pkg} layer is deployed" "$DOTFILES_SHELL_DIR/pkg/${PKG}/${PKG}.sh"
 
 # Test they can be sourced. The symbol each one names is only the evidence that
 # the file loaded — what a library exports is asserted against the repo tree in

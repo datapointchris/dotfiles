@@ -14,8 +14,8 @@ set -euo pipefail
 # every interactive shell, so an implementation library there would put `clean`
 # and `report` in the shell's namespace and pay for parsing them at every prompt.
 
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
-source "$SHELL_DIR/formatting.sh"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
+source "$DOTFILES_SHELL_DIR/formatting.sh"
 
 AGGRESSIVE=false
 ASSUME_YES=false

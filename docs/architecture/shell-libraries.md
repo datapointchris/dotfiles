@@ -8,7 +8,7 @@ explains the ones with a design decision behind them rather than listing every
 function, because a hand-copied roster drifts and this one had.
 
 Scripts inside the repo source from `$DOTFILES_DIR/configs/common/.local/shell/`,
-scripts on an installed machine from `${SHELL_DIR:-$HOME/.local/shell}`, and
+scripts on an installed machine from `${DOTFILES_SHELL_DIR:-$HOME/.local/shell}`, and
 interactive shells source nothing because `.zshrc` already did.
 
 ## A sourced library never touches shell options

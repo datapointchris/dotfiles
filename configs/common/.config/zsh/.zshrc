@@ -16,14 +16,14 @@ env_file="$HOME/.env"
 [[ -f $env_file ]] && source $env_file
 
 # Exported before the libraries load, not with the other exports further down:
-# formatting.sh resolves colors.sh through SHELL_DIR and falls back to a
+# formatting.sh resolves colors.sh through DOTFILES_SHELL_DIR and falls back to a
 # $(dirname) fork per shell startup when it is unset.
-export SHELL_DIR="$HOME/.local/shell"
+export DOTFILES_SHELL_DIR="$HOME/.local/shell"
 
 # flags.sh next, because every gate below this point is a flag_enabled call.
 # Unguarded: it is deployed by the same `symlinks apply` that deploys this file,
 # so a shell running here has it.
-flags_file="$SHELL_DIR/flags.sh"
+flags_file="$DOTFILES_SHELL_DIR/flags.sh"
 source $flags_file
 
 CHECK_MARK="☑️"
@@ -50,15 +50,15 @@ log_error() { printf "  $ERROR_MARK %-6s : %s\n" "$1" "$2" >&2 }
 # Log environment. The two already sourced above are logged here, now that log()
 # exists; `~/.env` only when it was there, because absent is legitimate for it
 # alone.
-colors_file="$SHELL_DIR/colors.sh"
-formatting_file="$SHELL_DIR/formatting.sh"
+colors_file="$DOTFILES_SHELL_DIR/colors.sh"
+formatting_file="$DOTFILES_SHELL_DIR/formatting.sh"
 [[ -f $env_file ]] && log "Load" "$env_file"
 log "Load" "$flags_file"
 source $colors_file && log "Load" "$colors_file"
 source $formatting_file && log "Load" "$formatting_file"
 
 # Shared prompt utilities (used by prompt.zsh)
-prompt_lib_file="$SHELL_DIR/prompt-lib.sh"
+prompt_lib_file="$DOTFILES_SHELL_DIR/prompt-lib.sh"
 source $prompt_lib_file && log "Load" "$prompt_lib_file"
 
 # ------------------------------------------------------------------ #
@@ -92,7 +92,7 @@ zle -N down-line-or-beginning-search
 
 # Every binding that has to be applied after the rest of the rc file has run.
 # A function rather than inline because it has two callers: zsh-vi-mode's hook
-# when SHELL_VI_MODE is on, and the tail of this file when it is off. Without
+# when DOTFILES_SHELL_VI_MODE is on, and the tail of this file when it is off. Without
 # the second caller, turning vi-mode off would silently cost the arrow-key
 # history search and the Claude widgets, since nothing else binds them.
 apply_shell_keybindings() {
@@ -105,7 +105,7 @@ apply_shell_keybindings() {
   # Ctrl-R and the last one loaded wins. vi-mode runs this after the whole rc file,
   # so re-applying fzf alone handed Ctrl-R back to it and the atuin binding set
   # during startup never survived into the shell the user actually typed in.
-  flag_enabled SHELL_HISTORY_DB && cache_eval atuin atuin init zsh --disable-up-arrow
+  flag_enabled DOTFILES_SHELL_HISTORY_DB && cache_eval atuin atuin init zsh --disable-up-arrow
   # Prompt-line widgets, defined in the SHELL CONFIG section. Ctrl-X chords
   # rather than Meta: ^[ is vi-cmd-mode, so every Alt binding costs a KEYTIMEOUT
   # wait before Escape takes effect. ^X^A, ^X^E and ^X^D are undefined-key in
@@ -140,7 +140,7 @@ export PAGER="bat"
 export MANPAGER="sh -c 'col -bx | bat --language=man'"
 export HOMEBREW_NO_AUTO_UPDATE=1
 # The selfupdate libraries read only the variable's presence, so a flag value cannot carry it.
-flag_enabled SELF_UPDATE_CHECKS || export NO_AUTO_UPDATE=1
+flag_enabled DOTFILES_SELF_UPDATE_CHECKS || export NO_AUTO_UPDATE=1
 
 # Tool directories
 export CARGO_HOME="$HOME/.cargo"
@@ -540,15 +540,15 @@ source $my_prompt && log "Load" $my_prompt
 # SHELL CONFIG
 # ------------------------------------------------------------------ #
 
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
 
 # Shell code, deployed by `dotfiles symlinks apply`. Sourced without testing that
 # any of it is there: what should exist is the declaration's question, and
 # `dotfiles symlinks check` answers it by name — `shell/common/aliases.sh` is
 # missing, and where it should be. A guard here can only say a path is absent to
 # someone already sitting at the shell, and cannot say what was meant to fill it.
-source "$SHELL_DIR/functions.sh" && log "Load" "$SHELL_DIR/functions.sh"
-source "$SHELL_DIR/aliases.sh" && log "Load" "$SHELL_DIR/aliases.sh"
+source "$DOTFILES_SHELL_DIR/functions.sh" && log "Load" "$DOTFILES_SHELL_DIR/functions.sh"
+source "$DOTFILES_SHELL_DIR/aliases.sh" && log "Load" "$DOTFILES_SHELL_DIR/aliases.sh"
 
 # The coordinate layers, read off the disk rather than off a list. `symlinks
 # apply` deploys only the directories this machine's coordinates select and
@@ -557,7 +557,7 @@ source "$SHELL_DIR/aliases.sh" && log "Load" "$SHELL_DIR/aliases.sh"
 # The (N) qualifier makes an unmatched glob expand to nothing rather than
 # erroring — a machine whose every axis matches `common/` has no nested layer at
 # all, which is normal.
-for layer_file in "$SHELL_DIR"/*/*/*.sh(N); do
+for layer_file in "$DOTFILES_SHELL_DIR"/*/*/*.sh(N); do
   source "$layer_file" && log "Load" "$layer_file"
 done
 unset layer_file
@@ -570,7 +570,7 @@ unset layer_file
 # untouched. Absent on every machine that does not declare one, and the last of
 # the three guards that stays: this file is restored, never deployed, so
 # `symlinks check` has nothing to say about it and its absence is not drift.
-local_file="$SHELL_DIR/local.sh"
+local_file="$DOTFILES_SHELL_DIR/local.sh"
 [[ -f "$local_file" ]] && source "$local_file" && log "Load" "$local_file"
 
 # Claude on the prompt line. doshell(1) makes you decide to ask before you start
@@ -726,7 +726,7 @@ fi
 # decides whether it also claims `?`. cache_eval only ages the cache against the
 # binary's mtime, so editing that config changes nothing until the cache entry is
 # removed: rm ~/.cache/zsh/completions/atuin.zsh
-flag_enabled SHELL_HISTORY_DB && cache_eval atuin atuin init zsh --disable-up-arrow
+flag_enabled DOTFILES_SHELL_HISTORY_DB && cache_eval atuin atuin init zsh --disable-up-arrow
 
 cache_eval direnv direnv hook zsh
 
@@ -815,8 +815,8 @@ fi
 ZVM_SYSTEM_CLIPBOARD_ENABLED=false
 # A flag that is off skips silently; a plugin that is wanted but missing is
 # still an error, because that is a broken install rather than a preference.
-if ! flag_enabled SHELL_VI_MODE; then
-  log "Skip" "zsh-vi-mode (SHELL_VI_MODE)"
+if ! flag_enabled DOTFILES_SHELL_VI_MODE; then
+  log "Skip" "zsh-vi-mode (DOTFILES_SHELL_VI_MODE)"
 elif [[ -f "$zsh_vi_mode_file" ]]; then
   source "$zsh_vi_mode_file"
   log "Load" "$zsh_vi_mode_file"
@@ -839,8 +839,8 @@ export FORGIT_PAGER='delta --paging=never --width=$([ -n "$FORGIT_IN_PREVIEW" ] 
 export FORGIT_FZF_DEFAULT_OPTS="--bind='ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up'"
 export FORGIT_DIFF_FZF_OPTS="--preview-window='right:70%'"
 
-if ! flag_enabled SHELL_FORGIT; then
-  log "Skip" "forgit (SHELL_FORGIT)"
+if ! flag_enabled DOTFILES_SHELL_FORGIT; then
+  log "Skip" "forgit (DOTFILES_SHELL_FORGIT)"
 elif [[ -f "$forgit_file" ]]; then
   source "$forgit_file"
   log "Load" "$forgit_file"
@@ -863,8 +863,8 @@ ZSH_AUTOSUGGEST_STRATEGY=(history completion)
 # Above this many characters the per-keystroke history scan is felt rather than
 # free; 20 is upstream's recommendation and keeps large pastes instant.
 ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=20
-if ! flag_enabled SHELL_AUTOSUGGESTIONS; then
-  log "Skip" "zsh-autosuggestions (SHELL_AUTOSUGGESTIONS)"
+if ! flag_enabled DOTFILES_SHELL_AUTOSUGGESTIONS; then
+  log "Skip" "zsh-autosuggestions (DOTFILES_SHELL_AUTOSUGGESTIONS)"
 elif [[ -f "$autosuggestions_file" ]]; then
   source "$autosuggestions_file"
   log "Load" "$autosuggestions_file"
@@ -873,8 +873,8 @@ else
 fi
 
 # zsh-syntax-highlighting (MUST load last)
-if ! flag_enabled SHELL_SYNTAX_HIGHLIGHTING; then
-  log "Skip" "zsh-syntax-highlighting (SHELL_SYNTAX_HIGHLIGHTING)"
+if ! flag_enabled DOTFILES_SHELL_SYNTAX_HIGHLIGHTING; then
+  log "Skip" "zsh-syntax-highlighting (DOTFILES_SHELL_SYNTAX_HIGHLIGHTING)"
 elif [[ -f "$syntax_highlighting_file" ]]; then
   source "$syntax_highlighting_file"
   log "Load" "$syntax_highlighting_file"
@@ -885,7 +885,7 @@ fi
 # vi-mode calls apply_shell_keybindings from its own post-init hook. With the
 # flag off nothing would, so the arrow-key history search and the Claude widgets
 # have to be bound here instead — after the widgets above exist.
-flag_enabled SHELL_VI_MODE || apply_shell_keybindings
+flag_enabled DOTFILES_SHELL_VI_MODE || apply_shell_keybindings
 
 if flag_enabled ZSHRC_DEBUG 0; then
   printf " 🟰🟰🟰🟰🟰 ZSH Configuration Loaded in %.0fms 🟰🟰🟰🟰🟰🟰\n" \

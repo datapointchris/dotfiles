@@ -44,11 +44,11 @@ here installs. The temp home has neither anyway; naming the PATH says so."""
 
 FLAGS_OFF = (
     'ZSHRC_DEBUG',
-    'SHELL_VI_MODE',
-    'SHELL_AUTOSUGGESTIONS',
-    'SHELL_SYNTAX_HIGHLIGHTING',
-    'SHELL_FORGIT',
-    'SHELL_HISTORY_DB',
+    'DOTFILES_SHELL_VI_MODE',
+    'DOTFILES_SHELL_AUTOSUGGESTIONS',
+    'DOTFILES_SHELL_SYNTAX_HIGHLIGHTING',
+    'DOTFILES_SHELL_FORGIT',
+    'DOTFILES_SHELL_HISTORY_DB',
 )
 """Every plugin gate `.zshrc` reads, held off so the fixture declares nothing.
 

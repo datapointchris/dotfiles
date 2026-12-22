@@ -26,11 +26,11 @@
 # Source Dependencies
 # ================================================================
 
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
 
 # Self-relative rather than a guessed install path — see formatting.sh.
-if [[ -f "$SHELL_DIR/colors.sh" ]]; then
-  source "$SHELL_DIR/colors.sh"
+if [[ -f "$DOTFILES_SHELL_DIR/colors.sh" ]]; then
+  source "$DOTFILES_SHELL_DIR/colors.sh"
 else
   source "$(dirname "${BASH_SOURCE[0]:-$0}")/colors.sh"
 fi

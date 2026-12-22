@@ -64,8 +64,8 @@ readonly ROWS
 # runs over ssh from another machine, and every file this needs is another
 # way for a row to go missing from the fleet listing.
 show_help() {
-  SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
-  source "$SHELL_DIR/formatting.sh"
+  DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
+  source "$DOTFILES_SHELL_DIR/formatting.sh"
   help_header "claude-sessions" "Live Claude Code sessions on this machine."
   help_usage "claude-sessions [--self] [--json]"
 

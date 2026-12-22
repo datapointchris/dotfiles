@@ -32,8 +32,8 @@
 # is empty under zsh and dirname resolved to the caller's cwd -- ./colors.sh,
 # which printed a source error on every zsh startup. $0 is the sourced file's
 # own path in zsh, and in bash it only matters when BASH_SOURCE is populated.
-if [[ -n "${SHELL_DIR:-}" ]] && [[ -f "$SHELL_DIR/colors.sh" ]]; then
-  source "$SHELL_DIR/colors.sh"
+if [[ -n "${DOTFILES_SHELL_DIR:-}" ]] && [[ -f "$DOTFILES_SHELL_DIR/colors.sh" ]]; then
+  source "$DOTFILES_SHELL_DIR/colors.sh"
 else
   source "$(dirname "${BASH_SOURCE[0]:-$0}")/colors.sh"
 fi

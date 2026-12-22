@@ -51,10 +51,10 @@ def test_a_profile_takes_everything_its_tool_sets_reach(tmp_path: Path) -> None:
     machine = load(
         tmp_path,
         {**LINUX, 'tool_sets': ['desk'], 'go_tools': ['own']},
-        flags={'flags': [{'name': 'SHELL_VI_MODE', 'default': True}]},
+        flags={'flags': [{'name': 'DOTFILES_SHELL_VI_MODE', 'default': True}]},
         tool_sets={
             'desk': {'tool_sets': ['shell'], 'go_tools': ['task'], 'logged_in_clis': ['gh']},
-            'shell': {'go_tools': ['gdu'], 'tmux_plugins': True, 'nvim_plugins': True, 'flags': {'SHELL_VI_MODE': False}},
+            'shell': {'go_tools': ['gdu'], 'tmux_plugins': True, 'nvim_plugins': True, 'flags': {'DOTFILES_SHELL_VI_MODE': False}},
         },
     )
 
@@ -63,7 +63,7 @@ def test_a_profile_takes_everything_its_tool_sets_reach(tmp_path: Path) -> None:
     assert dict(machine.declarers['go_tools']) == {'own': '', 'task': 'desk', 'gdu': 'shell'}
     assert machine.declarer('tmux_plugins') == "tool set 'shell'"
     assert machine.wants('nvim_plugins')
-    assert machine.flags['SHELL_VI_MODE'] == 'false'
+    assert machine.flags['DOTFILES_SHELL_VI_MODE'] == 'false'
     assert machine.logged_in_clis == ('gh',)
 
 
@@ -110,12 +110,12 @@ def test_system_packages_true_takes_the_whole_section(tmp_path: Path) -> None:
     assert load(tmp_path, LINUX).subscription('system_packages').coverage is machines.Coverage.NONE
 
 
-FLAGS = {'flags': [{'name': 'SHELL_VI_MODE', 'default': True}, {'name': 'ZSHRC_DEBUG', 'default': False}]}
+FLAGS = {'flags': [{'name': 'DOTFILES_SHELL_VI_MODE', 'default': True}, {'name': 'ZSHRC_DEBUG', 'default': False}]}
 
 
 def test_a_flag_takes_its_default_unless_the_profile_overrides_it(tmp_path: Path) -> None:
-    assert load(tmp_path, LINUX, FLAGS).flags == {'SHELL_VI_MODE': 'true', 'ZSHRC_DEBUG': 'false'}
-    assert load(tmp_path, {**LINUX, 'flags': {'SHELL_VI_MODE': False}}, FLAGS).flags['SHELL_VI_MODE'] == 'false'
+    assert load(tmp_path, LINUX, FLAGS).flags == {'DOTFILES_SHELL_VI_MODE': 'true', 'ZSHRC_DEBUG': 'false'}
+    assert load(tmp_path, {**LINUX, 'flags': {'DOTFILES_SHELL_VI_MODE': False}}, FLAGS).flags['DOTFILES_SHELL_VI_MODE'] == 'false'
 
 
 def test_overriding_a_flag_that_is_not_declared_is_refused(tmp_path: Path) -> None:

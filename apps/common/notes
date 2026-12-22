@@ -9,8 +9,8 @@
 set -euo pipefail
 
 # Source formatting library
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
-source "$SHELL_DIR/formatting.sh"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
+source "$DOTFILES_SHELL_DIR/formatting.sh"
 
 NOTES_DIR="${ZK_NOTEBOOK_DIR:-$HOME/notes}"
 

@@ -6,16 +6,16 @@
 # get stock bash instead: `ls` as ls, `diff` as diff, globs matching case.
 [[ -n "${CLAUDECODE:-}" ]] && return
 
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
 
 # Deployed by `dotfiles symlinks apply`, and sourced without testing for them.
 # Whether they are there is the declaration's question, and `dotfiles symlinks
 # check` answers it by name rather than by a path this file happened to try.
-source "$SHELL_DIR/colors.sh"
-source "$SHELL_DIR/formatting.sh"
-source "$SHELL_DIR/functions.sh"
-source "$SHELL_DIR/aliases.sh"
-source "$SHELL_DIR/prompt.bash"
+source "$DOTFILES_SHELL_DIR/colors.sh"
+source "$DOTFILES_SHELL_DIR/formatting.sh"
+source "$DOTFILES_SHELL_DIR/functions.sh"
+source "$DOTFILES_SHELL_DIR/aliases.sh"
+source "$DOTFILES_SHELL_DIR/prompt.bash"
 
 # Guarded, and deliberately: `~/.env` is written by `dotfiles env apply`, which
 # runs after this file is deployed. A fresh box has a shell before it has this,
@@ -28,7 +28,7 @@ source "$SHELL_DIR/prompt.bash"
 # fall out of step with it. nullglob keeps an unmatched pattern from arriving as
 # a literal, which is bash's default and the reason the old loop tested -r.
 shopt -s nullglob
-for layer_file in "$SHELL_DIR"/*/*/*.sh; do
+for layer_file in "$DOTFILES_SHELL_DIR"/*/*/*.sh; do
   source "$layer_file"
 done
 shopt -u nullglob
@@ -40,7 +40,7 @@ unset layer_file
 # code that deliberately stays out of this repo — internal hostnames and the
 # like. safekeep restores it, so it is legitimately absent between an apply and
 # that restore, and `dotfiles check` is what reports it rather than this line.
-[[ -f "$SHELL_DIR/local.sh" ]] && source "$SHELL_DIR/local.sh"
+[[ -f "$DOTFILES_SHELL_DIR/local.sh" ]] && source "$DOTFILES_SHELL_DIR/local.sh"
 
 # Guarded: rustup writes this, dotfiles never deploys it, so its absence says
 # nothing about whether this machine is converged.

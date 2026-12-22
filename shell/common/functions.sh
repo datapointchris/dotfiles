@@ -3,8 +3,8 @@
 # SC2154 = variables assigned by colors.sh and the other sourced libraries
 # shellcheck disable=SC2016,SC2154
 
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
-source "$SHELL_DIR/colors.sh"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
+source "$DOTFILES_SHELL_DIR/colors.sh"
 
 #@package-lambda
 #--> package-lambda name_of_function.py [requirements.txt]

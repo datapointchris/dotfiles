@@ -17,8 +17,8 @@
 
 set -euo pipefail
 
-SHELL_DIR="${SHELL_DIR:-$HOME/.local/shell}"
-source "$SHELL_DIR/formatting.sh"
+DOTFILES_SHELL_DIR="${DOTFILES_SHELL_DIR:-$HOME/.local/shell}"
+source "$DOTFILES_SHELL_DIR/formatting.sh"
 
 OUTPUT="${WORK_MONITOR_OUTPUT:-HDMI-A-1}"
 MODE="${WORK_MONITOR_MODE:-preferred}"

@@ -7,7 +7,7 @@ export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 export XDG_BIN_HOME="${XDG_BIN_HOME:-$HOME/.local/bin}"
 
-export SHELL_DIR="$HOME/.local/shell"
+export DOTFILES_SHELL_DIR="$HOME/.local/shell"
 export EDITOR="nvim"
 
 # Readline's own search is `$INPUTRC`, then `~/.inputrc`, then `/etc/inputrc`,

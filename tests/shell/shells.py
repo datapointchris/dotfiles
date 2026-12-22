@@ -88,11 +88,11 @@ def shell_out(snippet: str, *args: str, shell: str = 'bash', **environment: str)
     merged stream passes whichever stream the code chose.
     """
     env = {key: value for key, value in os.environ.items() if key not in COLOR_KNOBS}
-    # formatting.sh prefers $SHELL_DIR over its own location when it looks for
+    # formatting.sh prefers $DOTFILES_SHELL_DIR over its own location when it looks for
     # colors.sh, and `.zshrc` exports it — so without this, a test run from a
     # normal shell would read the *deployed* copy under ~/.local/shell and pass
     # while the repo's copy was broken.
-    env['SHELL_DIR'] = str(SHELL_DIR)
+    env['DOTFILES_SHELL_DIR'] = str(SHELL_DIR)
     env.update(environment)
 
     completed = subprocess.run(

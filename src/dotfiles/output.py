@@ -290,7 +290,7 @@ def showing_evidence() -> bool:
     """Whether the per-item rows below a verdict are worth printing.
 
     Read off the console threshold rather than held as a second switch, so `-q`
-    and `LOG_LEVEL` cannot disagree. The rows go through Rich rather than logging,
+    and `DOTFILES_LOG_LEVEL` cannot disagree. The rows go through Rich rather than logging,
     so nothing else connects them to `-q`. The verdict is never suppressed.
     """
     # 310ms → 200ms on `packages --help`, 2026-10-10
@@ -499,7 +499,7 @@ and starts being a page. `-v` expands anything above it.
 
 
 def listing_everything() -> bool:
-    """Whether `-v` (or `LOG_LEVEL=debug`) asked for every item on screen.
+    """Whether `-v` (or `DOTFILES_LOG_LEVEL=debug`) asked for every item on screen.
 
     The same threshold `showing_evidence` reads, from the other end.
     """

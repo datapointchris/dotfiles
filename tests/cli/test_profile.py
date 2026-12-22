@@ -170,7 +170,7 @@ def test_a_profile_round_trips_through_its_file(tmp_path: Path) -> None:
             'platform': {'package_manager': 'apt', 'os_family': 'linux', 'display_stack': 'none', 'virtualization': 'wsl'},
             'overlays': ['~/.config/dotfiles/local-overlay'],
             'github_releases': ['fzf', {'name': 'lazygit', 'max_version': '0.63.0'}],
-            'flags': {'SHELL_VI_MODE': False},
+            'flags': {'DOTFILES_SHELL_VI_MODE': False},
             'check_schedule': False,
         },
         'a test document',
