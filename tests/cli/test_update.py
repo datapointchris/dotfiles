@@ -415,7 +415,7 @@ def test_a_rebuilt_venv_is_held_to_the_lock_the_pull_brought(clone: Path, remote
     commit(remote, 'uv.lock', 'version = 1\n')
 
     result = run_update(clone, built_from=head(clone))
-    export, install = recorded(record)
+    export, install = (json.loads(line) for line in record.read_text().splitlines())
 
     assert result.returncode == ExitCode.CONVERGED, result.stderr
     assert export['argv'][0] == 'export'
@@ -433,7 +433,7 @@ def test_a_lock_uv_will_not_export_leaves_the_venv_alone(clone: Path, remote: Pa
     result = run_update(clone, built_from=head(clone))
 
     assert result.returncode == ExitCode.ISSUE
-    assert [call['argv'][0] for call in recorded(record)] == ['export']
+    assert [json.loads(line)['argv'][0] for line in record.read_text().splitlines()] == ['export']
     assert 'was not rebuilt' in unwrapped(result.stderr)
 
 

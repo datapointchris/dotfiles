@@ -1,252 +1,262 @@
-"""Asking a package manager what it has installed and behind, and upgrading it.
+"""Asking a package manager what it has and is behind on, and every transaction it runs.
 
-The seam is the real binary, shadowed on PATH. What breaks here is never the
-logic — it is a manager's output convention, and every one of them has a
-different one: `pacman -Qu` reports an empty result as a failure, apt names a
-package behind only on the `Inst` lines of an upgrade simulation, and `mas`
-answers with numeric ids. A fake that returns tidy lines would assert nothing
-about any of that.
+The seam is the real binary, shadowed on PATH. What breaks here is a manager's output
+convention, and each has its own: `checkupdates` reports an empty result as a failure, apt
+names a package behind only on the `Inst` lines of an upgrade simulation, and `mas` answers
+with numeric ids. `sudo` is an executable too, so what a transaction escalates is read from
+what that program was handed.
 """
 
 from __future__ import annotations
 
-import stat
 from pathlib import Path
 
 import pytest
+from spies import install_spy
+from spies import recorded
 
+from dotfiles.privilege import Authorization
+from dotfiles.privilege import Privilege
+from dotfiles.privilege import refusal
+from dotfiles.providers import Kind
+from dotfiles.providers import Result
 from dotfiles.providers import syspkg
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Transactions
+# ─────────────────────────────────────────────────────────────────────────────
 
-def executable(directory: Path, name: str, script: str) -> Path:
-    """See `executable` in tests/conftest.py for why this is copied rather than imported."""
-    target = directory / name
-    target.write_text(script)
-    target.chmod(target.stat().st_mode | stat.S_IEXEC)
-    return target
+VERBS = {'install': syspkg.install, 'uninstall': syspkg.uninstall}
+WHOLE_MACHINE = {'refresh': syspkg.refresh, 'upgrade': syspkg.upgrade}
 
 
-def manager(fake_bin: Path, name: str, body: str) -> None:
-    """A manager that answers `--version` and then behaves as `body` says.
+def transact(verb: str, manager: str, privilege: Privilege) -> Result:
+    if verb in WHOLE_MACHINE:
+        return WHOLE_MACHINE[verb](manager, privilege)
+    return VERBS[verb](manager, ['ripgrep', 'fd'], privilege)
 
-    The `--version` probe is how `outdated` decides a manager exists at all, so a
-    fake without it is a manager that is not installed rather than one that
-    answered.
+
+@pytest.fixture
+def escalated(home: Path, fake_bin: Path, tmp_path: Path) -> Path:
+    """The record of a `sudo` that grants root to anyone and runs what it was handed."""
+    record = tmp_path / 'sudo-argv'
+    install_spy(fake_bin, record, name='sudo', does="argv[0] == '-n' or os.execvp(argv[0], argv)")
+    return record
+
+
+@pytest.mark.parametrize(
+    ('verb', 'manager', 'command', 'escalates'),
+    [
+        ('install', 'pacman', 'pacman -S --needed --noconfirm ripgrep fd', True),
+        ('install', 'aur', 'yay -S --needed --noconfirm ripgrep fd', False),
+        ('install', 'apt', 'apt-get install -y ripgrep fd', True),
+        ('install', 'brew', 'brew install --quiet ripgrep fd', False),
+        ('install', 'cask', 'brew install --quiet --cask --adopt ripgrep fd', False),
+        ('install', 'mas', 'mas install ripgrep fd', False),
+        ('install', 'flatpak', 'flatpak install -y flathub ripgrep fd', False),
+        ('refresh', 'pacman', 'pacman -Syu --noconfirm', True),
+        ('refresh', 'apt', 'apt-get update', True),
+        ('upgrade', 'pacman', 'pacman -Syu --noconfirm', True),
+        ('upgrade', 'apt', 'apt-get upgrade -y', True),
+        ('upgrade', 'brew', 'brew upgrade', False),
+        ('uninstall', 'pacman', 'pacman -R --noconfirm ripgrep fd', True),
+        ('uninstall', 'apt', 'dpkg --remove ripgrep fd', True),
+        ('uninstall', 'brew', 'brew uninstall --force ripgrep fd', False),
+    ],
+)
+def test_a_transaction_asks_nobody_escalates_only_where_it_must_and_is_streamed(
+    fake_bin: Path,
+    escalated: Path,
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    verb: str,
+    manager: str,
+    command: str,
+    escalates: bool,
+) -> None:
+    """`sudo brew` is an error message and `sudo yay` is a build running as root, so which
+    manager escalates is written out here rather than read off `ESCALATES`.
+
+    Unattended, pacman without `--noconfirm` stops at a prompt that nobody answers.
+    `apt-get remove -y` takes reverse dependencies with the name, and brew exits 0 from
+    refusing a pinned formula. A silent transaction over a whole machine reads as a hung run.
     """
-    executable(fake_bin, name, f'#!/bin/sh\n[ "$1" = "--version" ] && exit 0\n{body}\n')
+    binary, *arguments = command.split()
+    asked = tmp_path / 'argv'
+    install_spy(fake_bin, asked, name=binary, said='narrating\n')
+
+    result = transact(verb, manager, Privilege())
+
+    assert (result.ok, result.kind) == (True, Kind.APPLIED), result.detail
+    assert recorded(asked) == [arguments]
+    assert recorded(escalated) == ([['-n', 'true'], command.split()] if escalates else [])
+    assert 'narrating' in capfd.readouterr().err
 
 
-def test_a_current_pacman_answers_nothing_rather_than_refusing(fake_bin: Path) -> None:
-    """`checkupdates` exits 2 having printed nothing when everything is current —
-    the grep convention for an empty result, not an error.
+@pytest.mark.parametrize('verb', ['install', 'refresh', 'upgrade', 'uninstall'])
+def test_a_machine_that_cannot_escalate_reports_a_refusal_and_runs_nothing(
+    home: Path, fake_bin: Path, unprivileged: Privilege, tmp_path: Path, verb: str
+) -> None:
+    """A box with no sudo installs everything unprivileged and reports the rest, where an
+    exception escaping would end the walk."""
+    install_spy(fake_bin, tmp_path / 'argv', name='pacman')
 
-    Reading it as a refusal is what the first version of this did, and it reported
-    a fully-current Arch box as unmeasurable rather than converged.
+    result = transact(verb, 'pacman', unprivileged)
+
+    assert (result.ok, result.kind) == (False, Kind.PRIVILEGE_UNAVAILABLE)
+    assert result.detail == refusal(Authorization.UNAVAILABLE)
+    assert recorded(tmp_path / 'argv') == []
+
+
+@pytest.mark.parametrize(
+    ('verb', 'manager', 'binary'),
+    [('install', 'apt', 'apt-get'), ('install', 'brew', 'brew'), ('refresh', 'apt', 'apt-get'), ('upgrade', 'apt', 'apt-get')]
+    + [('uninstall', 'brew', 'brew')],
+)
+def test_a_transaction_that_exits_non_zero_carries_its_status(
+    fake_bin: Path, escalated: Path, tmp_path: Path, verb: str, manager: str, binary: str
+) -> None:
+    """The status is what separates "apt could not resolve that" from "apt was never run". A
+    failed removal stops the install that it was clearing the way for."""
+    install_spy(fake_bin, tmp_path / 'argv', name=binary, code=100)
+
+    result = transact(verb, manager, Privilege())
+
+    assert (result.ok, result.kind) == (False, Kind.COMMAND_FAILED)
+    assert 'exited 100' in result.detail
+
+
+@pytest.mark.parametrize(
+    ('manager', 'unit', 'stopped', 'asked'),
+    [
+        pytest.param('pacman', 'syncthing.service', ['syncthing.service'], [], id='systemd'),
+        pytest.param('pacman', '', [], [], id='no-unit'),
+        pytest.param('brew', '', [], [['services', 'stop', 'syncthing']], id='homebrew'),
+    ],
+)
+def test_a_package_has_its_service_stopped_before_it_is_removed(
+    home: Path,
+    fake_bin: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    manager: str,
+    unit: str,
+    stopped: list[str],
+    asked: list[list[str]],
+) -> None:
+    """Neither `pacman -R` nor `brew uninstall` stops a running daemon, so the process would
+    outlive its package holding the ports its replacement needs. Homebrew names its own
+    labels, so `brew services` is what knows them. A blank unit must not reach `systemctl`."""
+    disabled: list[str] = []
+    monkeypatch.setattr(syspkg.systemd, 'disable', disabled.append)
+    install_spy(fake_bin, tmp_path / 'systemctl-argv', name='systemctl')
+    install_spy(fake_bin, tmp_path / 'brew-argv', name='brew')
+
+    syspkg.stop_service(manager, 'syncthing', unit)
+
+    assert disabled == stopped
+    assert recorded(tmp_path / 'brew-argv') == asked
+
+
+@pytest.mark.parametrize('code', [0, 1, None], ids=['answers', 'is-broken', 'is-absent'])
+def test_a_manager_is_available_only_when_its_binary_answers(home: Path, fake_bin: Path, tmp_path: Path, code: int | None) -> None:
+    """A cask is a brew formula, so a machine with brew has casks and one without has neither."""
+    if code is not None:
+        install_spy(fake_bin, tmp_path / 'argv', name='brew', code=code)
+
+    assert (syspkg.available('brew'), syspkg.available('cask')) == (code == 0, code == 0)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Currency
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def answering(fake_bin: Path, record: Path, name: str, *, said: str = '', to_stderr: str = '', code: int = 0, does: str = '') -> None:
+    """A manager that answers `--version`, which is how `outdated` tells that one is installed."""
+    probe = "if argv == ['--version']: sys.exit()\n"
+    install_spy(fake_bin, record, name=name, said=said, code=code, does=f'{probe}sys.stderr.write({to_stderr!r})\n{does}')
+
+
+@pytest.mark.parametrize(
+    ('manager', 'binary', 'said', 'to_stderr', 'code', 'behind'),
+    [
+        pytest.param('pacman', 'checkupdates', 'curl 8.5 -> 8.6\nlinux 6.9 -> 6.10\n', '', 0, {'curl', 'linux'}, id='pacman'),
+        pytest.param('pacman', 'checkupdates', '', '', 2, set(), id='pacman-current'),
+        pytest.param('pacman', 'checkupdates', '', '==> ERROR: Cannot fetch updates\n', 1, None, id='pacman-failed'),
+        pytest.param('brew', 'brew', 'ollama\n', '✔︎ Cask copilot-money\n', 0, {'ollama'}, id='brew-narrating'),
+        pytest.param('brew', 'brew', '', '', 1, None, id='brew-failed-in-silence'),
+        pytest.param('mas', 'mas', '497799835 Xcode (15.0 -> 15.1)\n', '', 0, {'497799835'}, id='mas-by-id'),
+        pytest.param('mas', 'nothing-installed', '', '', 0, None, id='not-installed'),
+    ],
+)
+def test_what_is_behind_is_read_in_each_managers_own_convention(
+    home: Path, fake_bin: Path, tmp_path: Path, manager: str, binary: str, said: str, to_stderr: str, code: int, behind: set[str] | None
+) -> None:
+    """None is "could not say" and an empty set is "nothing is behind". Read as one another, a
+    current Arch box is unmeasurable, or an unmeasured one is current.
+
+    A `pacman` that would answer is on PATH throughout, because `pacman -Qu` reports what was
+    behind at the last sync and nothing published since.
     """
-    manager(fake_bin, 'checkupdates', 'exit 2')
+    answering(fake_bin, tmp_path / 'argv', 'pacman', said='stale-answer 1.0 -> 2.0\n')
+    answering(fake_bin, tmp_path / 'argv', binary, said=said, to_stderr=to_stderr, code=code)
 
-    assert syspkg.outdated('pacman') == frozenset()
-
-
-def test_a_pacman_read_that_actually_failed_is_still_a_non_answer(fake_bin: Path) -> None:
-    """Only a *silent* non-zero exit is the empty result. One that said something is
-    a sync that failed or a missing fakeroot, and answering "nothing to upgrade" on
-    the strength of an error message would report a machine current that nobody
-    measured."""
-    manager(fake_bin, 'checkupdates', 'echo "==> ERROR: Cannot fetch updates" >&2\nexit 1')
-
-    assert syspkg.outdated('pacman') is None
+    assert syspkg.outdated(manager) == behind
 
 
-def test_pacmans_names_are_taken_from_the_version_lines(fake_bin: Path) -> None:
-    manager(fake_bin, 'checkupdates', 'printf "curl 8.5.0-1 -> 8.6.0-1\\nlinux 6.9-1 -> 6.10-1\\n"')
-
-    assert syspkg.outdated('pacman') == frozenset({'curl', 'linux'})
-
-
-def test_pacman_currency_is_read_through_checkupdates_rather_than_off_the_sync_database(fake_bin: Path) -> None:
-    """`pacman -Qu` compares against `/var/lib/pacman/sync`, so it reports what was
-    behind at the last `-Sy` and nothing published since.
-
-    Measured 2026-08-22 against a database 39 hours old: `pacman -Qu` printed
-    nothing while ten packages were behind, and `plan` said "pacman has nothing to
-    upgrade". A shadowed `pacman` that would answer is what pins the read to the
-    synced copy — if the command ever goes back, this test finds those two names.
-    """
-    manager(fake_bin, 'pacman', 'printf "stale-answer 1.0 -> 2.0\\n"')
-    manager(fake_bin, 'checkupdates', 'printf "fresh-answer 1.0 -> 2.0\\n"')
-
-    assert syspkg.outdated('pacman') == frozenset({'fresh-answer'})
-
-
-SIMULATED_CURL = 'Inst curl [8.4.0] (8.5.0 Ubuntu:24.04/noble-updates [amd64])\\nConf curl (8.5.0 Ubuntu:24.04/noble-updates [amd64])\\n'
-"""The two lines `apt-get -s upgrade` prints for a package it would upgrade, escaped for `printf`."""
-
-
-def test_a_phased_update_the_upgrade_would_defer_is_not_behind(fake_bin: Path) -> None:
-    """Ubuntu phases an update out to a share of machines, and `apt-get upgrade`
-    defers it on the rest while `apt list --upgradable` still lists it.
-
-    Read off the listing, a deferred package reads behind until its phase
-    arrives. The simulation names it only in its summary, indented under a
-    heading, and never on an `Inst` line.
-    """
-    summary = 'Calculating upgrade...\\nThe following upgrades have been deferred due to phasing:\\n  tmux\\n'
-    manager(fake_bin, 'apt-get', f'[ "$1" = update ] && exit 0\nprintf "{summary}{SIMULATED_CURL}"')
-
-    assert syspkg.outdated('apt') == frozenset({'curl'})
-
-
-def test_apt_currency_is_read_against_an_index_this_run_refreshed(fake_bin: Path) -> None:
-    """apt compares against `/var/lib/apt/lists`, so it answers from whenever that
-    was last updated as root.
-
-    Measured 2026-08-22 in the Ubuntu test image: the machine's own lists reported
-    nothing upgradable while a refreshed copy reported eighteen packages. Both
-    commands are asserted to carry the redirect, because one of them missing it is
-    the shape that either reads the stale index or writes the machine's.
-    """
-    argv = fake_bin / 'apt-argv'
-    manager(fake_bin, 'apt-get', f'printf "%s\\n" "$*" >> {argv}\n[ "$1" = update ] && exit 0\nprintf "{SIMULATED_CURL}"')
-
-    assert syspkg.outdated('apt') == frozenset({'curl'})
-    handed = argv.read_text().splitlines()
-    assert [line.split()[0] for line in handed] == ['update', '-s']
-    assert all('Dir::State::lists=' in line and 'Dir::Cache=' in line for line in handed)
-
-
-def test_an_apt_refresh_that_fails_is_a_non_answer_rather_than_a_smaller_one(fake_bin: Path) -> None:
-    """A count taken against an index nothing refreshed is a count nobody measured.
-
-    The simulation would answer from whatever the seed held, and an empty seed answers
-    *nothing behind* — a machine reported current by a run that reached no archive.
-    This repo's own Debian image builds that state: its Dockerfile runs `rm -rf
-    /var/lib/apt/lists/*`, so only the network is missing.
-
-    `None` is what the pacman path already answers for the same failure, and it is
-    what `by_currency` turns into UNKNOWN with a cause.
-    """
-    manager(fake_bin, 'apt-get', f'[ "$1" = update ] && echo "could not resolve host" >&2 && exit 100\nprintf "{SIMULATED_CURL}"')
-
-    assert syspkg.outdated('apt') is None
-
-
-def test_a_currency_read_that_never_answers_is_not_read_as_nothing_behind(fake_bin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`EMPTY_IS_NONZERO` decodes "exited non-zero having printed nothing" as
-    *nothing to upgrade*, which is `checkupdates`' and `yay`'s convention.
-
-    A read that hit its deadline exits non-zero too, and reading that the same way
-    would report a firewalled Arch box as current — the exact answer
-    `syspkg.CURRENCY_SECONDS` exists to stop it giving. `effects.run` names the
-    expiry in the transcript, so the silence test separates them.
-    """
+def test_a_currency_read_that_never_answers_is_not_read_as_nothing_behind(
+    home: Path, fake_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read that hit its deadline exits non-zero in silence too, which is how `checkupdates`
+    says that nothing is behind. A firewalled Arch box would read as current."""
     monkeypatch.setattr(syspkg, 'CURRENCY_SECONDS', 0.2)
-    manager(fake_bin, 'checkupdates', 'sleep 5')
+    answering(fake_bin, tmp_path / 'argv', 'checkupdates', does='import time; time.sleep(5)')
 
     assert syspkg.outdated('pacman') is None
 
 
-def test_a_managers_progress_on_stderr_is_not_a_package_behind(fake_bin: Path) -> None:
-    """`brew outdated --formula --quiet` prints the answer on stdout while brew's
-    auto-update writes progress to stderr. Read from the merged transcript, the
-    decoration becomes a package name: `2 brew package(s) behind: ollama, ✔︎` on a
-    machine that is behind on one.
-    """
-    manager(fake_bin, 'brew', 'printf "✔︎ Cask copilot-money\\n" >&2\nprintf "ollama\\n"')
-
-    assert syspkg.outdated('brew') == frozenset({'ollama'})
+SIMULATION = """Calculating upgrade...
+The following upgrades have been deferred due to phasing:
+  tmux
+Inst curl [8.4.0] (8.5.0 Ubuntu:24.04/noble-updates [amd64])
+Conf curl (8.5.0 Ubuntu:24.04/noble-updates [amd64])
+"""
+"""What `apt-get -s upgrade` prints where one package is behind and Ubuntu phases another out to other machines first."""
 
 
-def test_an_app_store_app_is_named_by_the_id_it_is_addressed_by(fake_bin: Path) -> None:
-    """`mas outdated` prints `<id> <name> (<old> -> <new>)`, and the id is both
-    field one and the only thing `mas install` accepts."""
-    manager(fake_bin, 'mas', 'printf "497799835 Xcode (15.0 -> 15.1)\\n"')
+@pytest.mark.parametrize(
+    ('refuses', 'behind', 'reached'), [('', {'curl'}, 2), ('update', None, 1), ('-s', None, 2)], ids=['answers', 'no-refresh', 'no-answer']
+)
+def test_apt_currency_is_read_against_an_index_this_run_refreshed(
+    home: Path, fake_bin: Path, tmp_path: Path, refuses: str, behind: set[str] | None, reached: int
+) -> None:
+    """apt answers from whenever `/var/lib/apt/lists` was last updated as root, so both
+    commands carry the redirect to a private copy. One without it reads the stale index or
+    writes the machine's. A refresh that failed is a non-answer, because an empty index
+    reports nothing behind."""
+    does = f"if argv[0] == {refuses!r}: sys.exit(100)\nif argv[0] == 'update': sys.exit()"
+    answering(fake_bin, tmp_path / 'argv', 'apt-get', said=SIMULATION, does=does)
 
-    assert syspkg.outdated('mas') == frozenset({'497799835'})
+    assert syspkg.outdated('apt') == behind
 
-
-def test_a_manager_that_is_not_installed_answers_nothing_at_all(fake_bin: Path) -> None:
-    """None rather than an empty set: "nothing is behind" and "nobody asked" are
-    the difference between a converged row and an unmeasurable one."""
-    assert syspkg.outdated('brew') is None
-
-
-def test_every_manager_that_installs_can_also_be_asked_and_upgraded() -> None:
-    """Three tables over one set of keys, and a manager missing from one of them
-    fails at a different time than the commit that added it: absent from OUTDATED
-    it is permanently unmeasurable, absent from UPGRADE it raises KeyError inside
-    a repair."""
-    assert set(syspkg.OUTDATED) == set(syspkg.INSTALL)
-    assert set(syspkg.UPGRADE) == set(syspkg.INSTALL)
+    handed = recorded(tmp_path / 'argv')[1:]
+    assert [argv[0] for argv in handed] == ['update', '-s'][:reached]
+    for argv in handed:
+        assert [part.partition('=')[0] for part in argv[-4:]] == ['-o', 'Dir::State::lists', '-o', 'Dir::Cache']
 
 
-def test_every_manager_a_reader_is_told_to_remove_with_can_also_be_removed_with() -> None:
-    """`REMOVE` is a sentence to paste and `UNINSTALL` is argv to run, and a manager
-    in one and not the other fails at a different time than the commit that added
-    it: absent from `UNINSTALL` it raises KeyError inside a repair, absent from
-    `REMOVE` it offers a blank command to whoever was refused."""
+def test_every_manager_has_a_row_in_every_table_it_is_looked_up_in() -> None:
+    """A manager missing from one fails later than the commit that added it: absent from
+    OUTDATED it is unmeasurable for good, and absent from UPGRADE or UNINSTALL it raises
+    inside a repair."""
+    assert set(syspkg.OUTDATED) == set(syspkg.UPGRADE) == set(syspkg.INSTALL)
     assert set(syspkg.UNINSTALL) == set(syspkg.REMOVE)
     assert set(syspkg.UNINSTALL) >= syspkg.REMOVES_AS_ROOT
 
 
-def test_a_systemd_package_has_its_unit_stopped_before_it_is_removed(fake_bin: Path, monkeypatch) -> None:
-    """Neither `pacman -R` nor `apt-get remove` stops a running daemon, so without
-    this the displaced process outlives its own package and holds the ports and the
-    state directory the replacement is about to be pointed at."""
-    stopped: list[str] = []
-    monkeypatch.setattr(syspkg.systemd, 'disable', lambda unit: stopped.append(unit))
-    executable(fake_bin, 'systemctl', '#!/bin/sh\nexit 0\n')
-
-    syspkg.stop_service('pacman', 'syncthing', 'syncthing.service')
-
-    assert stopped == ['syncthing.service']
-
-
-def test_a_homebrew_package_has_its_service_stopped_through_brew(fake_bin: Path) -> None:
-    """The label Homebrew generates is its own, so `brew services` is what knows it."""
-    log = fake_bin / 'argv'
-    executable(fake_bin, 'brew', f'#!/bin/sh\nprintf "%s\\n" "$*" >> {log}\nexit 0\n')
-
-    syspkg.stop_service('brew', 'syncthing', '')
-
-    assert log.read_text().splitlines() == ['services stop syncthing']
-
-
-def test_a_package_declaring_no_unit_stops_nothing_on_linux(fake_bin: Path, monkeypatch) -> None:
-    """Most superseded packages are commands. A blank unit name must not become a
-    `systemctl --user disable --now` against the empty string."""
-    stopped: list[str] = []
-    monkeypatch.setattr(syspkg.systemd, 'disable', lambda unit: stopped.append(unit))
-    executable(fake_bin, 'systemctl', '#!/bin/sh\nexit 0\n')
-
-    syspkg.stop_service('pacman', 'ripgrep', '')
-
-    assert stopped == []
-
-
-def test_a_manager_that_refuses_the_removal_says_so(fake_bin: Path, unprivileged) -> None:
-    """A failed removal is what stops the install that was clearing the way for it,
-    so it has to come back as a failure rather than as a quiet success."""
-    executable(fake_bin, 'brew', '#!/bin/sh\nexit 1\n')
-
-    assert not syspkg.uninstall('brew', ['syncthing'], unprivileged).ok
-
-
 def test_the_networked_reads_are_the_ones_with_no_local_index_worth_reading() -> None:
-    """Flathub's available versions live on Flathub, the App Store has no offline
-    catalog, and `yay -Qu` asks the AUR's RPC about every AUR package.
-
-    `pacman` and `apt` are the two a reader would not predict. Both really do have a
-    local index, which is exactly the problem: it is as old as the last sync, and a
-    stale one reports a machine current. Each read refreshes a private copy first,
-    which is the round trip that puts them here.
-
-    brew and its casks stay out, and that records what was checked rather than a
-    claim they are exempt — `brew outdated` reads a local tap clone and this has not
-    been measured on a Mac.
-
-    Membership decides only what a run declining the network skips. Every read verb
-    measures, so all five are asked on a plain `plan` or `check`.
-    """
-    assert sorted(syspkg.NETWORKED) == ['apt', 'aur', 'flatpak', 'mas', 'pacman']
-    assert set(syspkg.OUTDATED) > syspkg.NETWORKED
+    """Membership decides what a run declining the network skips. `pacman` and `apt` do have a
+    local index, which is as old as the last sync, so each read refreshes a private copy first.
+    brew and its casks read a local tap clone, and nobody has measured that on a Mac."""
+    assert {'apt', 'aur', 'flatpak', 'mas', 'pacman'} == syspkg.NETWORKED

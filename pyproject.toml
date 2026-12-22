@@ -82,7 +82,7 @@ exclude_lines = [
   # construction, so counting them leaves statements no test can ever take and a
   # percentage that cannot reach itself. Anchored, because a NotImplementedError
   # carrying an argument is a real refusal a caller turns into a Refusal, and
-  # `registry.py:163` is one that tests/install/test_provider_seams.py drives.
+  # `registry.Provider.install` is one that tests/install/test_provider_seams.py drives.
   "^\\s*\\.\\.\\.$",
   "raise NotImplementedError$",
 ]

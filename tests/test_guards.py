@@ -35,6 +35,8 @@ import guards
 import pytest
 from guards import WouldInstall
 from guards import WroteOntoThisMachine
+from spies import install_spy
+from spies import recorded
 
 from dotfiles import engine
 from dotfiles import logging as dotfiles_logging
@@ -218,6 +220,19 @@ def test_uv_tool_update_shell_is_refused_wherever_the_tool_directories_point(tmp
 
     with pytest.raises(WouldInstall):
         subprocess.run(['uv', 'tool', 'update-shell'], env=environment, capture_output=True, check=False)
+
+
+def test_an_install_runs_where_the_program_on_path_is_a_spy(tmp_path: Path, fake_bin: Path) -> None:
+    """The refused program is a link to `true`, so a narrowed guard's probe installs nothing."""
+    (fake_bin / 'cargo').symlink_to('/usr/bin/true')
+    with pytest.raises(WouldInstall):
+        subprocess.run(['cargo', 'install', 'bat'], check=False)
+
+    (fake_bin / 'cargo').unlink()
+    install_spy(fake_bin, tmp_path / 'record', name='cargo')
+    subprocess.run(['cargo', 'install', 'bat'], check=False)
+
+    assert recorded(tmp_path / 'record') == [['install', 'bat']]
 
 
 def is_refused(target: Path, verb: str) -> bool:

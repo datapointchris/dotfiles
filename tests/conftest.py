@@ -35,6 +35,7 @@ import sys  # noqa: E402
 import tempfile  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
 from pathlib import Path  # noqa: E402
+from shutil import which  # bound here, so a test's patch on `shutil.which` does not reach the install guard
 from types import ModuleType  # noqa: E402
 
 import guards  # noqa: E402
@@ -44,6 +45,7 @@ import pytest  # noqa: E402
 from fake_upstreams import FakeUpstreams
 from guards import WouldInstall  # noqa: E402
 from guards import WroteOntoThisMachine  # noqa: E402
+from spies import is_spy
 
 from dotfiles import coordinates  # noqa: E402
 from dotfiles import github_release  # noqa: E402
@@ -212,11 +214,14 @@ INSTALLING = {
 A pair rather than a binary name, because `go version` and `uv --version` are
 reads a unit test may legitimately want and only the second word separates them.
 
+A listed pair runs where the program PATH finds for it is one `spies.install_spy`
+wrote, because a spy records its argv and installs nothing. Any other program is
+refused, a fake a test wrote itself and a link to a real one included.
+
 Removals are deliberately absent, and so are the two supervisors. Every test that
 drives one puts a fake `brew`, `pacman`, `launchctl` or `systemctl` on PATH and
-asserts the argv it was handed — which is what spying on argv means, and a
-denylisted pair blocks it whether the binary on PATH is real or not. The
-one call that pattern does not reach is `no_stopping_this_machines_daemons`.
+asserts the argv it was handed. The one call that pattern does not reach is
+`no_stopping_this_machines_daemons`.
 """
 
 REDIRECTED_STATE = 'Dir::State::lists='
@@ -251,7 +256,11 @@ def would_change_this_machine(argv: tuple[str, ...], env: dict[str, str] | None 
     """Whether a denylisted pair is really the form that writes to the machine."""
     if argv[:2] not in INSTALLING:
         return False
-    if argv[:3] == ('uv', 'tool', 'install') and uv_writes_only_under_tmp(dict(os.environ) if env is None else env):
+    environment = dict(os.environ) if env is None else env
+    if argv[:3] == ('uv', 'tool', 'install') and uv_writes_only_under_tmp(environment):
+        return False
+    found = which(argv[0], path=environment.get('PATH', ''))
+    if found is not None and is_spy(Path(found)):
         return False
     redirected = any(part.startswith(REDIRECTED_STATE) for part in argv)
     return not (redirected and argv[:2] in REDIRECTABLE)

@@ -1,14 +1,12 @@
 """The vendors that ship themselves: what each one decides, and when.
 
-No network and no subprocesses. What a custom installer *is* is a decision about
-whether to act and a handful of downloads and commands, so the seam is
-`effects.fetch` and `effects.run` — recorded rather than performed, which makes
-the interesting assertion "what did it decide to do" rather than "did it work".
+Each vendor's host is answered where the socket would be, and every command an installer
+starts is an executable the test put on PATH. A vendor's own script runs in a real `bash`,
+and leaves behind what the test reads.
 
-Real `packages.yml` entries throughout, unlike `test_ghrelease.py`, which
-registers synthetic assets. There is nothing generic here to exercise: the
-function *is* the tool, keyed by the name it is declared under, so a synthetic
-entry would test a function that does not exist.
+Real `packages.yml` entries throughout, unlike `test_ghrelease.py`, which registers
+synthetic assets. The function *is* the tool, keyed by the name it is declared under, so a
+synthetic entry would test a function that does not exist.
 """
 
 from __future__ import annotations
@@ -19,16 +17,16 @@ import io
 import shutil
 import tarfile
 import zipfile
-from itertools import chain
 from pathlib import Path
 
 import pytest
+from fake_upstreams import FakeUpstreams
 from resolved_profiles import resolved
+from spies import executable
+from spies import install_spy
+from spies import recorded
 
 from dotfiles import catalog
-from dotfiles import effects
-from dotfiles import evidence
-from dotfiles import github_release
 from dotfiles import paths
 from dotfiles import plan as planning
 from dotfiles import providers
@@ -36,33 +34,31 @@ from dotfiles import routing
 from dotfiles.coordinates import Arch
 from dotfiles.coordinates import OSFamily
 from dotfiles.coordinates import Target
-from dotfiles.effects import Completed
 from dotfiles.providers import Kind
 from dotfiles.providers import custom
 
 LINUX = Target(OSFamily.LINUX, Arch.X86_64)
+LINUX_ARM = Target(OSFamily.LINUX, Arch.ARM64)
 DARWIN = Target(OSFamily.DARWIN, Arch.ARM64)
+
+ONLINE = routing.Routes()
 OFFLINE = routing.Routes(everything=True, offline=True)
 
-SCRIPT = b'#!/bin/sh\necho installed\n'
+BASH = shutil.which('bash') or '/bin/bash'
+
+OLD = '#!/bin/sh\necho 1.0.0\n'
+NEW = b'#!/bin/sh\necho 9.9.9\n'
 
 
 @pytest.fixture(scope='module')
-def declared() -> catalog.Catalog:
-    return catalog.load()
+def declared() -> dict[str, catalog.CustomInstaller]:
+    section = catalog.load().section('custom_installers')
+    return {entry.name: entry for entry in section if isinstance(entry, catalog.CustomInstaller)}
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch) -> Path:
-    root = tmp_path / 'home'
-    (root / '.local' / 'bin').mkdir(parents=True)
-    monkeypatch.setenv('HOME', str(root))
-    monkeypatch.setenv('PATH', str(root / '.local' / 'bin'))
-    return root
-
-
-@pytest.fixture
-def bundle(tmp_path, monkeypatch) -> Path:
+def bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An offline bundle with nothing in it yet."""
     root = tmp_path / 'staged'
     staged = root / 'dotfiles-offline-v20260814T190203Z-box-linux-x86_64'
     (staged / 'scripts').mkdir(parents=True)
@@ -71,116 +67,17 @@ def bundle(tmp_path, monkeypatch) -> Path:
     return staged
 
 
-class Runs:
-    """Every command an installer would have started, and what it was told back.
-
-    Answers are matched against any part of the argv, so a test names the thing
-    it cares about (`'update'`, `'install.sh'`) rather than reproducing the whole
-    command line the function happens to build.
-
-    A successful `git clone` creates its destination and a `bash <script>` has its
-    body read, both before returning. Everything an installer stages sits in a
-    temporary directory it deletes on the way out, so a recorder that only kept
-    the argv would leave every assertion about *what* was run unanswerable.
-    """
-
-    def __init__(self, **answers: Completed) -> None:
-        self.answers = answers
-        self.calls: list[tuple[str, ...]] = []
-        self.scripts: list[bytes] = []
-
-    def __call__(self, command, *, cwd=None, env=None, output=effects.Output.STREAM) -> Completed:
-        argv = tuple(str(part) for part in command)
-        self.calls.append(argv)
-        answer = next((completed for key, completed in self.answers.items() if any(key in part for part in argv)), Completed(argv, 0, ''))
-        # A fake naming only what a command printed means it printed it on stdout.
-        # A real `Output.QUIET` run fills both fields and every parser reads
-        # `stdout`, so without this a fixture would model an answer no subprocess
-        # can produce — and the gpg fingerprint read would find nothing.
-        answer = dc.replace(answer, stdout=answer.stdout or answer.transcript)
-
-        if argv[0] == 'bash' and Path(argv[1]).is_file():
-            self.scripts.append(Path(argv[1]).read_bytes())
-        if answer.ok and argv[:2] == ('git', 'clone'):
-            Path(argv[-1]).mkdir(parents=True, exist_ok=True)
-        return answer
-
-    def ran(self, fragment: str) -> bool:
-        return any(fragment in part for part in chain.from_iterable(self.calls))
-
-
-class Fetches:
-    """Every URL an installer would have downloaded, with a body per URL."""
-
-    def __init__(
-        self,
-        bodies: dict[str, bytes] | None = None,
-        refuse: tuple[str, ...] = (),
-        reason: str = 'ConnectError: certificate verify failed: unable to get local issuer certificate',
-    ) -> None:
-        self.bodies = bodies or {}
-        self.refuse = refuse
-        self.reason = reason
-        self.urls: list[str] = []
-
-    def __call__(self, url: str, destination: Path, **_kwargs) -> github_release.Fetched:
-        """`Fetched`, not a bool, because that is what `effects.fetch` answers.
-
-        A double returning a bare `False` would still read as a failure at every
-        `if not fetch(...)`, so this is not about the branch — it is about `.reason`,
-        which the providers now quote into their own messages. A refusal carries the
-        text a TLS-intercepting proxy would produce, so a test can assert the cause
-        survives the trip rather than only that the install failed.
-        """
-        self.urls.append(url)
-        if any(part in url for part in self.refuse):
-            return github_release.Fetched(False, self.reason)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(self.bodies.get(url, SCRIPT))
-        return github_release.Fetched(True)
-
-
 @pytest.fixture
-def effected(monkeypatch):
-    """Install the two recorders, defaulting to "everything worked, silently"."""
-
-    def install(runs: Runs | None = None, fetches: Fetches | None = None) -> tuple[Runs, Fetches]:
-        runs, fetches = runs or Runs(), fetches or Fetches()
-        monkeypatch.setattr(effects, 'run', runs)
-        monkeypatch.setattr(effects, 'fetch', fetches)
-        return runs, fetches
-
-    return install
+def bash(fake_bin: Path) -> None:
+    (fake_bin / 'bash').symlink_to(BASH)
 
 
-def stub_binary(home: Path, name: str) -> Path:
-    binary = home / '.local' / 'bin' / name
-    binary.write_bytes(SCRIPT)
-    binary.chmod(0o755)
-    return binary
-
-
-def reports(monkeypatch, **versions: str | None) -> None:
-    """What each executable would say if asked its version."""
-    monkeypatch.setattr(evidence, 'reported_version', lambda executable: versions.get(executable))
-
-
-def latest(monkeypatch, tag: str | None) -> None:
-    monkeypatch.setattr(github_release, 'latest_version', lambda repo, prefix='': tag)
-
-
-def unreadable(monkeypatch, *, reached: bool = True) -> None:
-    """The releases API refusing to answer, which `latest` cannot express: None
-    there is a repo that published nothing, and the two want different sentences.
-
-    `reached` is what the exception carries to tell a service that answered and
-    refused from bytes that never arrived.
-    """
-
-    def refuse(repo: str, prefix: str = '') -> str:
-        raise github_release.Unreadable(f'could not read the releases of {repo}', reached=reached)
-
-    monkeypatch.setattr(github_release, 'latest_version', refuse)
+def put_in_place(home: Path, entry: catalog.CustomInstaller) -> Path:
+    """This tool at an old version: its checkout where it has one, and its binary."""
+    if entry.installed_path:
+        Path(entry.installed_path).expanduser().mkdir(parents=True)
+    (home / '.local' / 'share' / entry.name / '.git').mkdir(parents=True)
+    return executable(home / '.local' / 'bin', entry.executable, OLD)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -188,262 +85,213 @@ def unreadable(monkeypatch, *, reached: bool = True) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-class TestCorpus:
-    """The half `validate.py` cannot ask, because it runs against a synthetic tree."""
-
-    def test_every_declared_installer_has_a_function(self, declared):
-        assert {entry.name for entry in declared.section('custom_installers')} <= set(custom.INSTALLERS)
-
-    def test_no_function_names_a_tool_nothing_declares(self, declared):
-        """The reverse direction. A function for a deleted entry is dead code that
-        reads as coverage, which is how `install_script` fields came to name
-        scripts half the entries no longer had."""
-        assert set(custom.INSTALLERS) <= {entry.name for entry in declared.section('custom_installers')}
-
-    def test_every_installer_says_what_it_reaches_for(self):
-        """A tool absent from SOURCES probes nothing and reports no block, which is
-        indistinguishable from a reachable host."""
-        assert set(custom.SOURCES) == set(custom.INSTALLERS)
-
-    def test_an_undeclared_name_is_refused_rather_than_crashing(self, declared):
-        made_up = catalog.CustomInstaller(name='nosuchtool', description='invented')
-
-        result = custom.install(made_up, LINUX)
-
-        assert not result.ok
-        assert result.kind is Kind.DECLARATION_INVALID
+def test_every_declared_installer_has_a_function_and_the_hosts_a_probe_tries(declared: dict[str, catalog.CustomInstaller]) -> None:
+    """Both directions. A function nothing declares is dead code that reads as coverage,
+    and a tool absent from `SOURCES` probes nothing and reports no block."""
+    assert set(declared) == set(custom.INSTALLERS) == set(custom.SOURCES)
 
 
-class TestSources:
-    """What a connectivity probe is told to try."""
+def test_an_undeclared_name_is_refused_rather_than_crashing() -> None:
+    made_up = catalog.CustomInstaller(name='nosuchtool', description='invented')
 
-    def test_a_personal_cli_names_both_its_script_host_and_its_repo(self, declared):
-        found = custom.sources(declared.find('custom_installers', 'theme'), LINUX)
+    assert custom.install(made_up, LINUX).kind is Kind.DECLARATION_INVALID
 
-        assert [source.reach for source in found] == [custom.Reach.DOWNLOAD, custom.Reach.CLONE]
-        assert 'raw.githubusercontent.com' in found[0].url
-        assert found[1].url.endswith('theme.git')
 
-    def test_bats_names_all_three_repos(self, declared):
-        found = custom.sources(declared.find('custom_installers', 'bats'), LINUX)
+def test_macos_never_plans_awscli_because_homebrew_has_the_formula(declared: dict[str, catalog.CustomInstaller]) -> None:
+    """Returning success from the installer having done nothing is still a planned item, a
+    measured row and a printed line on every run of a Mac with nothing wrong."""
+    assert not planning.available(declared['awscli'], resolved('macos').coordinates)
+    assert planning.available(declared['awscli'], resolved('archlinux').coordinates)
 
-        assert [source.reach for source in found] == [custom.Reach.CLONE] * 3
-        assert {'bats-core', 'bats-support', 'bats-assert'} == {source.url.rsplit('/', 1)[1].removesuffix('.git') for source in found}
 
-    def test_the_zip_is_named_per_architecture(self, declared):
-        entry = declared.find('custom_installers', 'awscli')
+BATS_REPOS = ('bats-core/bats-core', 'bats-core/bats-support', 'bats-core/bats-assert')
+MOUNT_S3 = 'https://s3.amazonaws.com/mountpoint-s3-release'
 
-        assert custom.sources(entry, LINUX)[0].url.endswith('awscli-exe-linux-x86_64.zip')
-        assert custom.sources(entry, Target(OSFamily.LINUX, Arch.ARM64))[0].url.endswith('awscli-exe-linux-aarch64.zip')
 
-    @pytest.mark.parametrize('tool', ['awscli', 'mount-s3'])
-    def test_a_platform_that_installs_it_elsewhere_names_nothing(self, declared, tool):
-        """Not a failure to look. awscli comes from Homebrew on a Mac and mount-s3
-        has no macOS build at all, so probing either would report a block against
-        a host the machine was never going to contact."""
-        assert custom.sources(declared.find('custom_installers', tool), DARWIN) == ()
+@pytest.mark.parametrize(
+    ('tool', 'target', 'urls'),
+    [
+        pytest.param('bats', LINUX, tuple(f'https://github.com/{slug}.git' for slug in BATS_REPOS), id='bats'),
+        pytest.param('awscli', LINUX, ('https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip',), id='awscli'),
+        pytest.param('awscli', LINUX_ARM, ('https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip',), id='awscli-arm'),
+        pytest.param('awscli', DARWIN, (), id='awscli-macos'),
+        pytest.param('mount-s3', LINUX, (f'{MOUNT_S3}/latest/x86_64/mount-s3.tar.gz', f'{MOUNT_S3}/public_keys/KEYS'), id='mount-s3'),
+        pytest.param('mount-s3', DARWIN, (), id='mount-s3-macos'),
+        pytest.param('terraform-ls', LINUX, ('https://releases.hashicorp.com/terraform-ls/',), id='terraform-ls'),
+        pytest.param(
+            'claude-code',
+            LINUX,
+            ('https://claude.ai/install.sh', 'https://downloads.claude.ai/claude-code-releases/latest'),
+            id='claude-code',
+        ),
+    ],
+)
+def test_a_probe_tries_a_url_that_answers_wherever_the_install_would_reach(
+    declared: dict[str, catalog.CustomInstaller], tool: str, target: Target, urls: tuple[str, ...]
+) -> None:
+    """mount-s3's bucket root refuses a listing, and terraform-ls's asset name carries a
+    version nothing has asked for yet. Probing either reports a block that does not exist.
+    A platform that installs the tool elsewhere, or not at all, names nothing."""
+    assert tuple(source.url for source in custom.sources(declared[tool], target)) == urls
 
-    def test_mount_s3_probes_the_tarball_and_never_the_bucket_root(self, declared):
-        """Listing the root 403s, so probing it reports a block that is really S3
-        refusing to enumerate."""
-        found = custom.sources(declared.find('custom_installers', 'mount-s3'), LINUX)
 
-        assert [source.url.rsplit('/', 1)[1] for source in found] == ['mount-s3.tar.gz', 'KEYS']
+def test_a_personal_cli_probes_its_script_host_and_clones_its_repo(declared: dict[str, catalog.CustomInstaller]) -> None:
+    entry = declared['theme']
 
-    def test_terraform_ls_probes_a_path_that_needs_no_version(self, declared):
-        """The asset name carries a version the release API has not been asked for
-        yet, and a probe that needed one would fail for the wrong reason."""
-        found = custom.sources(declared.find('custom_installers', 'terraform-ls'), LINUX)
-
-        assert found[0].url == 'https://releases.hashicorp.com/terraform-ls/'
+    assert custom.sources(entry, LINUX) == (
+        custom.Source(entry.install_url),
+        custom.Source('https://github.com/datapointchris/theme.git', custom.Reach.CLONE),
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# The personal CLIs
+# Offline
+# ─────────────────────────────────────────────────────────────────────────────
+
+ONE_PER_FUNCTION = sorted({function: name for name, function in custom.INSTALLERS.items()}.values())
+
+
+@pytest.mark.parametrize('tool', ONE_PER_FUNCTION)
+def test_an_installed_tool_is_left_alone_offline(
+    declared: dict[str, catalog.CustomInstaller], home: Path, bundle: Path, upstreams: FakeUpstreams, tool: str
+) -> None:
+    """Every one of these updates over the network. Failing would report a machine as
+    broken for being exactly what its bundle made it."""
+    binary = put_in_place(home, declared[tool])
+
+    result = custom.install(declared[tool], LINUX, routes=OFFLINE)
+
+    assert (result.ok, result.kind) == (True, Kind.UNCHANGED)
+    assert upstreams.asked == []
+    assert binary.read_text() == OLD
+
+
+@pytest.mark.parametrize('tool', ONE_PER_FUNCTION)
+def test_an_absent_tool_no_bundle_carries_is_refused_offline_and_names_what_it_needed(
+    declared: dict[str, catalog.CustomInstaller], home: Path, bundle: Path, upstreams: FakeUpstreams, tool: str
+) -> None:
+    """Refused, because a machine missing a tool its bundle never carried is no failed
+    install. A row reported ok would put a tick before a sentence saying nothing was
+    installed."""
+    result = custom.install(declared[tool], LINUX, routes=OFFLINE)
+
+    assert (result.ok, result.refused, result.kind) == (False, True, Kind.NOT_IN_BUNDLE)
+    assert 'https://' in result.detail
+    assert str(paths.staging_dir()) in result.detail or 'no bundle stages it' in result.detail
+    assert upstreams.asked == []
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Vendors whose own script installs them
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-class TestCheckoutTools:
-    """theme, font and zmk: cloned by a vendor script, updated by themselves."""
+@pytest.mark.parametrize(
+    ('tool', 'installed', 'routes', 'staged'),
+    [
+        pytest.param('theme', False, ONLINE, False, id='theme'),
+        pytest.param('theme', False, OFFLINE, True, id='theme-offline'),
+        pytest.param('bashselfupdate', True, ONLINE, False, id='bashselfupdate-installed'),
+        pytest.param('claude-code', True, ONLINE, False, id='claude-code-behind'),
+        pytest.param('claude-code', True, ONLINE, True, id='claude-code-behind-with-a-bundle'),
+        pytest.param('claude-code', False, OFFLINE, True, id='claude-code-offline'),
+    ],
+)
+def test_a_vendor_script_runs_from_the_bundle_wherever_one_carries_it(
+    declared: dict[str, catalog.CustomInstaller],
+    home: Path,
+    bundle: Path,
+    bash: None,
+    upstreams: FakeUpstreams,
+    tool: str,
+    installed: bool,
+    routes: routing.Routes,
+    staged: bool,
+) -> None:
+    """A script is served from an unversioned URL, so a machine restoring from a bundle
+    runs the one that bundle was built against.
 
-    def test_an_absent_checkout_runs_the_vendor_script(self, declared, home, bundle, effected):
-        entry = declared.find('custom_installers', 'theme')
-        runs, fetches = effected()
+    For bashselfupdate and claude-code the script is the update too. bashselfupdate is a
+    sourced library, so nothing of it lands on PATH to confirm."""
+    entry = declared[tool]
+    if installed:
+        put_in_place(home, entry)
+    upstreams.serve(entry.install_url, b'echo network > "$HOME/ran"\n')
+    if staged:
+        (bundle / 'scripts' / f'{tool}-install.sh').write_text('echo bundle > "$HOME/ran"\n')
 
-        result = custom.install(entry, LINUX)
+    result = custom.install(entry, LINUX, routes=routes)
 
-        assert result.ok, result.detail
-        assert fetches.urls == [entry.install_url]
-        assert runs.ran('install.sh')
-
-    def test_a_live_checkout_delegates_to_the_tool_rather_than_reinstalling(self, declared, home, bundle, effected):
-        """Re-running the install script over a live checkout would be a second,
-        worse implementation of the `update` the tool already ships."""
-        (home / '.local' / 'share' / 'theme' / '.git').mkdir(parents=True)
-        stub_binary(home, 'theme')
-        runs, fetches = effected()
-
-        result = custom.install(declared.find('custom_installers', 'theme'), LINUX)
-
-        assert result.ok, result.detail
-        assert runs.calls == [('theme', 'update')]
-        assert fetches.urls == []
-
-    def test_a_failing_update_propagates_rather_than_being_swallowed(self, declared, home, bundle, effected):
-        """Matching on the tool's output to infer a result is how `theme updated`
-        came to be printed on every run, and how a real failure went unreported."""
-        (home / '.local' / 'share' / 'font' / '.git').mkdir(parents=True)
-        stub_binary(home, 'font')
-        effected(Runs(update=Completed(('font', 'update'), 1, 'could not fetch')))
-
-        result = custom.install(declared.find('custom_installers', 'font'), LINUX)
-
-        assert not result.ok
-        assert result.kind is Kind.COMMAND_FAILED
-        assert 'exited 1' in result.detail
-
-    def test_a_delegated_update_adds_no_verdict_of_its_own(self, declared, home, bundle, effected):
-        """`font already at latest` with `font updated` printed under it is what the
-        bash did, and the second line is both redundant and false."""
-        (home / '.local' / 'share' / 'font' / '.git').mkdir(parents=True)
-        stub_binary(home, 'font')
-        effected()
-
-        result = custom.install(declared.find('custom_installers', 'font'), LINUX)
-
-        assert result.kind is Kind.APPLIED
-        assert result.detail == ''
-
-    def test_a_checkout_whose_binary_vanished_is_drift_not_success(self, declared, home, bundle, effected):
-        (home / '.local' / 'share' / 'zmk' / '.git').mkdir(parents=True)
-        effected()
-
-        result = custom.install(declared.find('custom_installers', 'zmk'), LINUX)
-
-        assert not result.ok
-        assert result.kind is Kind.NOT_ON_PATH
-
-    def test_offline_leaves_an_installed_tool_alone(self, declared, home, bundle, effected):
-        """Every one of these updates over the network, so offline has nothing to
-        compare against and nothing to fetch. Failing the phase would report a
-        machine as broken for being exactly what its bundle made it."""
-        (home / '.local' / 'share' / 'theme' / '.git').mkdir(parents=True)
-        stub_binary(home, 'theme')
-        runs, fetches = effected()
-
-        result = custom.install(declared.find('custom_installers', 'theme'), LINUX, routes=OFFLINE)
-
-        assert result.ok
-        assert result.kind is Kind.UNCHANGED
-        assert runs.calls == [] and fetches.urls == []
-
-    def test_offline_with_nothing_installed_says_what_the_bundle_lacks(self, declared, home, bundle, effected):
-        runs, _ = effected()
-
-        result = custom.install(declared.find('custom_installers', 'theme'), LINUX, routes=OFFLINE)
-
-        assert not result.ok
-        assert result.kind is Kind.NOT_IN_BUNDLE
-        assert str(paths.staging_dir()) in result.detail
-        assert runs.calls == []
-
-    def test_a_bundled_script_is_preferred_over_the_network(self, declared, home, bundle, effected):
-        """Served from an unversioned URL, so a machine restoring from a bundle has
-        to run the script that bundle was built against."""
-        (bundle / 'scripts' / 'theme-install.sh').write_bytes(b'#!/bin/sh\necho from-bundle\n')
-        runs, fetches = effected()
-
-        result = custom.install(declared.find('custom_installers', 'theme'), LINUX, routes=OFFLINE)
-
-        assert result.ok, result.detail
-        assert fetches.urls == []
-        assert runs.scripts == [b'#!/bin/sh\necho from-bundle\n']
+    assert (result.ok, result.kind) == (True, Kind.APPLIED), result.detail
+    assert (home / 'ran').read_text() == ('bundle\n' if staged else 'network\n')
+    assert upstreams.asked == ([] if staged else [entry.install_url])
 
 
-class TestBashselfupdate:
-    def test_a_live_checkout_is_re_run_rather_than_skipped(self, declared, home, bundle, effected):
-        """Its install script *is* its update — it re-checks-out onto the newest
-        tag — and it is a sourced library, so there is no command to delegate to."""
-        entry = declared.find('custom_installers', 'bashselfupdate')
-        Path(entry.installed_path).expanduser().mkdir(parents=True)
-        runs, fetches = effected()
+@pytest.mark.parametrize(
+    ('tool', 'script', 'kind', 'said'),
+    [
+        pytest.param('claude-code', 'echo disk full; exit 1', Kind.COMMAND_FAILED, 'disk full', id='script-fails'),
+        pytest.param('claude-code', 'echo another process is currently installing; exit 1', Kind.UNCHANGED, '', id='lock-held'),
+        pytest.param('claude-code', '', Kind.DOWNLOAD_FAILED, 'no route to host', id='claude-code-unreachable'),
+        pytest.param('theme', '', Kind.DOWNLOAD_FAILED, 'no route to host', id='theme-unreachable'),
+    ],
+)
+def test_a_vendor_script_that_installs_nothing_says_why_unless_another_process_is_installing(
+    declared: dict[str, catalog.CustomInstaller],
+    home: Path,
+    bundle: Path,
+    bash: None,
+    upstreams: FakeUpstreams,
+    tool: str,
+    script: str,
+    kind: Kind,
+    said: str,
+) -> None:
+    """Claude Code's background updater takes the same lock, so whoever holds it is
+    installing, and the binary already there keeps working meanwhile."""
+    if script:
+        upstreams.serve(declared[tool].install_url, script.encode())
+    else:
+        upstreams.down |= {'claude.ai', 'raw.githubusercontent.com'}
 
-        result = custom.install(entry, LINUX)
+    result = custom.install(declared[tool], LINUX)
 
-        assert result.ok, result.detail
-        assert fetches.urls == [entry.install_url]
-        assert runs.ran('install.sh')
-
-    def test_its_evidence_is_the_checkout_and_not_a_binary(self, declared, home, bundle, effected):
-        """Nothing lands on PATH, so `confirm_on_path` would report it missing forever."""
-        entry = declared.find('custom_installers', 'bashselfupdate')
-        runs, _ = effected()
-
-        result = custom.install(entry, LINUX)
-
-        assert result.ok, result.detail
-        assert not runs.ran('which')
+    assert (result.ok, result.kind) == (kind is Kind.UNCHANGED, kind)
+    assert said in result.detail
 
 
-class TestClaudeCode:
-    def test_its_version_is_the_channel_file_its_install_script_reads(self, declared):
-        """`DOWNLOAD_BASE_URL` in https://claude.ai/install.sh, plus the file it reads first."""
-        entry = declared.find('custom_installers', 'claude-code')
+@pytest.mark.parametrize(
+    ('code', 'kind', 'said'),
+    [
+        pytest.param(0, Kind.APPLIED, '', id='updates'),
+        pytest.param(1, Kind.COMMAND_FAILED, 'font update exited 1', id='update-fails'),
+        pytest.param(None, Kind.NOT_ON_PATH, 'not on PATH', id='binary-vanished'),
+    ],
+)
+def test_a_live_checkout_is_updated_by_the_tool_itself(
+    declared: dict[str, catalog.CustomInstaller],
+    home: Path,
+    bundle: Path,
+    upstreams: FakeUpstreams,
+    tmp_path: Path,
+    code: int | None,
+    kind: Kind,
+    said: str,
+) -> None:
+    """Re-running the install script over a live checkout would be a worse copy of the
+    `update` the tool ships. The tool prints its own verdict, so success adds none:
+    `font updated` under `font already at latest` is redundant and false."""
+    put_in_place(home, declared['font']).unlink()
+    if code is not None:
+        install_spy(home / '.local' / 'bin', tmp_path / 'record', name='font', code=code)
 
-        assert custom.version_file(entry) == 'https://downloads.claude.ai/claude-code-releases/latest'
+    result = custom.install(declared['font'], LINUX)
 
-    def test_a_behind_claude_is_upgraded_by_the_install_script(self, declared, home, bundle, effected, monkeypatch):
-        reports(monkeypatch, claude='2.1.278 (Claude Code)')
-        runs, fetches = effected()
-
-        result = custom.install(declared.find('custom_installers', 'claude-code'), LINUX)
-
-        assert result.ok
-        assert result.kind is Kind.APPLIED
-        assert fetches.urls == ['https://claude.ai/install.sh']
-        assert runs.scripts == [SCRIPT]
-
-    def test_the_upgrade_runs_a_staged_script_ahead_of_the_network(self, declared, home, bundle, effected, monkeypatch):
-        reports(monkeypatch, claude='2.1.278 (Claude Code)')
-        (bundle / 'scripts' / 'claude-code-install.sh').write_bytes(b'#!/bin/sh\necho from-bundle\n')
-        runs, fetches = effected()
-
-        result = custom.install(declared.find('custom_installers', 'claude-code'), LINUX)
-
-        assert result.ok
-        assert fetches.urls == []
-        assert runs.scripts == [b'#!/bin/sh\necho from-bundle\n']
-
-    def test_an_offline_run_leaves_an_installed_claude_alone(self, declared, home, bundle, effected, monkeypatch):
-        reports(monkeypatch, claude='2.1.278 (Claude Code)')
-        runs, fetches = effected()
-
-        result = custom.install(declared.find('custom_installers', 'claude-code'), LINUX, routes=OFFLINE)
-
-        assert result.ok
-        assert result.kind is Kind.UNCHANGED
-        assert runs.calls == [] and fetches.urls == []
-
-    def test_losing_the_install_lock_is_not_a_failure(self, declared, home, bundle, effected, monkeypatch):
-        """The background updater takes the same lock, so whoever holds it is
-        installing, and the binary already there keeps working meanwhile."""
-        reports(monkeypatch, claude='2.1.278 (Claude Code)')
-        effected(Runs(**{'install.sh': Completed(('bash',), 1, 'another process is currently installing Claude Code')}))
-
-        result = custom.install(declared.find('custom_installers', 'claude-code'), LINUX)
-
-        assert result.ok
-        assert result.kind is Kind.UNCHANGED
-
-    def test_any_other_failure_is_still_a_failure(self, declared, home, bundle, effected, monkeypatch):
-        reports(monkeypatch, claude=None)
-        effected(Runs(**{'install.sh': Completed(('bash',), 1, 'disk full')}))
-
-        result = custom.install(declared.find('custom_installers', 'claude-code'), LINUX)
-
-        assert not result.ok
-        assert result.kind is Kind.COMMAND_FAILED
-        assert 'exited 1' in result.detail
+    assert (result.ok, result.kind) == (code == 0, kind)
+    assert said in result.detail
+    assert bool(result.detail) is bool(said)
+    assert recorded(tmp_path / 'record') == ([['update']] if code is not None else [])
+    assert upstreams.asked == []
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -451,368 +299,236 @@ class TestClaudeCode:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-class TestAwscli:
-    def test_macos_never_plans_it_at_all_because_homebrew_has_the_formula(self, declared):
-        """Deferring inside the installer instead — a branch returning success
-        having done nothing — is still a planned item, a measured row and a printed
-        line on every run of a Mac with nothing wrong."""
-        entry = declared.find('custom_installers', 'awscli')
-
-        assert not planning.available(entry, resolved('macos').coordinates)
-        assert planning.available(entry, resolved('archlinux').coordinates)
-
-    def test_an_installed_aws_is_still_converged_because_presence_is_not_currency(self, declared, home, bundle, effected, monkeypatch):
-        """Currency for awscli is the resource's, against `aws/aws-cli`'s tags, so
-        reaching this function means the machine is behind it. Ending here on
-        presence would make the entry unupgradable: the vendor's 73MB zip is the
-        only other thing that knows what version it holds."""
-        reports(monkeypatch, aws='aws-cli/2.36.18 Python/3.14.6')
-        stub_binary(home, 'aws')
-        gpg_present(monkeypatch)
-        runs, _ = effected(Runs(**AWSCLI_KEY_LISTED), fetches=Fetches({AWSCLI_ZIP_URL: aws_zip()}))
-
-        result = custom.install(declared.find('custom_installers', 'awscli'), LINUX)
-
-        assert result.ok, result.detail
-        assert any('aws/install' in argv[0] for argv in runs.calls)
-
-    def test_an_installed_aws_is_left_alone_offline(self, declared, home, bundle, effected, monkeypatch):
-        """The one case that ends without asking: nothing staged to install from,
-        and no network to fetch the vendor's zip."""
-        reports(monkeypatch, aws='aws-cli/2.36.19 Python/3.14.6')
-        runs, fetches = effected()
-
-        result = custom.install(declared.find('custom_installers', 'awscli'), LINUX, routes=OFFLINE)
-
-        assert result.ok
-        assert fetches.urls == [] and runs.calls == []
-
-    def test_an_absent_aws_offline_is_refused_rather_than_failing_the_run(self, declared, home, bundle, effected, monkeypatch):
-        """Nothing stages the 73MB vendor zip, so an offline machine that never had
-        awscli cannot get one. Refused, because a machine missing a tool its bundle
-        was never built to carry is not a failed install."""
-        reports(monkeypatch, aws=None)
-        runs, fetches = effected()
-
-        result = custom.install(declared.find('custom_installers', 'awscli'), LINUX, routes=OFFLINE)
-
-        assert not result.ok
-        assert result.refused
-        assert result.kind is Kind.NOT_IN_BUNDLE
-        assert fetches.urls == [] and runs.calls == []
-
-    def test_an_absent_aws_runs_the_vendor_installer_against_local_directories(self, declared, home, bundle, effected, monkeypatch):
-        reports(monkeypatch, aws=None)
-        stub_binary(home, 'aws')
-        gpg_present(monkeypatch)
-        runs, _ = effected(Runs(**AWSCLI_KEY_LISTED), fetches=Fetches({AWSCLI_ZIP_URL: aws_zip()}))
-
-        result = custom.install(declared.find('custom_installers', 'awscli'), LINUX)
-
-        assert result.ok, result.detail
-        installed = next(argv for argv in runs.calls if 'aws/install' in argv[0])
-        assert str(home / '.local' / 'aws-cli') in installed
-        assert str(home / '.local' / 'bin') in installed
-        assert '--update' in installed
-
-    def test_a_bad_signature_refuses_before_the_vendor_installer_runs(self, declared, home, bundle, effected, monkeypatch):
-        reports(monkeypatch, aws=None)
-        monkeypatch.setattr(custom.shutil, 'which', lambda name: '/usr/bin/gpg' if name == 'gpg' else None)
-        runs, fetches = effected(
-            Runs(**AWSCLI_KEY_LISTED, **{'--verify': Completed(('gpg',), 1, 'BAD signature')}),
-            fetches=Fetches({AWSCLI_ZIP_URL: aws_zip()}),
-        )
-
-        result = custom.install(declared.find('custom_installers', 'awscli'), LINUX)
-
-        assert result.kind is Kind.UNVERIFIED
-        assert f'{AWSCLI_ZIP_URL}.sig' in fetches.urls
-        assert not any('aws/install' in argv[0] for argv in runs.calls)
-
-
-AWSCLI_ZIP_URL = 'https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip'
-AWSCLI_KEY_LISTED = {'--list-keys': Completed(('gpg',), 0, f'pub:::::::::\nfpr:::::::::{custom.AWSCLI_KEYS[0]}:\n')}
-
-
-def gpg_present(monkeypatch) -> None:
-    """`gpg` on PATH, and every other name answered as the real PATH answers it."""
-    real = shutil.which
-    monkeypatch.setattr(custom.shutil, 'which', lambda name, *args: '/usr/bin/gpg' if name == 'gpg' else real(name, *args))
-
-
-def aws_zip() -> bytes:
-    zipped = io.BytesIO()
-    with zipfile.ZipFile(zipped, 'w') as archive:
-        archive.writestr('aws/install', '#!/bin/sh\n')
-    return zipped.getvalue()
-
-
-class TestMountS3:
-    def test_an_unpinned_signing_key_refuses_the_install(self, declared, home, bundle, effected, monkeypatch):
-        """The key is served from the same bucket as the tarball it signs, so
-        importing whatever KEYS holds proves only that the bucket agrees with
-        itself."""
-        reports(monkeypatch, **{'mount-s3': None})
-        monkeypatch.setattr(custom.shutil, 'which', lambda name: '/usr/bin/gpg' if name == 'gpg' else None)
-        effected(Runs(**{'--list-keys': Completed(('gpg',), 0, 'pub:::::::::\nfpr:::::::::DEADBEEF:\n')}))
-
-        result = custom.install(declared.find('custom_installers', 'mount-s3'), LINUX)
-
-        assert not result.ok
-        assert result.kind is Kind.UNVERIFIED
-
-    def test_a_bad_signature_refuses_the_install(self, declared, home, bundle, effected, monkeypatch):
-        reports(monkeypatch, **{'mount-s3': None})
-        monkeypatch.setattr(custom.shutil, 'which', lambda name: '/usr/bin/gpg' if name == 'gpg' else None)
-        effected(
-            Runs(
-                **{
-                    '--list-keys': Completed(('gpg',), 0, f'pub:::::::::\nfpr:::::::::{custom.MOUNT_S3_KEYS[0]}:\n'),
-                    '--verify': Completed(('gpg',), 1, 'BAD signature'),
-                }
-            )
-        )
-
-        result = custom.install(declared.find('custom_installers', 'mount-s3'), LINUX)
-
-        assert not result.ok
-        assert result.kind is Kind.UNVERIFIED
-
-    def test_a_key_added_beside_the_pinned_ones_is_removed_before_verifying(self, declared, home, bundle, effected, monkeypatch):
-        """`gpg --verify` accepts a signature from any key it holds, so a rogue key in
-        KEYS would sign a tampered tarball if it stayed."""
-        reports(monkeypatch, **{'mount-s3': None})
-        monkeypatch.setattr(custom.shutil, 'which', lambda name: '/usr/bin/gpg' if name == 'gpg' else None)
-        listing = (
-            f'pub:::::::::\nfpr:::::::::{custom.MOUNT_S3_KEYS[0]}:\npub:::::::::\nfpr:::::::::ROGUE:\nsub:::::::::\nfpr:::::::::ROGUESUB:\n'
-        )
-        runs, _ = effected(Runs(**{'--list-keys': Completed(('gpg',), 0, listing)}))
-
-        custom.install(declared.find('custom_installers', 'mount-s3'), LINUX)
-
-        deleted = next(call for call in runs.calls if '--delete-keys' in call)
-        assert deleted[deleted.index('--delete-keys') + 1 :] == ('ROGUE',)
-        assert runs.calls.index(deleted) < next(index for index, call in enumerate(runs.calls) if '--verify' in call)
-
-    def test_no_gpg_refuses_rather_than_installing_unchecked(self, declared, home, bundle, effected, monkeypatch):
-        """`gnupg` is a core package, so a machine without it is broken, and a check
-        that a missing tool skips would leave the install unverified."""
-        reports(monkeypatch, **{'mount-s3': None})
-        monkeypatch.setattr(custom.shutil, 'which', lambda name: None)
-        effected()
-
-        result = custom.install(declared.find('custom_installers', 'mount-s3'), LINUX)
-
-        assert result.kind is Kind.UNVERIFIED
-        assert not (home / '.local' / 'bin' / 'mount-s3').exists()
-
-
-class TestTerraformLs:
-    def test_offline_refuses_it_rather_than_failing_the_stage(self, declared, home, bundle, effected):
-        """Served from releases.hashicorp.com, which nothing stages into a bundle.
-        The alternative is a machine that cannot finish an install because of a
-        language server.
-
-        `refused` rather than `Result(True, ...)`. Both keep the stage green, and
-        only one of them stops `apply` printing a tick in front
-        of a sentence saying nothing was installed.
-        """
-        _, fetches = effected()
-
-        result = custom.install(declared.find('custom_installers', 'terraform-ls'), LINUX, routes=OFFLINE)
-
-        assert not result.ok
-        assert result.refused
-        assert result.kind is Kind.NOT_IN_BUNDLE
-        assert custom.HASHICORP in result.detail
-        assert fetches.urls == []
-
-    def test_a_behind_binary_is_downloaded_verified_and_placed(self, declared, home, bundle, effected, monkeypatch):
-        reports(monkeypatch, **{'terraform-ls': '0.38.0'})
-        latest(monkeypatch, 'v0.39.0')
-        stub_binary(home, 'terraform-ls')
-        archive, digest = zip_with_digest({'terraform-ls': SCRIPT})
-        release = 'https://releases.hashicorp.com/terraform-ls/0.39.0'
-        asset = 'terraform-ls_0.39.0_linux_amd64.zip'
-        effected(
-            fetches=Fetches(
-                {
-                    f'{release}/{asset}': archive,
-                    f'{release}/terraform-ls_0.39.0_SHA256SUMS': f'{digest}  {asset}\n'.encode(),
-                }
-            )
-        )
-
-        result = custom.install(declared.find('custom_installers', 'terraform-ls'), LINUX)
-
-        assert result.ok, result.detail
-        assert (home / '.local' / 'bin' / 'terraform-ls').read_bytes() == SCRIPT
-
-    def test_a_checksum_mismatch_refuses(self, declared, home, bundle, effected, monkeypatch):
-        reports(monkeypatch, **{'terraform-ls': None})
-        latest(monkeypatch, 'v0.39.0')
-        archive, _ = zip_with_digest({'terraform-ls': SCRIPT})
-        release = 'https://releases.hashicorp.com/terraform-ls/0.39.0'
-        asset = 'terraform-ls_0.39.0_linux_amd64.zip'
-        effected(fetches=Fetches({f'{release}/{asset}': archive, f'{release}/terraform-ls_0.39.0_SHA256SUMS': f'0000  {asset}\n'.encode()}))
-
-        result = custom.install(declared.find('custom_installers', 'terraform-ls'), LINUX)
-
-        assert not result.ok
-        assert result.kind is Kind.UNVERIFIED
-        assert 'checksum mismatch' in result.detail
-
-    def test_an_unreadable_checksums_file_refuses_rather_than_warning(self, declared, home, bundle, effected, monkeypatch):
-        """HashiCorp publishes one for every release, so failing to get it means
-        something is wrong with the download path — which is when it matters."""
-        reports(monkeypatch, **{'terraform-ls': None})
-        latest(monkeypatch, 'v0.39.0')
-        archive, _ = zip_with_digest({'terraform-ls': SCRIPT})
-        release = 'https://releases.hashicorp.com/terraform-ls/0.39.0'
-        effected(fetches=Fetches({f'{release}/terraform-ls_0.39.0_linux_amd64.zip': archive}, refuse=('SHA256SUMS',)))
-
-        result = custom.install(declared.find('custom_installers', 'terraform-ls'), LINUX)
-
-        assert not result.ok
-        assert result.kind is Kind.UNVERIFIED
-        assert 'could not be verified' in result.detail
-
-
-class TestTelegraf:
-    def test_a_behind_binary_is_replaced_from_the_signed_tarball_at_the_reported_tag(self, declared, home, bundle, effected, monkeypatch):
-        """The GitHub release carries no assets, so the tag names the tarball on
-        InfluxData's host, which lays the binary out as a package would."""
-        reports(monkeypatch, telegraf='1.40.3')
-        latest(monkeypatch, 'v1.40.4')
-        gpg_present(monkeypatch)
-        stub_binary(home, 'telegraf')
-        tarball = 'https://dl.influxdata.com/telegraf/releases/telegraf-1.40.4_linux_amd64.tar.gz'
-        _, fetches = effected(
-            Runs(**{'--list-keys': Completed(('gpg',), 0, f'pub:::::::::\nfpr:::::::::{custom.TELEGRAF_KEYS[0]}:\n')}),
-            Fetches({tarball: gzipped_tarball({'telegraf-1.40.4/usr/bin/telegraf': b'#!/bin/sh\necho 1.40.4\n'})}),
-        )
-
-        result = custom.install(declared.find('custom_installers', 'telegraf'), LINUX)
-
-        assert result.ok, result.detail
-        assert fetches.urls[:2] == [tarball, f'{tarball}.asc']
-        assert (home / '.local' / 'bin' / 'telegraf').read_bytes() == b'#!/bin/sh\necho 1.40.4\n'
-
-
-class TestBats:
-    def test_a_missing_helper_is_named_rather_than_restored_blind(self, declared, home, bundle, effected):
-        """The same reason release companions became measurable: nothing about
-        `bats` being current says `~/.local/lib/bats-assert` is still there, and its
-        absence surfaces as a failing `load` line in a suite, not here.
-
-        Measured rather than restored blind, which is what lets `check` mention it
-        at all — a repair nothing observes is a repair nobody can be told about.
-        """
-        (home / '.local' / 'lib' / 'bats-support').mkdir(parents=True)
-
-        assert custom.missing_parts(declared.find('custom_installers', 'bats')) == ('bats-assert',)
-
-    def test_both_helpers_present_owes_nothing(self, declared, home, bundle, effected):
-        for helper in ('support', 'assert'):
-            (home / '.local' / 'lib' / f'bats-{helper}').mkdir(parents=True)
-
-        assert custom.missing_parts(declared.find('custom_installers', 'bats')) == ()
-
-    def test_an_installer_with_no_side_artifacts_owes_nothing(self, declared, home, bundle, effected):
-        assert custom.missing_parts(declared.find('custom_installers', 'awscli')) == ()
-
-    def test_an_absent_runner_clones_at_the_tag_and_runs_its_own_installer(self, declared, home, bundle, effected, monkeypatch):
-        reports(monkeypatch, bats=None)
-        latest(monkeypatch, 'v1.14.0')
-        stub_binary(home, 'bats')
-        runs, _ = effected()
-
-        result = custom.install(declared.find('custom_installers', 'bats'), LINUX)
-
-        assert result.ok, result.detail
-        core = next(argv for argv in runs.calls if 'bats-core.git' in ' '.join(argv))
-        assert '--branch' in core and 'v1.14.0' in core
-        installer = next(argv for argv in runs.calls if argv[0] == 'bash')
-        assert installer[-1] == str(home / '.local')
-
-    def test_a_helper_that_will_not_clone_warns_rather_than_failing_the_install(
-        self, declared, home, bundle, effected, monkeypatch, capsys
-    ):
-        """bats runs without them, and a suite that needs one fails loudly at its
-        `load` line. Failing here would take the runner away too."""
-        reports(monkeypatch, bats=None)
-        latest(monkeypatch, 'v1.14.0')
-        stub_binary(home, 'bats')
-        effected(Runs(**{'bats-assert': Completed(('git',), 128, 'could not read')}))
-
-        result = custom.install(declared.find('custom_installers', 'bats'), LINUX)
-
-        assert result.ok, result.detail
-        assert 'bats-assert' in capsys.readouterr().err
-
-    def test_a_repo_publishing_no_release_is_a_failure_not_a_guess(self, declared, home, bundle, effected, monkeypatch):
-        reports(monkeypatch, bats=None)
-        latest(monkeypatch, None)
-        effected()
-
-        result = custom.install(declared.find('custom_installers', 'bats'), LINUX)
-
-        assert not result.ok
-        assert result.kind is Kind.VERSION_UNRESOLVED
-
-
-@pytest.mark.parametrize('installer', ['terraform-ls', 'bats'])
-def test_a_transport_that_delivered_nothing_is_not_reported_as_a_version_problem(
-    declared, home, bundle, effected, monkeypatch, installer: str
-):
-    """Three states reach these two installers and they want three answers.
-
-    A repo publishing nothing is `packages.yml`'s to correct. A service that
-    answered and refused is a rate limit or a credential, and the machine's
-    network is fine — `VERSION_UNRESOLVED`, whose docstring says exactly that.
-    Bytes that never arrived are a CA, a proxy or a firewall, which is what
-    `DOWNLOAD_FAILED` names.
-
-    Asserted on `kind` rather than on the sentence, since a caller reading
-    `--json` has only the kind to act on.
+def tarball(members: dict[str, bytes]) -> bytes:
+    body = io.BytesIO()
+    with tarfile.open(fileobj=body, mode='w:gz') as archive:
+        for name, payload in members.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(payload), 0o755
+            archive.addfile(info, io.BytesIO(payload))
+    return body.getvalue()
+
+
+def zipped(members: dict[str, bytes]) -> bytes:
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, 'w') as archive:
+        for name, payload in members.items():
+            archive.writestr(name, payload)
+    return body.getvalue()
+
+
+@dc.dataclass(frozen=True)
+class Signed:
+    """One vendor's archive, its detached signature and the key that signs it."""
+
+    archive: str
+    body: bytes
+    signature: str
+    pinned: str
+    keys: str = ''
+    """Where the vendor serves its keys, or '' where dotfiles ships them."""
+
+
+AWS_INSTALL = b"""#!/bin/sh
+printf '%s\\n' "$@" > "$HOME/aws-install-arguments"
+printf '#!/bin/sh\\necho 9.9.9\\n' > "$HOME/.local/bin/aws"
+"""
+
+SIGNED = {
+    'awscli': Signed(
+        'https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip', zipped({'aws/install': AWS_INSTALL}), '.sig', custom.AWSCLI_KEYS[0]
+    ),
+    'mount-s3': Signed(
+        f'{MOUNT_S3}/latest/x86_64/mount-s3.tar.gz',
+        tarball({'bin/mount-s3': NEW}),
+        '.asc',
+        custom.MOUNT_S3_KEYS[0],
+        f'{MOUNT_S3}/public_keys/KEYS',
+    ),
+    'telegraf': Signed(
+        'https://dl.influxdata.com/telegraf/releases/telegraf-1.40.4_linux_amd64.tar.gz',
+        tarball({'telegraf-1.40.4/usr/bin/telegraf': NEW}),
+        '.asc',
+        custom.TELEGRAF_KEYS[0],
+        custom.TELEGRAF_KEY_URL,
+    ),
+}
+
+
+def serve(upstreams: FakeUpstreams, vendor: Signed) -> None:
+    upstreams.publish_release('influxdata/telegraf', 'v1.40.4')
+    upstreams.serve(vendor.archive, vendor.body)
+    upstreams.serve(f'{vendor.archive}{vendor.signature}', b'signature')
+    if vendor.keys:
+        upstreams.serve(vendor.keys, b'keys')
+
+
+def gpg(fake_bin: Path, record: Path, *keys: str, verify: int = 0, delete: int = 0) -> None:
+    """A `gpg` holding `keys` once it has imported. The last carries a subkey of its own."""
+    listing = ''.join(f'pub:::::::::\nfpr:::::::::{key}:\n' for key in keys) + 'sub:::::::::\nfpr:::::::::SUBKEY:\n'
+    does = f"""
+    if not os.path.isdir(os.environ['GNUPGHOME']):
+        sys.exit(2)
+    if '--list-keys' in argv:
+        sys.stdout.write({listing!r})
+    sys.exit({verify} if '--verify' in argv else {delete} if '--delete-keys' in argv else 0)
     """
-    reports(monkeypatch, **{installer: None})
-    effected()
-    entry = declared.find('custom_installers', installer)
+    install_spy(fake_bin, record, name='gpg', does=does)
 
-    latest(monkeypatch, None)
-    empty = custom.install(entry, LINUX)
-    unreadable(monkeypatch, reached=True)
-    refused = custom.install(entry, LINUX)
-    unreadable(monkeypatch, reached=False)
-    unreachable = custom.install(entry, LINUX)
+
+@pytest.mark.parametrize('tool', sorted(SIGNED))
+def test_a_signed_archive_is_verified_against_the_pinned_key_alone_and_then_installed(
+    declared: dict[str, catalog.CustomInstaller], home: Path, fake_bin: Path, tmp_path: Path, upstreams: FakeUpstreams, tool: str
+) -> None:
+    """The tool is installed already, because presence is not currency. Reaching here means
+    the machine is behind.
+
+    `gpg --verify` accepts a signature from any key it holds, so a rogue key served beside
+    the pinned one would sign a tampered archive if it stayed."""
+    vendor = SIGNED[tool]
+    binary = put_in_place(home, declared[tool])
+    serve(upstreams, vendor)
+    gpg(fake_bin, tmp_path / 'gpg-record', vendor.pinned, 'ROGUE')
+
+    result = custom.install(declared[tool], LINUX)
+
+    assert (result.ok, result.kind) == (True, Kind.APPLIED), result.detail
+    assert binary.read_bytes() == NEW
+    imported, listed, deleted, verified = recorded(tmp_path / 'gpg-record')
+    assert ('--import' in imported, '--list-keys' in listed, '--verify' in verified) == (True, True, True)
+    assert deleted[deleted.index('--delete-keys') + 1 :] == ['ROGUE']
+    if tool == 'awscli':
+        directories = ['--install-dir', str(home / '.local' / 'aws-cli'), '--bin-dir', str(home / '.local' / 'bin')]
+        assert (home / 'aws-install-arguments').read_text().splitlines() == [*directories, '--update']
+
+
+@pytest.mark.parametrize(
+    ('tool', 'broken'),
+    [
+        *((tool, 'bad-signature') for tool in sorted(SIGNED)),
+        *(('mount-s3', broken) for broken in ('no-gpg', 'unpinned-key', 'rogue-key-stays', 'no-signature', 'no-keys')),
+    ],
+)
+def test_an_archive_whose_signature_cannot_be_trusted_is_not_installed(
+    declared: dict[str, catalog.CustomInstaller],
+    home: Path,
+    fake_bin: Path,
+    tmp_path: Path,
+    upstreams: FakeUpstreams,
+    tool: str,
+    broken: str,
+) -> None:
+    """The keys come from the bucket that serves the archive, so importing whatever they
+    hold proves only that the bucket agrees with itself. `gnupg` is a core package, so a
+    machine without it is broken rather than one that may skip the check."""
+    vendor = SIGNED[tool]
+    serve(upstreams, vendor)
+    withheld = {'no-signature': f'{vendor.archive}{vendor.signature}', 'no-keys': vendor.keys}.get(broken)
+    if withheld:
+        del upstreams.plain[withheld]
+    if broken != 'no-gpg':
+        keys = ('DEADBEEF',) if broken == 'unpinned-key' else (vendor.pinned, 'ROGUE')
+        gpg(fake_bin, tmp_path / 'record', *keys, verify=broken == 'bad-signature', delete=broken == 'rogue-key-stays')
+
+    result = custom.install(declared[tool], LINUX)
+
+    assert (result.ok, result.kind) == (False, Kind.UNVERIFIED)
+    assert not (home / '.local' / 'bin' / declared[tool].executable).exists()
+    assert not (home / 'aws-install-arguments').exists()
+
+
+TERRAFORM_LS = 'https://releases.hashicorp.com/terraform-ls/0.39.0'
+TERRAFORM_LS_ZIP = 'terraform-ls_0.39.0_linux_amd64.zip'
+
+
+@pytest.mark.parametrize(
+    ('checksums', 'said'),
+    [
+        pytest.param('{digest}  {asset}\n', '', id='match'),
+        pytest.param('0000  {asset}\n', 'checksum mismatch', id='mismatch'),
+        pytest.param('{digest}  another.zip\n', 'does not name', id='unlisted'),
+        pytest.param('', 'could not be verified', id='unserved'),
+    ],
+)
+def test_terraform_ls_is_replaced_only_by_a_zip_its_published_checksums_name(
+    declared: dict[str, catalog.CustomInstaller], home: Path, upstreams: FakeUpstreams, checksums: str, said: str
+) -> None:
+    """HashiCorp publishes a checksums file for every release, so one that will not arrive
+    means something is wrong with the download path."""
+    binary = put_in_place(home, declared['terraform-ls'])
+    archive = zipped({'terraform-ls': NEW})
+    upstreams.publish_release('hashicorp/terraform-ls', 'v0.39.0')
+    upstreams.serve(f'{TERRAFORM_LS}/{TERRAFORM_LS_ZIP}', archive)
+    if checksums:
+        listing = checksums.format(digest=hashlib.sha256(archive).hexdigest(), asset=TERRAFORM_LS_ZIP)
+        upstreams.serve(f'{TERRAFORM_LS}/terraform-ls_0.39.0_SHA256SUMS', listing.encode())
+
+    result = custom.install(declared['terraform-ls'], LINUX)
+
+    assert (result.ok, result.kind) == (not said, Kind.UNVERIFIED if said else Kind.APPLIED), result.detail
+    assert said in result.detail
+    assert binary.read_bytes() == (OLD.encode() if said else NEW)
+
+
+BATS_CLONES = """
+if {refused!r} and {refused!r} in argv[-2]:
+    sys.exit(128)
+os.mkdir(argv[-1])
+open(argv[-1] + '/install.sh', 'w').write('echo "$@" > "$HOME/bats-prefix"\\n')
+"""
+
+
+@pytest.mark.parametrize('refused', ['', 'bats-assert'], ids=['all-three', 'a-helper-will-not-clone'])
+def test_bats_is_installed_from_its_release_tag_beside_the_helpers_its_suites_load(
+    declared: dict[str, catalog.CustomInstaller],
+    home: Path,
+    fake_bin: Path,
+    bash: None,
+    tmp_path: Path,
+    upstreams: FakeUpstreams,
+    capsys: pytest.CaptureFixture[str],
+    refused: str,
+) -> None:
+    """bats runs without a helper, and a suite that needs one fails at its `load` line, so
+    failing here would take the runner away too. The missing one is measured instead,
+    which is what lets `check` name it."""
+    entry = declared['bats']
+    put_in_place(home, entry)
+    upstreams.publish_release('bats-core/bats-core', 'v1.14.0')
+    install_spy(fake_bin, tmp_path / 'record', name='git', does=BATS_CLONES.format(refused=refused))
+    assert custom.missing_parts(entry) == ('bats-support', 'bats-assert')
+
+    result = custom.install(entry, LINUX)
+
+    assert result.ok, result.detail
+    core, support, asserts = (f'https://github.com/{slug}.git' for slug in BATS_REPOS)
+    shallow = ['clone', '--quiet', '--depth', '1']
+    assert [argv[:-1] for argv in recorded(tmp_path / 'record')] == [
+        [*shallow, '--branch', 'v1.14.0', core],
+        [*shallow, support],
+        [*shallow, asserts],
+    ]
+    assert (home / 'bats-prefix').read_text().strip() == str(home / '.local')
+    assert custom.missing_parts(entry) == ((refused,) if refused else ())
+    assert ('could not clone bats-assert' in capsys.readouterr().err) is bool(refused)
+    assert custom.missing_parts(declared['awscli']) == (), 'every other installer leaves one binary and nothing beside it'
+
+
+@pytest.mark.parametrize('tool', ['terraform-ls', 'telegraf', 'bats'])
+def test_a_version_that_cannot_be_read_is_told_apart_from_a_network_that_delivers_nothing(
+    declared: dict[str, catalog.CustomInstaller], home: Path, upstreams: FakeUpstreams, tool: str
+) -> None:
+    """A repo publishing nothing is `packages.yml`'s to correct. A service that refused is a
+    rate limit or a credential. Bytes that never arrived are a CA, a proxy or a firewall.
+    `--json` carries only the kind, so the kinds have to separate them."""
+    empty = custom.install(declared[tool], LINUX)
+    upstreams.rate_limit_spent = True
+    refused = custom.install(declared[tool], LINUX)
+    upstreams.down.add('api.github.com')
+    unreachable = custom.install(declared[tool], LINUX)
 
     assert [result.ok for result in (empty, refused, unreachable)] == [False] * 3
-    assert empty.kind is Kind.VERSION_UNRESOLVED
-    assert refused.kind is Kind.VERSION_UNRESOLVED
+    assert [result.kind for result in (empty, refused)] == [Kind.VERSION_UNRESOLVED] * 2
     assert unreachable.kind is Kind.DOWNLOAD_FAILED
     assert 'publishes no release' in empty.detail
     assert 'could not read the releases of' in unreachable.detail
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def gzipped_tarball(members: dict[str, bytes]) -> bytes:
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
-        for name, payload in members.items():
-            info = tarfile.TarInfo(name)
-            info.size = len(payload)
-            info.mode = 0o755
-            archive.addfile(info, io.BytesIO(payload))
-    return buffer.getvalue()
-
-
-def zip_with_digest(members: dict[str, bytes]) -> tuple[bytes, str]:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, 'w') as archive:
-        for name, payload in members.items():
-            archive.writestr(name, payload)
-    body = buffer.getvalue()
-    return body, hashlib.sha256(body).hexdigest()
