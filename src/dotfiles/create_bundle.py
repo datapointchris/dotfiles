@@ -109,11 +109,6 @@ directory it finds. So this string is the bundler's choice alone, and changing i
 breaks nothing but the tests that pack an archive with it.
 """
 
-# Keep the tail of a failing command's output: a TLS, proxy or "too many errors"
-# failure states its cause on the last lines, under however much progress
-# preceded it.
-FAILURE_DETAIL_MAX_LINES = 25
-
 BUNDLE_README = """\
 Dotfiles Offline Installers
 ============================
@@ -217,21 +212,6 @@ def github_asset(repo: str, tag: str, name: str) -> BundleAsset:
     return BundleAsset(url=f'https://github.com/{repo}/releases/download/{tag}/{name}', key=('github', repo, tag, name))
 
 
-def release_asset(url: str) -> BundleAsset:
-    """Recover the release coordinate from a URL an installer script printed.
-
-    The scripts emit a URL because that is what bash can pass through a pipe.
-    Parsing it back is not a bandaid — it is the same parse `github_release`
-    already does to verify a checksum, and it is what keeps a cache entry keyed
-    on the release rather than on the host that happened to serve it.
-    """
-    parsed = github_release.parse_release_url(url)
-    if parsed is None:
-        return url_asset(url)
-    repo, tag = parsed
-    return github_asset(repo, tag, url.rsplit('/', 1)[-1])
-
-
 def url_asset(url: str) -> BundleAsset:
     """For a download whose identity really is its URL — a PyPI file, an install script."""
     return BundleAsset(url=url, key=('url', url.split('://', 1)[-1]))
@@ -247,12 +227,6 @@ def cache_path_for(key: tuple[str, ...]) -> Path:
     """
     parts = [re.sub(r'[^A-Za-z0-9._-]', '_', part).replace('..', '__') for part in key]
     return cache_root().joinpath(*parts)
-
-
-def tail_lines(text: str, limit: int = FAILURE_DETAIL_MAX_LINES) -> str:
-    """The tail is where a failing command states its cause."""
-    lines = [line for line in text.splitlines() if line.strip()]
-    return '\n'.join(lines[-limit:])
 
 
 def fetch_latest_version(repo: str) -> str:

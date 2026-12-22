@@ -248,24 +248,22 @@ class Identity:
         return f'{self.started.strftime("%Y%m%dT%H%M%SZ")}-{self.box}-{self.verb}'
 
 
-def begin(machine: str, verb: str, started: dt.datetime | None = None, host: str | None = None) -> Identity:
+def begin(machine: str, verb: str, started: dt.datetime | None = None) -> Identity:
     """`started` is for a verb that has work to do before it knows its machine.
 
     `apply` validates the declaration and reports a stray branch before
     `Session.resolve` can say what machine this is, and that work is part of the
     run whether or not a name existed to file it under yet.
 
-    `host` defaults from `paths` rather than being threaded through the three
-    callers: the box a run happens on is not something a verb decides, and every
-    one of them would have passed the same global. The caller is read here for
-    the same reason.
+    The host and the caller are read here rather than passed, because the box a
+    run happens on is not something a verb decides.
     """
     return Identity(
         id=uuid.uuid4().hex[:12],
         machine=machine,
         verb=verb,
         started=started or now(),
-        host=paths.machine_id() if host is None else host,
+        host=paths.machine_id(),
         caller=Caller.from_environment(),
     )
 

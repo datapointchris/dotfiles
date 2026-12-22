@@ -356,14 +356,8 @@ def this_box() -> str:
     sparse bundle built against this box's report and one built against its
     twin's are told apart by the same string that kept their two reports from
     overwriting each other.
-
-    Empty on the same terms as `target`, and for the same reason: a half-built
-    machine has to be able to unpack a bundle.
     """
-    try:
-        return publishing.discriminator(publishing.configured_hostname())
-    except Refusal:
-        return ''
+    return publishing.discriminator(publishing.configured_hostname())
 
 
 def stem(archive: Path) -> str:
