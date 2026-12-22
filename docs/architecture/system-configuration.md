@@ -91,13 +91,17 @@ everything a machine produces, and the agent queues on disk while the collector
 is out of reach. A machine with no agent keeps the file, and `dotfiles check`
 reads each row's newest run from it.
 
-A row narrowed by `feature: primary_workstation` runs only where a manifest sets
-that feature. What it builds, such as a search index, syncs to the other
-machines, so running it on each would repeat the work.
+A row marked `opt_in: true` applies only where a profile or a tool set names it
+under its section's key, such as `user_timers` or `systemd_units`. The header of
+`install/system.yml` lists the narrowing keys.
 
-A unit row narrowed by `feature: desk_runner` works the same way. The service runs
-what that desk's own sessions queued, so a manifest turns it on for one desk at a
-time, and only once that desk holds the service's client and secret.
+Some timers build a thing that syncs to the other machines, such as a search
+index. Each of those is opt-in, because running it on every machine would repeat
+the work.
+
+The unit that runs what a desk's own sessions queued is opt-in too. A profile
+names it for one desk at a time, and only once that desk holds the service's
+client and secret.
 
 ## A service row applies where the plan installs its program
 
@@ -121,14 +125,14 @@ Vivaldi's are not. Chromium installs
 whatever an enterprise policy file names, which makes the file the declared state
 and the extensions a consequence of it. So the set is a `managed_files` row and
 not a `vivaldi_extensions` section with a provider behind it: writing one file is
-the whole of the work, and a section would be a mechanism built for three
-strings.
+the whole of the work, and a section would be a mechanism built for one short
+list.
 
 It takes two rows, because Linux and macOS disagree about what a policy *is*
 rather than about where one lives. `install/system.yml` carries both, with the
 path that took reading the binary to find and the reason a Mac cannot say this
 with a preference key.
 
-The trade is that `packages list` cannot see the three extensions, and that one
-list is spelled twice in two syntaxes. That is what a section and a provider
-would earn themselves against. Three strings do not.
+The trade is that `dotfiles packages list` cannot see the extensions, and that
+one list is spelled twice in two syntaxes. That is what a section and a provider
+would earn themselves against. One short list does not.

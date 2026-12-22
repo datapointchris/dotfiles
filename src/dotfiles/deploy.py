@@ -1,6 +1,6 @@
 """Deploying the repo into $HOME, and the jobs that follow it.
 
-The deciding is `resources/symlinks.py`. What lives here is the epilogue, which
+The deciding is `generations.py`. What lives here is the epilogue, which
 belongs with the deployment rather than at the end of a run: git needs somewhere
 to write that is not this repo, and Hyprland, hypridle, dunst and Alloy have to
 load the files the pass just deployed.

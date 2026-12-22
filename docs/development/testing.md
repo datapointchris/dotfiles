@@ -143,10 +143,14 @@ through the knobs the code already honors — `PATH` and `UV_TOOL_DIR` — with
 `/usr/bin:/bin` kept behind the fake bin dir so the fixture's own helpers still
 resolve.
 
-**Nothing in `src/dotfiles/` is monkeypatched.** The injection points are real
-environment knobs. Exactly two bug classes survive that boundary — a real tool
-differing from its stub, and the bootstrap — and those are what the container
-tier is for.
+**A test turns a real environment knob where the code reads one.** Everything
+between the knob and the assertion then runs for real. Two bug classes survive
+that boundary: a real tool differing from its stub, and the bootstrap. Those are
+what the container tier is for.
+
+Some tests replace a function in `src/dotfiles/` instead.
+`rg 'monkeypatch\.setattr' tests/` lists every patch, those included. A third bug
+class survives there. The replaced function can break while the test keeps passing.
 
 An upstream is published to rather than patched. A test asks for the `upstreams`
 fixture and publishes a release, a crate or any URL on it. The request, its

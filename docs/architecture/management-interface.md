@@ -323,17 +323,17 @@ installed, every symlink deployed and every flag set while the CLIs that do the
 work sit logged out. That has happened here, with `learning`, `meso`, `nomad`
 and `atuin` all unauthenticated and `dotfiles check` reporting a screen of
 converged rows. `src/dotfiles/resources/auth.py` closes that gap, and
-its module docstring carries the decisions inside it: why the manifest names
+its module docstring carries the decisions inside it: why the profile names
 which tools while the module says how each is asked, why every probe is local and
 which measurement picked it, and why a finding is `Repair.BY_HAND` that `apply`
 can never reach.
 
-**A machine that will never hold an atuin account does not declare one.** `auth:`
-is the roster of logins a machine has to be able to make, so a permanent no
-belongs there rather than in a row explaining itself on every run. The nonfleet
-box is that machine. It takes no `shell-history` set, so atuin is never
-installed there. Another organization manages that box. Nothing there records
-the commands typed on it.
+**A machine that will never hold an atuin account does not declare one.** A
+profile's `logged_in_clis:` is the roster of logins a machine has to be able to
+make. A permanent no is left out of it, because each listed tool is asked about
+on every run. The nonfleet box is that machine. It takes no `shell-history` set,
+so atuin is never installed there. Another organization manages that box. Nothing
+there records the commands typed on it.
 
 ## What lives in `apps/` and what leaves it
 

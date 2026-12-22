@@ -35,7 +35,7 @@ makes the membership survive a rebuild.
 WSL does not run its own Docker Engine. The distro borrows the CLI and daemon from Docker Desktop
 on the Windows side. Two engines competing for one distro is the thing being avoided: Docker
 Desktop already runs one in its own utility VM and shares it across every enabled distro. Every
-Docker entry in `install/packages.yml` therefore declares `excludes_host: wsl`, and
+Docker Engine entry in `install/packages.yml` therefore declares `excludes_virtualization: wsl`, and
 `install/wsl/docker-repo.sh` exits early when it detects WSL.
 
 The exclusion has to be a declaration. Filtering the packages out with a `grep -v` in the WSL

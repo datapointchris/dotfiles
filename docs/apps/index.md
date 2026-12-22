@@ -33,10 +33,10 @@ searchable roster across the fleet.
 - [WSL disk and speed](wsl-disk-and-speed.md) — `wsl-tools`; when to rebuild the distro's disk for
   a reclaim, and when to delete it instead to prove the machine is reproducible
 
-## Three tools are documented as system components instead
+## Some tools are documented as system components instead
 
 `dotfiles` is in [Management Interface](../architecture/management-interface.md),
-`packages` in [Package Management](../architecture/package-management.md), and
+its `dotfiles packages` commands in [Package Management](../architecture/package-management.md), and
 `tmux-sessions` in [tmux Sessions](../architecture/tmux-sessions.md). Each is a
 part of the system its page describes rather than a tool standing on its own.
 Explaining the system is what explains the tool, so splitting one off into an

@@ -170,9 +170,9 @@ reading both.
 
 Group policy on that box forbids symlink creation, so its profile declares
 `deploy_by_copy: true` and every declared file arrives as a regular file, copied
-from the generation. The module docstring in `src/dotfiles/resources/symlinks.py`
-holds what a copy gives up. `DEPLOY_BY_COPY` beside it holds why the profile
-states the fact rather than the OS implying it.
+from the generation. [Generations](generations.md) holds how a copy pass works
+and what a copy cannot show. The profile states the fact rather than the OS
+implying it, because the refusal is that box's policy and not its platform's.
 
 The reasoning is inherited rather than new. Windows Git Bash cannot follow a
 symlink across the WSL boundary either. So for as long as the Windows side was
@@ -180,8 +180,9 @@ reached from WSL, a script copied the files across and wrote the `.bashrc` that
 loaded them. It sourced each file separately rather than concatenating them into
 one `combined.sh`. Concatenating bought about 0.1ms of saved file opens against a
 ~60ms startup, and it turned one syntax error into a shell with no aliases or
-functions at all. The script also refused to delete, for the reason the copy mode
-still refuses to prune.
+functions at all. The script also refused to delete, because nothing recorded
+which files it had written. A generation's record does, so `apply` removes a
+recorded copy that no tree declares.
 
 What that arrangement could not do is anything else a machine needs. It carried
 shell files and `~/.env` and nothing more, because the Windows side was not a
@@ -200,8 +201,8 @@ build step. A machine sources every layer its coordinates select. `configs/` and
 `.zshrc` sources `common/` and then globs `~/.local/shell/*/*/*.sh`, sourcing
 every one it finds and `local.sh` last. It reads no list to decide which. The
 deployed tree is the resolved answer, so nothing has to be told what to load.
-Most of the four axes have no directory at all, because an axis earns one only
-where something actually differs along it.
+An axis has a directory only in the trees where something actually differs along
+it.
 
 ### The machine-local file is declared, never shipped
 

@@ -1,9 +1,9 @@
 # WSL disk and speed
 
-One app, `wsl-tools`, deployed only where `host: wsl`. It does not exist on Arch
-or macOS, because the questions it answers do not. `wsl-tools --help` lists the
-verbs. The reasoning behind each one sits in the comments above its function in
-`apps/virtualization/wsl/wsl-tools`, and the refusal to offer sparse mode is pinned by
+One app, `wsl-tools`, deployed only where `virtualization: wsl`. It does not
+exist on Arch or macOS, because the questions it answers do not.
+`wsl-tools --help` lists the verbs. The reasoning behind each one sits in the
+comments above its function in `apps/virtualization/wsl/wsl-tools`, and the refusal to offer sparse mode is pinned by
 `tests/shell/test_wsl_tools.py` rather than left to a comment.
 
 ## Rebuild the disk for a routine reclaim; reinstall to prove the machine is reproducible

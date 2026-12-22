@@ -26,16 +26,16 @@ traveling with a tool. Content is authored far more often than code. Co-locating
 meant cutting a release every time a card changed. `howto` reads that repo, and `doit` reads nothing
 from it.
 
-## A machine gets doit only if its manifest or a profile it takes names it
+## A machine gets the tool only if its profile or a tool set it takes names it
 
 A symlinked app lands on every machine that gets `apps/` symlinks, while a declared package reaches
-only the machines whose manifest, or a profile it composes, names it — see
+only the machines whose profile, or a tool set it takes, names it — see
 [App Installation Patterns](../learnings/app-installation-patterns.md). That distinction is the one
 to carry.
 
-`personal-desk-clis` declares `doit`, because it serves one person's own desks. A box that takes
-`workstation` without `personal-desk` gets `howto` and no `doit`, and `wsl-work-workstation` is that
-box.
+`install/packages.yml` holds the package row, and no tool set in this repo names it. The tool serves
+one person's own desks, so taking `software-development` does not bring it. A box gets it where its
+own profile names it, or where it takes a tool set from an overlay that does.
 
 ## A desk installs one Go binary, which runs every verb
 

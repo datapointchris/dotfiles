@@ -502,7 +502,7 @@ REQUEST_FLAG = 'request_bundle_when_blocked_items_are_behind'
 FLAGS = (REQUEST_FLAG,)
 KEYS = frozenset({URL_KEY, *FLAGS})
 RETIRED_TABLE = 'remote'
-"""The table that named a file server and its transport. Nothing reads it, and `dotfiles validate` warns where one is left."""
+"""The table that named a file server and its transport. Nothing reads it, and `dotfiles tool-sets check` warns where one is left."""
 
 UNCONFIGURED = f'nothing in config.toml declares a {TABLE} table'
 ADVICE = f'declare {TABLE}.{URL_KEY} in config.toml; run: dotfiles config show'

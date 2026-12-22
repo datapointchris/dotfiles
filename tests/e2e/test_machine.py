@@ -158,8 +158,8 @@ def test_docker_compose_is_the_v2_plugin(converged_machine: Machine) -> None:
 
     Skipped from the *declaration*, not from the environment's name. Skipping on
     `name == 'wsl'` misses `offline` and `restricted`, which also run the
-    `wsl-work-workstation` manifest — where every docker entry carries
-    `excludes_host: wsl`, because WSL uses Docker Desktop on the Windows host.
+    `wsl-work-workstation` profile — where every Docker Engine entry carries
+    `excludes_virtualization: wsl`, because WSL uses Docker Desktop on the Windows host.
     That fails two environments for a package they correctly do not install.
     """
     if not any(item.name == 'docker-compose-plugin' for item in declared_items(converged_machine.environment)):

@@ -1,7 +1,6 @@
 """The shape of the three deployed trees, checked against the real repo.
 
-Two properties that nothing else can catch, and both fail at commit time rather
-than on a machine:
+Two properties, and both fail here at commit time rather than on a machine:
 
 **A directory nobody selects deploys to nobody and says nothing.** `configs/`,
 `shell/` and `apps/` are keyed on coordinates rather than on one `PLATFORM`
@@ -9,12 +8,11 @@ string. Keyed on one string, a misspelled directory is one of four known values 
 from working; keyed on four axes, `configs/display/wayand/` is a plausible typo
 that would silently reach no machine ever.
 
-**Two variants claiming one target is last-write-wins, silently.** Deployment is
-ordered, so a conflict does not fail — it deploys whichever directory comes later
-and reports success. That is exactly how the git config nearly ended up split
-across `pkg/` and `host/`, with the WSL box getting one of the two at random.
-Checked against every expressible machine rather than the four that exist,
-because the whole point of the split is that a fifth is cheap.
+**Two variants claiming one target refuse the whole apply.** An apply checks only
+its own machine's coordinates, so a conflict stays unseen until a machine that
+selects both directories runs one. Checked here against every expressible machine
+rather than the four that exist, because the whole point of the split is that a
+fifth is cheap.
 """
 
 from __future__ import annotations

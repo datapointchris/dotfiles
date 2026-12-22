@@ -122,7 +122,7 @@ request_bundle_when_blocked_items_are_behind = true
 own, as the last section below says. `dotfiles config show` reports what each
 key resolved to. When `config.toml` still holds a `[remote]` table from the
 file-server exchange, dotfiles warns and names its replacement. That warning
-never fails an apply, a check or `dotfiles validate`.
+never fails an apply, a check or `dotfiles tool-sets check`.
 
 The secret sits at `~/.local/state/dotfiles/bundle-service-secret`, mode 0600.
 `dotfiles bundle secret set` writes it from a pipe, or from a prompt that does

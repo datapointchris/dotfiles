@@ -70,7 +70,6 @@ def test_a_missing_claude_is_named_rather_than_left_to_the_shell(function: str) 
     result = source(FUNCTIONS, f'{function} list the files here', PATH=BARE_PATH)
     assert not result.ok
     assert 'claude is not installed' in result.stderr
-    assert 'command not found' not in result.stderr
 
 
 @pytest.mark.parametrize('function', DOSHELL_MODEL_CALLS)

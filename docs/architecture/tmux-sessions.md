@@ -138,9 +138,8 @@ CSI prefix, leaving tmux to disambiguate it on the `escape-time` timer.
 **AeroSpace no longer takes any of these.** It used to take four: `alt-h` and `alt-l` are window
 focus, `alt-a` and `alt-e` are workspaces A and E. Moving every reorder key onto the prefix table
 retired all four at once, because AeroSpace can only claim a root chord. Front and end kept their
-letters and changed only their modifier. Watch `aerospace.toml` for what is left: `alt-comma` and
-`alt-period` are commented out there, and uncommenting either silently takes the session switching
-keys, which are still root chords.
+letters and changed only their modifier. The session switching keys are still root chords, so binding
+`alt-comma` or `alt-period` in `aerospace.toml` would silently take them.
 
 `M-{` and `M-}` are clear of AeroSpace, which binds no braces. They are also close to unreachable by
 hand on the Corne — `{` is the `S`+`F` combo and `}` is `J`+`L`, so each brace is built from its own
@@ -344,12 +343,14 @@ window holding a flagged pane, and a session holding one, carry a dot in the the
 before their names, and `status-right` opens with `2 need you`. `prefix n` is i3's
 `[urgent=oldest] focus`.
 
-**`tmux.conf` says what counts, and the theme draws it.** `tmux.conf` sets four user options, each
-a format holding one character per flagged pane: `@window_needs_you`, `@session_needs_you`,
-`@needs_you_status` and `@window_needs_you_style`. The theme generator expands them with `E:` in
-both session entries of line 1, both window formats and `status-right`. The split follows
-ownership: the theme owns every status color, so a theme apply rewrites those formats. An option
-it only reads survives that, and a theme loaded with no options set draws nothing extra.
+**`tmux.conf` says what counts, and the theme draws it.** `@window_needs_you`, `@session_needs_you`
+and `@needs_you_panes` are formats holding one character per flagged pane, in a window, a session
+and the whole server. `@needs_you_status` turns the last one's length into the count's text, and
+`@window_needs_you_style` is the style a window's dot takes. The theme generator expands all but
+`@needs_you_panes` with `E:` in both session entries of line 1, both window formats and
+`status-right`. The split follows ownership: the theme owns every status color, so a theme apply
+rewrites those formats. An option it only reads survives that, and a theme loaded with no options
+set draws nothing extra.
 
 **The oldest stamp goes first, because its prompt cache expires first.** The windows do not sort
 by it. They keep their order and numbers so `prefix <n>` stays where it was, and the key gives the

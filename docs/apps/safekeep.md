@@ -37,5 +37,6 @@ move possible: a script cannot take a `sys.path` hack with it when it leaves.
 
 ## See Also
 
-- [Backup](backup.md) — the archive and snapshot tools that stayed in this repo
+- [Backup](backup.md) — choosing between safekeep and `packup`, the archive tool that stayed in this
+  repo
 - [App Installation Patterns](../learnings/app-installation-patterns.md) — the four install patterns

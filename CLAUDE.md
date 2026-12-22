@@ -166,11 +166,11 @@ replacement. `dotfiles symlinks apply --generation <n>` switches `~` back to a k
 `shell/` is the one tree that keeps `<axis>/<value>/` in its deployed path under `~/.local/shell/`,
 so a sourced file says which coordinate asked for it. `configs/` and `apps/` deploy flat.
 
-**A deployed path lives in exactly one directory.** `declared()` in `resources/symlinks.py` appends
-without deduplicating, so the same relative path in `common/` and a coordinate directory is a
-collision, never an override. `shell/` holds **layers**, and every one a machine selects is sourced.
-`configs/` and `apps/` hold **variants**, and exactly one file arrives — so a config differing on one
-machine moves out of `common/` whole rather than being patched.
+**Within one tree, a deployed path lives in exactly one directory.** The same relative path in
+`common/` and a coordinate directory is a collision, never an override. `placed_by` in
+`generations.py` refuses the whole apply and names both files. `shell/` holds **layers**, and every
+one a machine selects is sourced. `configs/` and `apps/` hold **variants**, and exactly one file
+arrives — so a config differing on one machine moves out of `common/` whole rather than being patched.
 
 **A config that has to name a per-machine value is a `.tmpl`.** It deploys without the suffix, rendered
 with `${NAME}` filled from a `required:` value in `install/flags.yml`, and it collides by that deployed
@@ -188,8 +188,9 @@ program finds by path and cannot branch on (hyprland, waybar, ghostty) stays a c
 **This repo does not use `stow`.** After adding, removing or renaming anything under `configs/`,
 `apps/` or `shell/`, run `dotfiles symlinks apply` — idempotent, one verb for the whole declaration.
 It decides per link and never unlinks everything first: a remove-everything pass gave Hyprland a
-window to find its config gone and write itself a default. `test_a_deployed_config_is_never_touched_by_a_later_run`
-pins it. Stale symlinks show as Neovim "module not found" or a config not being picked up.
+window to find its config gone and write itself a default. `link_into_home` in `generations.py`
+skips a link that already goes through `current`. Stale symlinks show as Neovim "module not found" or
+a config not being picked up.
 
 **Theme configs name `current`, never a theme.** `theme` installs each app config under the theme's id
 and points a stable `current` symlink at it. `rg -l --hidden '/current\b' configs/` finds the pointers;
