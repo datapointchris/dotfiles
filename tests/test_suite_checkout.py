@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from dotfiles import catalog
@@ -53,14 +54,15 @@ def decoy_checkout(root: Path) -> Path:
     return decoy
 
 
-def run_pinned_case(decoy: Path) -> subprocess.CompletedProcess[str]:
+def run_pinned_case(decoy: Path, results: Path) -> subprocess.CompletedProcess[str]:
     """The pinned test, run again in a child that `$DOTFILES_DIR` points elsewhere.
 
     A subprocess rather than a monkeypatch, because the pin runs as
-    `tests/conftest.py` loads and a test that is already running is past it.
+    `tests/conftest.py` loads and a test that is already running is past it. The
+    child writes what became of each case to `results`, as JUnit XML.
     """
     return subprocess.run(
-        [sys.executable, '-m', 'pytest', f'{__file__}::{PINNED}', '-q', '-p', 'no:cacheprovider'],
+        [sys.executable, '-m', 'pytest', f'{__file__}::{PINNED}', '-q', '-p', 'no:cacheprovider', f'--junitxml={results}'],
         cwd=REPO,
         env={**os.environ, 'DOTFILES_DIR': str(decoy)},
         capture_output=True,
@@ -72,11 +74,15 @@ def run_pinned_case(decoy: Path) -> subprocess.CompletedProcess[str]:
 def test_a_shell_pointed_at_another_checkout_does_not_move_the_suite(tmp_path: Path) -> None:
     """The pin, proved against a decoy it should ignore.
 
-    `'1 passed'` rather than the exit code, which a child that collected nothing or
-    skipped the case also returns. That is reachable rather than hypothetical:
-    `tests/conftest.py` adds `pytest.mark.skip` from `pytest_collection_modifyitems`
-    for every opt-in tier and every missing interpreter.
+    The case's own record beside the exit code, because a child that skipped the case
+    exits 0 too. That is reachable rather than hypothetical: `tests/conftest.py` adds
+    `pytest.mark.skip` from `pytest_collection_modifyitems` for every opt-in tier and
+    every missing interpreter. A case that passed holds no element, and one that was
+    skipped or failed holds an element saying so.
     """
-    ran = run_pinned_case(decoy_checkout(tmp_path))
+    results = tmp_path / 'results.xml'
+    ran = run_pinned_case(decoy_checkout(tmp_path), results)
 
-    assert '1 passed' in ran.stdout, ran.stdout + ran.stderr
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    cases = [[element.tag for element in case] for case in ET.parse(results).iter('testcase')]
+    assert cases == [[]], ran.stdout + ran.stderr

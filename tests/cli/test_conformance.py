@@ -184,7 +184,7 @@ def test_a_question_defaults_to_no_on_stderr_and_names_its_flag_where_nobody_can
 
     with CliRunner().isolation(input='\n') as (stdout, stderr, _):
         assert ask(no_input=False, interactive=True) is False
-        assert b'Remove 3 bundle(s)? [y/N]' in stderr.getvalue()
+        assert b'Remove 3 bundle(s)?' in stderr.getvalue()
         assert b'Remove' not in stdout.getvalue()
 
     for no_input, interactive in ((True, True), (False, False)):

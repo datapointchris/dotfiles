@@ -2253,7 +2253,7 @@ class TestHelp:
             result = run(fleet['primary'], command, '--help')
 
             assert result.returncode == 0, f'{command} --help exited {result.returncode}: {plain(result.stderr)}'
-            assert result.stdout.startswith('usage:'), f'{command} --help printed no usage'
+            assert command in result.stdout, f'{command} --help does not name the command'
 
     def test_every_command_the_root_help_spells_out_parses_as_it_says(self, worktree_app):
         """A reader lifts a quoted command from the root help verbatim, so each one has to

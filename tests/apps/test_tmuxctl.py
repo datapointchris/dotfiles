@@ -983,14 +983,20 @@ def test_running_outside_tmux_refuses_with_its_own_reason(tmuxctl, monkeypatch):
 
 def test_the_bare_command_and_each_bare_resource_print_what_is_under_them(tmuxctl, monkeypatch, capsys):
     # Through `main()`, so a broken branch there fails here and not only argparse.
-    for argv in ([], ['pane'], ['coordinator']):
+    under: dict[tuple[str, ...], Any] = {
+        (): ('pane', 'coordinator'),
+        ('pane',): tmuxctl.PANE_VERBS,
+        ('coordinator',): tmuxctl.COORDINATOR_VERBS,
+    }
+    for argv, names in under.items():
         monkeypatch.setattr('sys.argv', ['tmuxctl', *argv])
         try:
             code = tmuxctl.main()
         except SystemExit as stopped:
             code = stopped.code
         assert code == 0, f'tmuxctl {" ".join(argv)} exited {code}'
-        assert 'usage:' in capsys.readouterr().out
+        printed = capsys.readouterr().out
+        assert [name for name in names if name not in printed] == []
 
 
 def test_the_window_name_flag_defaults_to_no_name(tmuxctl):

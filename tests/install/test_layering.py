@@ -13,6 +13,7 @@ drift from the real one.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -55,8 +56,9 @@ def relayered(config: str, *moves: tuple[str, str]) -> str:
 def test_an_import_against_the_layer_order_is_reported_whether_direct_or_through_other_modules(tmp_path: Path) -> None:
     """`resolve` imports `registry` at module scope. `context` reaches `paths` only through
     other modules, and every import on the way is ordinary, which is the shape a real
-    violation has. So the second pair is checked by its headline and by having no direct
-    edge. `lint-imports` prints one route per pair and picks a different one between runs.
+    violation has. `lint-imports` names a broken pair on one line and each import of a route
+    between them on a line of its own, so a direct import would name the second pair twice.
+    It prints one route per pair and picks a different one between runs.
 
     Written as `pyproject.toml`, because that name is how `lint-imports` decides to parse
     TOML. `--no-cache`, because its cache keys on mtime.
@@ -68,8 +70,7 @@ def test_an_import_against_the_layer_order_is_reported_whether_direct_or_through
 
     ran = subprocess.run([str(LINT_IMPORTS), '--config', str(config), '--no-cache'], capture_output=True, text=True, cwd=paths.repo_root())
 
+    named = [set(re.findall(r'dotfiles(?:\.\w+)+', line)) for line in ran.stdout.splitlines()]
     assert ran.returncode == 1, ran.stdout
-    assert 'Layered architecture BROKEN' in ran.stdout
-    assert 'dotfiles.resolve is not allowed to import dotfiles.registry' in ran.stdout
-    assert 'dotfiles.context is not allowed to import dotfiles.paths' in ran.stdout
-    assert 'dotfiles.context -> dotfiles.paths' not in ran.stdout
+    assert any(modules >= {'dotfiles.resolve', 'dotfiles.registry'} for modules in named), ran.stdout
+    assert sum(modules >= {'dotfiles.context', 'dotfiles.paths'} for modules in named) == 1, ran.stdout
