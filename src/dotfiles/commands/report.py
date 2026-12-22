@@ -16,6 +16,7 @@ from __future__ import annotations
 import dataclasses as dc
 import json
 import statistics
+from collections import Counter
 from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -33,6 +34,7 @@ from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.output import error
 from dotfiles.output import warn
+from dotfiles.resources import APPLY_FAILED
 from dotfiles.resources import OutcomeStatus
 from dotfiles.vocabulary import ExitCode
 
@@ -43,7 +45,7 @@ app = typer.Typer(
         'Examples:\n\n'
         'dotfiles report latest — what the last run did\n\n'
         'dotfiles report list — recent runs, and which ones went wrong\n\n'
-        'dotfiles report stats — which addresses are slow, and which never converge'
+        'dotfiles report stats — what is slow, what fails and why, and what never converges'
     ),
 )
 
@@ -454,26 +456,29 @@ def path(identifier: str = typer.Argument(None, help='Run id (default: the newes
     'stats',
     epilog=(
         'Examples:\n\n'
-        'dotfiles report stats — time per address, and what never converges\n\n'
+        'dotfiles report stats — time per address, failures by cause, and what never converges\n\n'
         'dotfiles report stats --json — the same, for a script'
     ),
 )
 def stats(as_json: bool = JsonOption) -> None:
-    """Aggregate time per address across every recorded run.
+    """Aggregate time per address and failures by cause across every recorded run.
 
-    The question this answers is what is slow and whether it is getting slower,
-    which no single run can say — which is why `stats` is its own verb rather
-    than a flag on `show`.
+    The questions this answers are what is slow, whether it is getting slower and
+    what keeps failing, which no single run can say — which is why `stats` is its
+    own verb rather than a flag on `show`.
     """
     # One pass, and no record outlives it. The history is never pruned, so the
-    # durations are folded here while `never_converged` keeps what it needs of
-    # each apply, and the records themselves are dropped as they are read.
+    # durations and failures are totaled here while `never_converged` keeps what it
+    # needs of each apply, and the records themselves are dropped as they are read.
     durations: defaultdict[str, list[float]] = defaultdict(list)
+    failed: defaultdict[str, Counter[str]] = defaultdict(Counter)
 
     def timed() -> Iterator[runs.RunRecord]:
         for _, record in readable(runs.list_runs()):
             for outcome in record.outcomes:
                 durations[outcome.address].append(outcome.timing.duration_seconds)
+                if outcome.action in APPLY_FAILED:
+                    failed[outcome.kind or CAUSE_NOT_RECORDED][outcome.address] += 1
             yield record
 
     unconverged = never_converged(timed())
@@ -492,8 +497,16 @@ def stats(as_json: bool = JsonOption) -> None:
         for address, seconds in sorted(durations.items(), key=lambda item: -sum(item[1]))
     }
 
+    causes = failures_by_cause(failed)
+
     if as_json:
-        emit_json({'durations': summary, 'unconverged': [dc.asdict(entry) for entry in unconverged]})
+        emit_json(
+            {
+                'durations': summary,
+                'failures_by_cause': [dc.asdict(entry) for entry in causes],
+                'unconverged': [dc.asdict(entry) for entry in unconverged],
+            }
+        )
         return
 
     table = Table(box=None, pad_edge=False)
@@ -504,6 +517,17 @@ def stats(as_json: bool = JsonOption) -> None:
         table.add_row(address, *(str(row[key]) for key in ('runs', 'total', 'median', 'slowest')))
     console.print(table)
 
+    if causes:
+        console.print()
+        console.print('[bold yellow]failures by cause[/]')
+        failures = Table(box=None, pad_edge=False)
+        failures.add_column('cause')
+        failures.add_column('items', justify='right')
+        failures.add_column('addresses')
+        for cause in causes:
+            failures.add_row(cause.cause, str(cause.items), addresses_line(cause.addresses))
+        console.print(failures)
+
     if unconverged:
         console.print()
         console.print('[bold yellow]never converged[/]  installed again on every recent apply')
@@ -513,6 +537,54 @@ def stats(as_json: bool = JsonOption) -> None:
         for entry in unconverged:
             churn.add_row(entry.address, str(entry.applies))
         console.print(churn)
+
+
+CAUSE_NOT_RECORDED = 'not recorded'
+"""The cause of a failed row with no `kind`: a write no provider decided, such as a
+symlink, or a record written by an engine that stored none."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class FailedAddress:
+    """One address, and how many times it failed for the cause it sits under."""
+
+    address: str
+    items: int
+
+
+@dc.dataclass(frozen=True, slots=True)
+class FailureCause:
+    """One `providers.Kind`, and every address whose write ended on it."""
+
+    cause: str
+    items: int
+    addresses: tuple[FailedAddress, ...]
+
+
+def failures_by_cause(failed: Mapping[str, Counter[str]]) -> list[FailureCause]:
+    """Each cause with its addresses, both the most frequent first and then by name."""
+    causes = [
+        FailureCause(
+            cause=cause,
+            items=addresses.total(),
+            addresses=tuple(
+                FailedAddress(address, items) for address, items in sorted(addresses.items(), key=lambda one: (-one[1], one[0]))
+            ),
+        )
+        for cause, addresses in failed.items()
+    ]
+    return sorted(causes, key=lambda entry: (-entry.items, entry.cause))
+
+
+def addresses_line(addresses: Sequence[FailedAddress]) -> str:
+    """`a 5, b 2, c 1, +4` for a table cell, where `+4` is how many addresses are left out.
+
+    The remainder is printed because `items` counts failures rather than addresses,
+    so nothing else on the row says that the cell is cut.
+    """
+    shown = [f'{one.address} {one.items}' for one in addresses[:NAMES_SHOWN]]
+    left_out = len(addresses) - len(shown)
+    return ', '.join([*shown, f'+{left_out}'] if left_out else shown)
 
 
 CHURN_THRESHOLD = 3

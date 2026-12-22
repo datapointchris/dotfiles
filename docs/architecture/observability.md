@@ -75,6 +75,21 @@ list --json` carries the verdict, and both buckets of addresses behind it, for
 every run this box recorded.
 The `outcome` sentence beside them is a rendering and names three.
 
+## A failed write is read by its `message` and counted by its `kind`
+
+Each outcome in the run record carries both. `message` is a sentence for a
+person. `kind` is the condition the provider reported, one of the values that
+`providers.Kind` in `src/dotfiles/providers/__init__.py` defines, such as
+`command-failed` or `privilege-unavailable`. A message carries the package, the
+URL and the exit code, so two failures with one cause rarely share one.
+`dotfiles report stats` therefore counts failed writes by `kind`, over every
+recorded run.
+
+`kind` is empty where no provider decided the row. A failed symlink is one, and
+so is every row that was only planned or observed. `report stats` counts a failed
+row without one under `not recorded`. An issue's `kind` is a different field. It
+holds the status that raised the issue: `failed`, `absent` or `refused`.
+
 ## Nothing here prunes anything
 
 Records accumulate, and the scheduled check runs on the interval

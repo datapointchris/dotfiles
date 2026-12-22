@@ -599,7 +599,7 @@ class SystemPackageProvider(RegistryProvider):
         for manager, wanted in by_manager(session, changes).items():
             ready = bootstrap_manager(manager, session, privilege)
             if not ready.ok:
-                outcomes |= {change.item: Outcome(change, OutcomeStatus.REFUSED, ready.detail) for change, _ in wanted}
+                outcomes |= {change.item: Outcome(change, OutcomeStatus.REFUSED, ready.detail, ready.kind) for change, _ in wanted}
                 continue
             outcomes |= transact(manager, wanted, privilege)
         unreachable = 'no package manager on this machine installs it'
@@ -1004,7 +1004,7 @@ class ManagerProvider(Provider):
     def install(self, session: MachineContext, change: Change, item: DesiredItem, privilege: Escalates) -> Outcome:
         ready = bootstrap_manager(item.name, session, privilege)
         if not ready.ok:
-            return Outcome(change, OutcomeStatus.REFUSED, ready.detail)
+            return Outcome(change, OutcomeStatus.REFUSED, ready.detail, ready.kind)
         result = syspkg.upgrade(item.name, privilege)
         return Outcome.from_result(change, result)
 
@@ -1334,10 +1334,7 @@ class SystemConfigProvider(Provider):
         if self.state(entry, self.stores([entry]), session).verdict is Verdict.MATCHED:
             return Outcome(change, OutcomeStatus.SKIPPED, 'already configured')
 
-        result = self.repair(entry, privilege, session)
-        if result.refused:
-            return Outcome(change, OutcomeStatus.REFUSED, result.detail)
-        return Outcome.from_result(change, result)
+        return Outcome.from_result(change, self.repair(entry, privilege, session))
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -1670,7 +1667,7 @@ def through(
 
     ready = bootstrap_manager(manager, session, privilege)
     if not ready.ok:
-        return [Outcome(change, OutcomeStatus.REFUSED, ready.detail) for change in changes]
+        return [Outcome(change, OutcomeStatus.REFUSED, ready.detail, ready.kind) for change in changes]
 
     outcomes = transact(manager, wanted, privilege)
     undeclared = 'nothing declares this any more'
@@ -1691,7 +1688,7 @@ def arrived_packages(manager: str) -> frozenset[str] | None:
     return ev.Inventories().get(ev.INSTALLER_QUERIES[manager])
 
 
-def settled(manager: str, name: str, arrived: frozenset[str] | None) -> tuple[OutcomeStatus, str]:
+def settled(manager: str, name: str, arrived: frozenset[str] | None) -> tuple[OutcomeStatus, str, Kind]:
     """What a zero exit code actually left behind.
 
     A manager that cannot be asked stays DONE. Not verifying is the state this
@@ -1699,8 +1696,8 @@ def settled(manager: str, name: str, arrived: frozenset[str] | None) -> tuple[Ou
     the strength of no evidence at all.
     """
     if arrived is None or name in arrived:
-        return OutcomeStatus.DONE, f'{manager}: {name}'
-    return OutcomeStatus.ABSENT, f'{manager} exited 0 for {name} and reports nothing by that name'
+        return OutcomeStatus.DONE, f'{manager}: {name}', Kind.APPLIED
+    return OutcomeStatus.ABSENT, f'{manager} exited 0 for {name} and reports nothing by that name', Kind.VERIFY_FAILED
 
 
 def transact(manager: str, wanted: list[tuple[Change, str]], privilege: Escalates) -> dict[str, Outcome]:
@@ -1720,7 +1717,7 @@ def transact(manager: str, wanted: list[tuple[Change, str]], privilege: Escalate
     refreshed = syspkg.refresh(manager, privilege)
     if not refreshed.ok:
         reason = f'{manager} could not be refreshed: {refreshed.detail}'
-        return {change.item: Outcome(change, OutcomeStatus.FAILED, reason) for change, _ in wanted}
+        return {change.item: Outcome(change, OutcomeStatus.FAILED, reason, refreshed.kind) for change, _ in wanted}
 
     together = syspkg.install(manager, [name for _, name in wanted], privilege)
     if together.ok:
@@ -1734,7 +1731,7 @@ def transact(manager: str, wanted: list[tuple[Change, str]], privilege: Escalate
         if alone.ok:
             installed.append((change, name))
         else:
-            isolated[change.item] = Outcome(change, OutcomeStatus.FAILED, alone.detail)
+            isolated[change.item] = Outcome(change, OutcomeStatus.FAILED, alone.detail, alone.kind)
 
     # Asked once after the loop rather than after each install: a per-package
     # query would spend one subprocess per name to answer the same question.

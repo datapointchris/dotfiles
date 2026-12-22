@@ -233,10 +233,9 @@ class Result:
 
     `detail` answers what went wrong and `advice` answers what to do about it —
     the same split `Change.advice` draws, arriving from the other side. A provider
-    that knows the remedy had nowhere structured to put it: `Outcome.from_result`
-    does not carry `kind`, and `advice_for` answers `''` for every `STALE` row, so
-    the remedy went into `detail` as English and the only way to test it was to
-    match a sentence fragment.
+    that knows the remedy needs a field for it, because `kind` names the condition
+    rather than the command and `advice_for` answers `''` for every `STALE` row. In
+    `detail` it would be English that only a sentence fragment can match.
 
     Defaulted, unlike `kind`, because most results genuinely have no remedy to
     name and a required field would make every construction invent one. The two

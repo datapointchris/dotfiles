@@ -307,6 +307,10 @@ class RunOutcome:
     say what the world objected to sends the reader back to the machine, which is
     the one thing a record uploaded off it cannot do."""
 
+    kind: str = ''
+    """`Outcome.kind`: which `providers.Kind` the item ended on. Empty where no provider
+    decided the row, and on a record that names none."""
+
 
 @dc.dataclass
 class Issue:
@@ -359,10 +363,10 @@ class RunRecord:
         """
         return self.host or self.machine
 
-    def record_outcome(self, address: str, verdict: str, action: str, timing: Timing, message: str = '') -> None:
+    def record_outcome(self, address: str, verdict: str, action: str, timing: Timing, message: str = '', kind: str = '') -> None:
         """Timing is required, so an untimed resource cannot ship and then drop
         silently out of every report that aggregates duration."""
-        self.outcomes.append(RunOutcome(address=address, verdict=verdict, action=action, timing=timing, message=message))
+        self.outcomes.append(RunOutcome(address=address, verdict=verdict, action=action, timing=timing, message=message, kind=kind))
 
     def record_issue(self, address: str, kind: str, message: str) -> None:
         self.issues.append(Issue(address=address, kind=kind, message=message))
