@@ -18,7 +18,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
-from dotfiles import effects
+from dotfiles import archives
 from dotfiles import github_release
 from dotfiles import paths
 from dotfiles import plan as planning
@@ -564,7 +564,7 @@ def stage(archive: Path, machine: str, box: str) -> Path:
     paths.staging_dir().mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(dir=paths.staging_dir()) as workspace:
-        if not effects.unpack(archive, Path(workspace)):
+        if not archives.unpack(archive, Path(workspace)):
             raise StagingError(f'{archive} is not a readable archive')
 
         # The manifest, not the member's name: the name is what the bundler

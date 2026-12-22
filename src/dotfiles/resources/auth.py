@@ -49,14 +49,14 @@ from pathlib import Path
 
 from dotfiles import evidence
 from dotfiles import paths
-from dotfiles.effects import NOT_FOUND
-from dotfiles.effects import TIMED_OUT
-from dotfiles.effects import Completed
-from dotfiles.effects import Output
-from dotfiles.effects import run
 from dotfiles.plan import Plan
 from dotfiles.plan import Stage
 from dotfiles.privilege import Escalates
+from dotfiles.processes import NOT_FOUND
+from dotfiles.processes import TIMED_OUT
+from dotfiles.processes import Completed
+from dotfiles.processes import Output
+from dotfiles.processes import run
 from dotfiles.resources import GITHUB_AUTH_ADVICE
 from dotfiles.resources import Change
 from dotfiles.resources import Examined
@@ -197,7 +197,7 @@ def uninstalled(tool: str) -> Credential:
 def unanswered_credential(tool: str, answer: Completed) -> Credential | None:
     """A probe that never ran is not evidence about a credential, so it says so.
 
-    `effects.run` reports both a deadline and a binary the kernel would not start
+    `processes.run` reports both a deadline and a binary the kernel would not start
     as exit codes rather than exceptions — deliberately, so no caller needs its own
     `which` guard — which leaves a `PROBE_SECONDS` timeout arriving at a probe
     looking exactly like a clean "logged out". Read as one, a hung keychain daemon

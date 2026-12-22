@@ -681,7 +681,7 @@ def reported_versions(present: tuple[DesiredItem, ...], evidence: Mapping[str, e
 
     Safe to overlap because a probe is a *read* that shares nothing: each runs one
     binary the declaration names, keeps its own answer, and reaches no state this
-    resource holds. `effects.run` builds its own environment per call and
+    resource holds. `processes.run` builds its own environment per call and
     `evidence.reported_version` has no globals, so two probes cannot observe each
     other. The result is a dict keyed by address, so the order they finish in
     cannot change what is measured.

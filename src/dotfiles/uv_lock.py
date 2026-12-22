@@ -31,8 +31,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from dotfiles import effects
-from dotfiles.effects import Output
+from dotfiles import processes
+from dotfiles.processes import Output
 
 LOCK_FILE = 'uv.lock'
 
@@ -77,7 +77,7 @@ def read(project: Path, *, package: str = '') -> Pins | None:
     if not lock.is_file():
         return None
     member = ('--package', package) if package else ()
-    exported = effects.run((*EXPORT, *member), cwd=project, output=Output.QUIET)
+    exported = processes.run((*EXPORT, *member), cwd=project, output=Output.QUIET)
     if not exported.ok:
         raise Unexportable(exported.transcript.strip())
     return parse(exported.stdout, requested_extras(tomllib.loads(lock.read_text())))

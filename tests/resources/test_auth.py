@@ -156,7 +156,7 @@ def test_a_keychain_cli_is_asked_with_status_rather_than_token(xdg: Path, fake_b
 def test_a_probe_that_never_answered_is_not_evidence_about_a_credential(
     xdg: Path, fake_bin: Path, monkeypatch: pytest.MonkeyPatch, tool: str
 ) -> None:
-    """`effects.run` reports a deadline as an exit code rather than an exception, so
+    """`processes.run` reports a deadline as an exit code rather than an exception, so
     a hung keychain daemon arrives looking exactly like a clean "logged out" — and
     the deadline is per tool, over as many as a profile declares. Read as logged
     out it advises a login on a machine that may well have one."""

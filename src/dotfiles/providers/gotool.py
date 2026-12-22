@@ -26,9 +26,9 @@ import tempfile
 from pathlib import Path
 
 from dotfiles import catalog
-from dotfiles import effects
+from dotfiles import processes
 from dotfiles.coordinates import Target
-from dotfiles.effects import Output
+from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import bundle
@@ -84,7 +84,7 @@ def module_version(binary: Path) -> str | None:
     go = toolchain.go_command()
     if not go:
         return None
-    result = effects.run([go, 'version', '-m', str(binary)], output=Output.QUIET, timeout=MODULE_INFO_SECONDS)
+    result = processes.run([go, 'version', '-m', str(binary)], output=Output.QUIET, timeout=MODULE_INFO_SECONDS)
     if not result.ok:
         return None
     for line in result.stdout.splitlines():
@@ -154,7 +154,7 @@ def installed_modules(directory: Path) -> dict[str, str]:
     go = toolchain.go_command()
     if not go or not directory.is_dir():
         return {}
-    result = effects.run([go, 'version', '-m', str(directory)], output=Output.QUIET, timeout=MODULE_INFO_SECONDS)
+    result = processes.run([go, 'version', '-m', str(directory)], output=Output.QUIET, timeout=MODULE_INFO_SECONDS)
     if not result.ok:
         return {}
 
@@ -291,7 +291,7 @@ def from_proxy(entry: catalog.GoTool) -> Result:
     # Go copies a cached build over its target in place, truncating a binary another
     # process may be executing, so it writes into scratch and `place` renames it in.
     with tempfile.TemporaryDirectory(prefix='dotfiles-gobin-') as scratch:
-        completed = effects.run([go, 'install', query], env={'GOBIN': scratch}, output=Output.QUIET)
+        completed = processes.run([go, 'install', query], env={'GOBIN': scratch}, output=Output.QUIET)
         if completed.ok:
             return placed_from(Path(scratch), entry, query)
 

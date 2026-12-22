@@ -19,7 +19,7 @@ all of them together.
 **A successful install puts its bin directory on this process's PATH.** The
 converged providers run in one process, so a runtime installed at stage 30 is
 invisible to the tools at stage 40 unless this happens — `shutil.which` reads
-`os.environ`, and every command `effects.run` starts inherits it. `.zshenv` says
+`os.environ`, and every command `processes.run` starts inherits it. `.zshenv` says
 the same thing for the *next* shell, which is the one shell that cannot help the
 run doing the installing.
 """
@@ -36,18 +36,20 @@ from pathlib import Path
 import httpx2
 import yaml
 
+from dotfiles import archives
 from dotfiles import catalog
-from dotfiles import effects
+from dotfiles import downloads
 from dotfiles import github_release
 from dotfiles import paths
+from dotfiles import processes
 from dotfiles import versions
 from dotfiles.coordinates import OSFamily
 from dotfiles.coordinates import Target
-from dotfiles.effects import Output
 from dotfiles.output import err_console
 from dotfiles.privilege import Escalates
 from dotfiles.privilege import PrivilegeUnavailable
 from dotfiles.privilege import refusal
+from dotfiles.processes import Output
 from dotfiles.providers import BIN_DIR
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
@@ -115,7 +117,7 @@ def pinned_python() -> str:
 
 
 def pin_default_python() -> Result:
-    pinned = effects.run(['uv', 'python', 'pin', '--global', DEFAULT_PYTHON], output=Output.QUIET)
+    pinned = processes.run(['uv', 'python', 'pin', '--global', DEFAULT_PYTHON], output=Output.QUIET)
     if not pinned.ok:
         return Result(False, f'pinning python {DEFAULT_PYTHON} for uv exited {pinned.returncode}', kind=Kind.COMMAND_FAILED)
     return Result(True, f'uv resolves python {DEFAULT_PYTHON} where a project pins nothing', kind=Kind.APPLIED)
@@ -183,7 +185,7 @@ def install_uv(config: Path, target: Target, *, offline: bool) -> Result:
             held = f'uv {reported}' if reported else 'a uv that will not report a version'
             return Result(False, f'{bin_dir()} holds {held} after installing uv {version}', kind=Kind.VERIFY_FAILED)
 
-    chosen = effects.run(
+    chosen = processes.run(
         ['uv', 'python', 'install', '--preview-features', 'python-install-default', '--default', DEFAULT_PYTHON],
     )
     if not chosen.ok:
@@ -282,7 +284,7 @@ def uv_from_vendor(version: str, target: Target, *, offline: bool) -> Result:
         published = staging / f'{archive.name}.sha256'
         err_console.print(f'uv {version}: {url}', soft_wrap=True)
         for source, destination in ((url, archive), (f'{url}.sha256', published)):
-            arrived = effects.fetch(source, destination)
+            arrived = downloads.fetch(source, destination)
             if not arrived:
                 return Result(False, f'could not download {source}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
         expected = next(iter(published.read_text().split()), '')
@@ -290,7 +292,7 @@ def uv_from_vendor(version: str, target: Target, *, offline: bool) -> Result:
             return Result(False, f'{archive.name} does not match the sha256 astral publishes beside it', kind=Kind.UNVERIFIED)
 
         unpacked = staging / 'unpacked'
-        if not effects.unpack(archive, unpacked):
+        if not archives.unpack(archive, unpacked):
             return Result(False, f'{archive.name} would not extract', kind=Kind.ARCHIVE_UNREADABLE)
         for name in (f'uv{suffix}', f'uvx{suffix}'):
             found = next((path for path in unpacked.rglob(name) if path.is_file()), None)
@@ -302,7 +304,7 @@ def uv_from_vendor(version: str, target: Target, *, offline: bool) -> Result:
 
 def uv_version() -> str | None:
     """The release the uv on PATH reports, or None when it will not say."""
-    reported = effects.run(['uv', '--version'], output=Output.QUIET)
+    reported = processes.run(['uv', '--version'], output=Output.QUIET)
     return versions.written_in(reported.transcript) if reported.ok else None
 
 
@@ -332,7 +334,7 @@ def install_rust(*, offline: bool) -> Result:
         return placed
 
     put_on_path(Path.home() / CARGO_BIN)
-    reported = effects.run(['rustc', '--version'], output=Output.QUIET)
+    reported = processes.run(['rustc', '--version'], output=Output.QUIET)
     if not reported.ok:
         return Result(False, f'rustup ran but rustc is not in {Path.home() / CARGO_BIN}', kind=Kind.VERIFY_FAILED)
     return Result(True, reported.transcript.strip(), kind=Kind.APPLIED)
@@ -451,7 +453,7 @@ def install_go(target: Target, privilege: Escalates, *, offline: bool, module_en
             return Result(False, f'{archive_name} does not match the SHA-256 {GO_RELEASES_URL} publishes', kind=Kind.UNVERIFIED)
 
         unpacked = staging / 'unpacked'
-        if not effects.unpack(archive, unpacked):
+        if not archives.unpack(archive, unpacked):
             return Result(False, f'{archive_name} would not extract', kind=Kind.ARCHIVE_UNREADABLE)
         if not (unpacked / 'go' / 'bin' / 'go').is_file():
             return Result(False, f'{archive_name} carries no go/bin/go', kind=Kind.ARCHIVE_INCOMPLETE)
@@ -460,7 +462,7 @@ def install_go(target: Target, privilege: Escalates, *, offline: bool, module_en
         if not replaced.ok:
             return replaced
 
-    installed = effects.run([str(GO_ROOT / 'bin' / 'go'), 'version'], output=Output.QUIET)
+    installed = processes.run([str(GO_ROOT / 'bin' / 'go'), 'version'], output=Output.QUIET)
     if not installed.ok:
         return Result(False, f'{GO_ROOT / "bin" / "go"} does not run after installing {release}', kind=Kind.VERIFY_FAILED)
 
@@ -510,7 +512,7 @@ def tarball(name: str, into: Path) -> Path | None:
     why an unreachable go.dev fails above rather than here.
     """
     archive = into / name
-    if effects.fetch(f'{GO_DOWNLOAD_URL}/{name}', archive):
+    if downloads.fetch(f'{GO_DOWNLOAD_URL}/{name}', archive):
         return archive
 
     manual = Path.home() / name
@@ -524,7 +526,7 @@ def replace_goroot(unpacked: Path, privilege: Escalates) -> Result:
     """Swap the whole tree, which is the only supported way to move Go versions.
 
     Unpacked as this user first and copied in as root, rather than handing the
-    tar to `sudo tar -C /usr/local`: `effects.unpack` extracts under
+    tar to `sudo tar -C /usr/local`: `archives.unpack` extracts under
     `filter='data'`, which refuses absolute paths, `..` traversal and device
     nodes. This is an archive off the internet, unpacked as root.
 
@@ -561,7 +563,7 @@ def go_env_setting(go: str | Path, name: str) -> str | None:
     made the toolchains suite shell out to the real `/usr/local/go/bin/go` on
     whichever machine ran it, past the stub the test had just placed.
     """
-    asked = effects.run([str(go), 'env', name], output=Output.QUIET, timeout=GO_ENV_SECONDS)
+    asked = processes.run([str(go), 'env', name], output=Output.QUIET, timeout=GO_ENV_SECONDS)
     return asked.stdout.strip() if asked.ok else None
 
 
@@ -592,7 +594,7 @@ def set_go_env(module_env: str, go: str | Path | None = None) -> Result:
     binary = str(go) if go else go_command()
     if not binary:
         return Result(False, f'there is no go at {GO_ROOT / "bin" / "go"} to configure', kind=Kind.PREREQUISITE_MISSING)
-    written = effects.run([binary, 'env', '-w', f'GONOSUMDB={module_env}'], output=Output.QUIET, timeout=GO_ENV_SECONDS)
+    written = processes.run([binary, 'env', '-w', f'GONOSUMDB={module_env}'], output=Output.QUIET, timeout=GO_ENV_SECONDS)
     if not written.ok:
         return Result(False, f'`go env -w GONOSUMDB` exited {written.returncode}: {written.transcript.strip()}', kind=Kind.COMMAND_FAILED)
     return Result(True, f'GONOSUMDB={module_env}', kind=Kind.APPLIED)
@@ -647,13 +649,13 @@ def install_node(home: Path, *, offline: bool) -> Result:
 
     directory = os.environ.get('FNM_DIR') or str(home / FNM_HOME)
     for command in (('fnm', 'install', NODE_DEFAULT_VERSION), ('fnm', 'default', NODE_DEFAULT_VERSION)):
-        completed = effects.run(list(command), env={'FNM_DIR': directory})
+        completed = processes.run(list(command), env={'FNM_DIR': directory})
         if not completed.ok:
             return Result(False, f'`{" ".join(command)}` exited {completed.returncode}', kind=Kind.COMMAND_FAILED)
 
     alias = Path(directory) / FNM_ALIAS_BIN
     put_on_path(alias)
-    reported = effects.run([str(alias / 'node'), '--version'], output=Output.QUIET)
+    reported = processes.run([str(alias / 'node'), '--version'], output=Output.QUIET)
     if not reported.ok:
         return Result(False, f'fnm reported success but there is no node at {alias}', kind=Kind.VERIFY_FAILED)
     return Result(True, f"node {reported.transcript.strip()} is fnm's default alias", kind=Kind.APPLIED)
@@ -706,7 +708,7 @@ def put_on_path(directory: Path) -> None:
 
     Mutating `os.environ` rather than threading a PATH through every caller,
     because that is what both readers already consult: `shutil.which` reads it
-    directly, and `effects.run` merges it into every child.
+    directly, and `processes.run` merges it into every child.
     """
     entry = str(directory)
     current = os.environ.get('PATH', '')

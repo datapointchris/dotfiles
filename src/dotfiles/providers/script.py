@@ -21,10 +21,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from dotfiles import diagnose
-from dotfiles import effects
+from dotfiles import downloads
 from dotfiles import paths
-from dotfiles.effects import Output
+from dotfiles import processes
 from dotfiles.output import err_console
+from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import bundle_file
@@ -98,7 +99,7 @@ def staged(
     if offline:
         return Script(None)
 
-    arrived = effects.fetch(url, script)
+    arrived = downloads.fetch(url, script)
     return Script(script if arrived else None, arrived.reason)
 
 
@@ -142,7 +143,7 @@ def run(
                 kind=Kind.NOT_IN_BUNDLE if offline else Kind.DOWNLOAD_FAILED,
                 refused=offline,
             )
-        completed = effects.run(
+        completed = processes.run(
             [*interpreter.command, str(script.path), *args],
             env=dict(env) if env else None,
             output=Output.STREAM,
@@ -153,7 +154,7 @@ def run(
     return Result(False, failure(name, completed), kind=Kind.COMMAND_FAILED)
 
 
-def failure(name: str, completed: effects.Completed) -> str:
+def failure(name: str, completed: processes.Completed) -> str:
     """What a failed vendor script said, or its exit status where it said nothing.
 
     The transcript, because the exit status alone is unreadable and the cause is

@@ -1,29 +1,23 @@
 """Running a subprocess: what comes back, and what never raises.
 
-`effects.run` is the one place this package starts a child, so a crash here is a
-crash in whatever stage happened to call it. The rule it enforces is a shell's:
+`processes.run` is the door this package starts a child through, so a crash here is
+a crash in whatever stage happened to call it. The rule it enforces is a shell's:
 a command that cannot be executed is an exit code, not an exception.
 """
 
 from __future__ import annotations
 
-import errno
-import json
-import shutil as sh
 import subprocess
-import sys
 import time
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from dotfiles import effects
-from dotfiles import settings
-from dotfiles.effects import NOT_FOUND
-from dotfiles.effects import TIMED_OUT
-from dotfiles.effects import Output
-from dotfiles.effects import run
+from dotfiles import processes
+from dotfiles.processes import NOT_FOUND
+from dotfiles.processes import TIMED_OUT
+from dotfiles.processes import Output
+from dotfiles.processes import run
 
 
 @pytest.mark.parametrize('output', list(Output))
@@ -163,8 +157,8 @@ def test_no_output_mode_leaves_a_childs_stdin_open_to_the_caller(output: Output,
         captured.update(kwargs)
         return real_run(*args, **kwargs)
 
-    monkeypatch.setattr(effects.subprocess, 'Popen', recording_popen)
-    monkeypatch.setattr(effects.subprocess, 'run', recording_run)
+    monkeypatch.setattr(processes.subprocess, 'Popen', recording_popen)
+    monkeypatch.setattr(processes.subprocess, 'run', recording_run)
 
     run(['true'], output=output)
 
@@ -172,7 +166,7 @@ def test_no_output_mode_leaves_a_childs_stdin_open_to_the_caller(output: Output,
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# The debug event stream, which is emitted from here and nowhere else
+# The debug event stream carries one line per command
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -229,97 +223,6 @@ def test_a_command_that_would_not_start_is_still_logged(output: Output, caplog) 
     assert logged(caplog)[0]['returncode'] == NOT_FOUND
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Landing a binary that is currently running
-# ─────────────────────────────────────────────────────────────────────────────
-
-HOLDS_RUNNING_BINARIES = pytest.mark.skipif(
-    sys.platform != 'linux',
-    reason='ETXTBSY on a running executable is a Linux guarantee; XNU permits the write and the assertion has nothing to catch',
-)
-
-
-@pytest.fixture
-def running_binary(tmp_path: Path):
-    """A real executable, copied and then executed, so the kernel holds it.
-
-    A `#!` script will not do. The kernel executes the *interpreter* and merely
-    reads the script, so writing to a running script raises nothing and the test
-    would pass against the bug it exists to catch.
-
-    The bytes alone, never `copy2`: on macOS `/bin/sleep` lives on the sealed
-    system volume and carries a `restricted` flag that `copystat` cannot
-    reproduce, so copying its metadata raises `PermissionError` before the test
-    starts. Only the executable content matters here, and `chmod` supplies the
-    one bit of metadata that does.
-
-    The copy keeps the name `sleep`. On Ubuntu `/bin/sleep` is the uutils
-    multi-call binary, which picks its utility from the name of the file it runs
-    and exits at once under any other.
-    """
-    target = tmp_path / 'sleep'
-    target.write_bytes(Path('/bin/sleep').read_bytes())
-    target.chmod(0o755)
-    child = subprocess.Popen([str(target), '60'])
-    time.sleep(0.2)
-    yield target
-    child.kill()
-    child.wait()
-
-
-@HOLDS_RUNNING_BINARIES
-def test_copying_onto_a_running_binary_is_refused(running_binary: Path, tmp_path: Path) -> None:
-    """The failure being fixed, pinned first so the fix below is not vacuous.
-
-    This is what `shutil.move` degrades to whenever staging and target are on
-    different filesystems — always here, since a download lands in `/tmp` on
-    tmpfs and the binary belongs on the root disk.
-    """
-    replacement = tmp_path / 'replacement'
-    sh.copy2('/bin/true', replacement)
-
-    with pytest.raises(OSError) as refused:
-        sh.copy2(replacement, running_binary)
-
-    assert refused.value.errno == errno.ETXTBSY
-
-
-@HOLDS_RUNNING_BINARIES
-def test_install_replaces_a_running_binary(running_binary: Path, tmp_path: Path) -> None:
-    """Replacing unlinks the old inode rather than writing through it, so the
-    running process keeps what it is executing and the next start gets the new
-    one. Nothing has to be stopped before an apply.
-
-    The cost of not doing it: a tool whose service holds its binary open stays at
-    whatever version the service started with, across every apply, indefinitely.
-    """
-    replacement = tmp_path / 'replacement'
-    sh.copy2('/bin/true', replacement)
-    before = running_binary.stat().st_ino
-
-    assert effects.install(replacement, running_binary) is True
-
-    assert running_binary.stat().st_ino != before, 'the file was written through rather than replaced'
-    assert running_binary.stat().st_mode & 0o111, 'the replacement is not executable'
-
-
-def test_install_leaves_nothing_behind_when_it_fails(tmp_path: Path) -> None:
-    """A half-written temporary beside the target would be picked up by nothing
-    and cleaned by nothing."""
-    unwritable = tmp_path / 'readonly'
-    unwritable.mkdir()
-    target = unwritable / 'tool'
-    source = tmp_path / 'source'
-    source.write_bytes(b'#!/bin/true\n')
-    unwritable.chmod(0o500)
-
-    try:
-        assert effects.install(source, target) is False
-        assert not list(unwritable.iterdir())
-    finally:
-        unwritable.chmod(0o700)
-
-
 class TestNoCredentialReachesTheRunLog:
     """The run log leaves the machine, so a secret written into it does not stay on
     the box that minted it.
@@ -328,72 +231,6 @@ class TestNoCredentialReachesTheRunLog:
     puts a live token into a file that reaches every other machine. The length cut
     cannot help — a token is short, which is exactly why it passes.
     """
-
-    # Assembled at runtime rather than written out. A literal with a real token's
-    # shape is what GitHub push protection blocks, and a fixture file is not worth
-    # an allowlist entry that would also wave through the next real one.
-    SHAPES = (
-        ('gh' + 'o_', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'),
-        ('gh' + 'p_', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'),
-        ('github' + '_pat_', '11ABCDE0Y0abcdefghij_KLMNOPQRSTUVWXYZ012345'),
-        ('xox' + 'b-', '1234567890-abcdefghijklmnop'),
-        ('AKI' + 'A', 'IOSFODNN7EXAMPLE'),
-    )
-
-    @pytest.fixture(autouse=True)
-    def masks_read_afresh(self) -> Iterator[None]:
-        """`secret_masks` reads its file once per process, and a suite is one process."""
-        effects.secret_masks.cache_clear()
-        yield
-        effects.secret_masks.cache_clear()
-
-    @pytest.fixture
-    def named_shapes(self) -> dict:
-        """The shapes file this machine names, read the way `secret_masks` reads it."""
-        found = settings.resolve(effects.SECRET_SHAPES_FILE, settings.read_config())
-        if not found or not Path(found.expanded).is_file():
-            pytest.skip('this machine names no secret-shapes.json')
-        return json.loads(Path(found.expanded).read_text())
-
-    @pytest.mark.parametrize('prefix, body', SHAPES)
-    def test_a_token_shape_is_scrubbed(self, prefix: str, body: str) -> None:
-        secret = prefix + body
-        assert secret not in effects.redacted(f'the answer is {secret} today')
-        assert '[redacted]' in effects.redacted(secret)
-
-    def test_with_no_shapes_file_named_the_compiled_rows_mask_and_keep_their_groups(self, no_ambient_answer: Path) -> None:
-        url = 'https://deploy:' + 'EXAMPLE-password' + '@git.example.com/repo.git'
-        assert effects.redacted(url) == 'https://deploy:[redacted]@git.example.com/repo.git'
-
-    def test_a_named_shapes_file_is_what_masks(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        row = {'id': 'widget', 'regex': r'(serial=)\d+', 'keep_before': [1], 'keep_after': [], 'example': '', 'near_miss': ''}
-        shapes = tmp_path / 'secret-shapes.json'
-        shapes.write_text(json.dumps({'purpose': '', 'mask': '<gone>', 'shapes': [row]}))
-        monkeypatch.setenv('DOTFILES_SECRET_SHAPES_JSON', str(shapes))
-        assert effects.redacted('serial=12345') == 'serial=<gone>'
-
-    def test_every_row_of_the_named_shapes_file_is_compiled_in(self, named_shapes: dict) -> None:
-        """A machine with no file masks with the compiled rows, so a row added to the file and missing here leaks there."""
-        assert named_shapes['mask'] == effects.SECRET_MASK
-        assert effects.shapes_in(named_shapes) == effects.SECRET_SHAPES
-
-    def test_every_example_in_the_named_shapes_file_is_masked(self, named_shapes: dict) -> None:
-        for row in named_shapes['shapes']:
-            masked = effects.redacted(row['example'])
-            assert named_shapes['mask'] in masked, row['id']
-            assert masked != row['example'], row['id']
-
-    def test_ordinary_output_is_untouched(self) -> None:
-        """A version string and a path must survive, or the record loses the
-        diagnostic value the answer field exists for."""
-        for answer in ('doit 2.0.0', '/usr/local/go/bin/go', 'converged'):
-            assert effects.redacted(answer) == answer
-
-    def test_a_command_asked_for_a_credential_is_recognized(self) -> None:
-        assert effects.yields_credential(['gh', 'auth', 'token'])
-        assert effects.yields_credential(['bbkt', 'config', 'path', 'token'])
-        assert not effects.yields_credential(['gh', 'auth', 'status'])
-        assert not effects.yields_credential(['go', 'version'])
 
     def test_the_answer_of_a_credential_command_is_never_recorded(self, caplog: pytest.LogCaptureFixture) -> None:
         """The shapes cannot know a bespoke format, so the argv is the second gate.

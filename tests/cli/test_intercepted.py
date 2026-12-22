@@ -16,9 +16,10 @@ import httpx2
 import pytest
 
 from dotfiles import diagnose
-from dotfiles import effects
+from dotfiles import downloads
 from dotfiles import github_release
 from dotfiles import network
+from dotfiles import processes
 from dotfiles.providers import script
 
 INTERCEPTED = 'certificate verify failed: unable to get local issuer certificate'
@@ -55,12 +56,12 @@ class TestTheReasonLeavesTheTransport:
         assert INTERCEPTED in answered.reason
 
     def test_it_is_still_usable_as_a_boolean(self, tmp_path, monkeypatch) -> None:
-        """Eleven providers write `if not effects.fetch(...)` and eight test doubles
+        """Eleven providers write `if not downloads.fetch(...)` and eight test doubles
         return a bare bool. A plain `str` return would have inverted every one of them
         silently, because `False` and `''` are both falsy."""
         monkeypatch.setattr(github_release, 'request', lambda url, **kwargs: b'bytes')
 
-        assert effects.fetch('https://example.test/x', tmp_path / 'x')
+        assert downloads.fetch('https://example.test/x', tmp_path / 'x')
 
     def test_a_reason_that_says_nothing_still_names_its_type(self, tmp_path, monkeypatch) -> None:
         """`httpx2.ConnectError('')` is possible, and the type alone already separates
@@ -126,9 +127,9 @@ class TestTheProbeSaysWhichKindOfNo:
     def test_a_certificate_rejection_is_not_reported_as_a_block(self, monkeypatch) -> None:
         probe = network.Probe('github_release', 'fd', 'https://github.com/x/fd/releases/latest')
         monkeypatch.setattr(
-            effects,
+            processes,
             'run',
-            lambda *args, **kwargs: effects.Completed(command=('curl',), returncode=60, transcript=f'curl: (60) {INTERCEPTED}'),
+            lambda *args, **kwargs: processes.Completed(command=('curl',), returncode=60, transcript=f'curl: (60) {INTERCEPTED}'),
         )
 
         measured = network.measure(probe)
@@ -138,7 +139,7 @@ class TestTheProbeSaysWhichKindOfNo:
 
     def test_a_refused_connection_carries_curls_own_meaning(self, monkeypatch) -> None:
         probe = network.Probe('github_release', 'fd', 'https://github.com/x/fd/releases/latest')
-        monkeypatch.setattr(effects, 'run', lambda *args, **kwargs: effects.Completed(command=('curl',), returncode=7, transcript=''))
+        monkeypatch.setattr(processes, 'run', lambda *args, **kwargs: processes.Completed(command=('curl',), returncode=7, transcript=''))
 
         measured = network.measure(probe)
 
@@ -148,7 +149,7 @@ class TestTheProbeSaysWhichKindOfNo:
     def test_a_reachable_host_carries_no_reason(self, monkeypatch) -> None:
         """A reason invented for every row is a reason nobody reads."""
         probe = network.Probe('github_release', 'fd', 'https://github.com/x/fd/releases/latest')
-        monkeypatch.setattr(effects, 'run', lambda *args, **kwargs: effects.Completed(command=('curl',), returncode=0, transcript=''))
+        monkeypatch.setattr(processes, 'run', lambda *args, **kwargs: processes.Completed(command=('curl',), returncode=0, transcript=''))
 
         assert network.measure(probe).refusal is network.Refusal.NONE
 
@@ -157,7 +158,7 @@ class TestAFailedScriptSaysWhatItSaid:
     def test_the_transcript_rides_on_the_failure_rather_than_the_exit_code(self) -> None:
         """`the claude-code install script exited 60` was the whole message, with the
         cause a screen above it and already scrolled away on a multi-minute apply."""
-        completed = effects.Completed(command=('bash',), returncode=60, transcript=f'downloading\ncurl: (60) {INTERCEPTED}\n')
+        completed = processes.Completed(command=('bash',), returncode=60, transcript=f'downloading\ncurl: (60) {INTERCEPTED}\n')
 
         said = script.failure('claude-code', completed)
 
@@ -165,14 +166,14 @@ class TestAFailedScriptSaysWhatItSaid:
         assert INTERCEPTED in said
 
     def test_a_script_that_said_nothing_still_reports_its_status(self) -> None:
-        completed = effects.Completed(command=('bash',), returncode=1, transcript='   \n\n')
+        completed = processes.Completed(command=('bash',), returncode=1, transcript='   \n\n')
 
         assert script.failure('theme', completed) == 'the theme install script exited 1'
 
     def test_the_tail_is_kept_rather_than_the_head(self) -> None:
         """A vendor installer prints its banner, progress and environment checks before
         it fails, so the head of a transcript is reliably the irrelevant part."""
-        completed = effects.Completed(command=('bash',), returncode=1, transcript='banner\n' * 40 + 'the real cause\n')
+        completed = processes.Completed(command=('bash',), returncode=1, transcript='banner\n' * 40 + 'the real cause\n')
 
         assert 'the real cause' in script.failure('uv', completed)
         assert script.failure('uv', completed).count('banner') <= script.TRANSCRIPT_LINES
@@ -181,7 +182,7 @@ class TestAFailedScriptSaysWhatItSaid:
         """curl prints its diagnosis first and five lines of advice after it, so the
         tail is boilerplate and the marker falls outside the budget. Recorded
         eight times on 2026-08-17, every line of it curl's closing advice."""
-        completed = effects.Completed(command=('bash',), returncode=60, transcript=CURL_REJECTED_A_CERTIFICATE)
+        completed = processes.Completed(command=('bash',), returncode=60, transcript=CURL_REJECTED_A_CERTIFICATE)
 
         said = script.failure('claude-code', completed)
 
@@ -191,14 +192,14 @@ class TestAFailedScriptSaysWhatItSaid:
     def test_a_carried_cause_reaches_the_advice_the_machine_is_owed(self) -> None:
         """The whole point of keeping it: `explain` matches on that line, so trimming it
         left the one machine this diagnosis was written for reading raw curl text."""
-        completed = effects.Completed(command=('bash',), returncode=60, transcript=CURL_REJECTED_A_CERTIFICATE)
+        completed = processes.Completed(command=('bash',), returncode=60, transcript=CURL_REJECTED_A_CERTIFICATE)
 
         explained = diagnose.explain('packages/custom/claude-code', script.failure('claude-code', completed))
 
         assert diagnose.INTERCEPTED_CAUSE in explained
 
     def test_a_cause_already_in_the_tail_is_not_repeated(self) -> None:
-        completed = effects.Completed(command=('bash',), returncode=60, transcript=f'downloading\ncurl: (60) {INTERCEPTED}\n')
+        completed = processes.Completed(command=('bash',), returncode=60, transcript=f'downloading\ncurl: (60) {INTERCEPTED}\n')
 
         assert script.failure('claude-code', completed).count(INTERCEPTED) == 1
 

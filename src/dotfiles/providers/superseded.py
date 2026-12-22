@@ -13,12 +13,12 @@ import shlex
 from collections.abc import Callable
 from pathlib import Path
 
-from dotfiles import effects
 from dotfiles import paths
+from dotfiles import processes
 from dotfiles.diagnose import Removal
-from dotfiles.effects import Output
 from dotfiles.evidence import uv_tool_entrypoints
 from dotfiles.privilege import Escalates
+from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import bin_dir
@@ -128,7 +128,7 @@ def uninstall(removal: Removal, privilege: Escalates) -> Result:
         return Result(True, f'{removal.mechanism}: removed {removal.path}', kind=Kind.APPLIED)
     if removal.mechanism in syspkg.UNINSTALL:
         return syspkg.uninstall(removal.mechanism, [removal.package], privilege)
-    completed = effects.run(argv(removal), env=environment(removal), output=Output.QUIET)
+    completed = processes.run(argv(removal), env=environment(removal), output=Output.QUIET)
     if completed.ok:
         return Result(True, f'{removal.mechanism}: removed {removal.package}', kind=Kind.APPLIED)
     return Result(False, f'{command_line(removal)} exited {completed.returncode}: {completed.transcript.strip()}', kind=Kind.COMMAND_FAILED)

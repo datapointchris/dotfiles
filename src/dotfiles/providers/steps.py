@@ -40,12 +40,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dotfiles import paths
-from dotfiles.effects import Output
-from dotfiles.effects import run
 from dotfiles.privilege import Escalates
 from dotfiles.privilege import PrivilegeUnavailable
 from dotfiles.privilege import passwordless
 from dotfiles.privilege import refusal
+from dotfiles.processes import Output
+from dotfiles.processes import run
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import schedule

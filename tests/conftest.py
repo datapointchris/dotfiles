@@ -277,7 +277,7 @@ def logging_is_configured():
     """Unconfigured structlog writes to stdout, which the suite must never see.
 
     `main.root` configures it for every real invocation, so production is covered
-    — but a test calling into `effects` or a provider directly never reaches that
+    — but a test calling into `processes` or a provider directly never reaches that
     callback, and structlog's default `PrintLogger` would put debug lines on
     stdout, where a `--json` assertion is reading. Configured with no event log,
     so the console sink alone is live and nothing writes a file.
@@ -380,7 +380,7 @@ def no_network_from_a_test(request, monkeypatch):
     Guarded at `HTTPTransport.handle_request`, which sits between every caller and
     the socket — `httpx2.get` and a `Client` built somewhere else included. Our own
     `github_release.request` would prove only that nobody called that one, which is
-    the gap `no_installing_on_this_machine` documents about `effects.run`.
+    the gap `no_installing_on_this_machine` documents about `processes.run`.
 
     `tests/matrix/` patches it again with its own exception type, which its tests
     name in `pytest.raises`. A child conftest's autouse fixture runs after this one,
@@ -405,9 +405,9 @@ def no_installing_on_this_machine(request, monkeypatch):
     from a suite that had stubbed everything. The tier system already says which
     tests may reach the world; this is what makes the rest unable to.
 
-    **Guarded at `subprocess`, not at `effects.run`.** Most of the package binds
-    `run` at import (`from dotfiles.effects import run`), so a patch on the
-    `effects` module never reaches those callers — which is exactly how the
+    **Guarded at `subprocess`, not at `processes.run`.** Most of the package binds
+    `run` at import (`from dotfiles.processes import run`), so a patch on the
+    `processes` module never reaches those callers — which is exactly how the
     incident above got past a test that thought it had stubbed the runner. Every
     binding lands here.
 

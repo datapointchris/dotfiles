@@ -34,8 +34,8 @@ from dotfiles import checkout
 from dotfiles import evidence
 from dotfiles import paths
 from dotfiles import uv_lock
-from dotfiles.effects import Output
-from dotfiles.effects import run
+from dotfiles.processes import Output
+from dotfiles.processes import run
 from dotfiles.refusal import Refusal
 from dotfiles.vocabulary import ExitCode
 

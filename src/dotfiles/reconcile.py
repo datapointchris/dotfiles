@@ -1302,7 +1302,7 @@ def perform(session: Session, selection: engine.Selection, planned: Sequence[Eve
     batched provider hands `apt-get install` every declared package at once and
     returns one list of outcomes minutes later, so printing on the first outcome
     leaves the longest stretch of a fresh install looking hung — the same defect
-    `effects.Output.STREAM` exists to record.
+    `processes.Output.STREAM` exists to record.
 
     `PROGRESS_MARK` rather than a verdict, because at the moment this prints the
     work has not happened. The password count rides on it for the same reason it

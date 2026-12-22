@@ -15,20 +15,20 @@ from resolved_profiles import desk
 
 from dotfiles import catalog
 from dotfiles import coordinates
-from dotfiles import effects
 from dotfiles import evidence as ev
 from dotfiles import github_release
 from dotfiles import machine as machines
+from dotfiles import processes
 from dotfiles import providers
 from dotfiles import registry
 from dotfiles import routing
 from dotfiles import vocabulary
-from dotfiles.effects import Completed
 from dotfiles.plan import DesiredItem
 from dotfiles.plan import Precondition
 from dotfiles.plan import Reason
 from dotfiles.plan import Stage
 from dotfiles.privilege import Privilege
+from dotfiles.processes import Completed
 from dotfiles.providers import cargo
 from dotfiles.providers import ghrelease
 from dotfiles.providers import gotool
@@ -280,7 +280,7 @@ class TestUvToolRepair:
             calls.append(tuple(str(part) for part in command))
             return Completed(tuple(str(part) for part in command), 0, '')
 
-        monkeypatch.setattr(effects, 'run', uv)
+        monkeypatch.setattr(processes, 'run', uv)
         monkeypatch.setattr(github_release, 'latest_version', lambda repo, tag_prefix='': 'v6.0.0')
         monkeypatch.setattr(registry, 'route', lambda session, item: routing.NETWORK)
 

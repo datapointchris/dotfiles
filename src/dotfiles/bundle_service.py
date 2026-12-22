@@ -5,7 +5,7 @@ call per machine under RFC 9421" is what a server checks, in what order. The str
 `Signature-Input`, `Signature` and `Content-Digest` carry, and refuses decimals,
 which none of them uses.
 
-This module is the one HTTP client outside `effects.py`'s door. Each call carries
+This module is the one HTTP client outside `github_release`'s door. Each call carries
 a header made from a secret, the box's signature or the build's bearer token,
 which must reach no log line, and the archive download resumes with `Range`.
 """

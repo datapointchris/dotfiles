@@ -182,14 +182,14 @@ def restore_logging():
 
 
 def test_an_event_inside_the_block_carries_the_resource_and_gives_it_back(tmp_path: Path, restore_logging: None) -> None:
-    """`effects` is below the walk and cannot name the resource it is serving, so
+    """`processes` is below the walk and cannot name the resource it is serving, so
     contextvars are what carry the answer across that gap. The taking-back half
     matters as much: a field that leaked would attribute the checkout probe, which
     runs outside the walk entirely, to whichever resource happened to run last.
     """
     event_log = tmp_path / 'run.jsonl'
     dotfiles_logging.configure(event_log=event_log)
-    log = dotfiles_logging.get_logger('effects')
+    log = dotfiles_logging.get_logger('processes')
 
     with dotfiles_logging.bound(resource='packages'):
         log.debug('ran', argv=['go', 'install'])

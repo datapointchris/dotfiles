@@ -453,7 +453,7 @@ def test_the_progress_line_is_taken_back_when_its_answer_arrives(monkeypatch: py
 
 def test_the_progress_line_survives_verbose_because_the_log_lands_under_it(monkeypatch: pytest.MonkeyPatch) -> None:
     """It erases the line above, not the announcement by identity. At `-v` the
-    engine logs `measured` and every `effects.run` logs `ran` to this same console
+    engine logs `measured` and every `processes.run` logs `ran` to this same console
     in between, so the row above the answer is a log line rather than the
     progress line."""
     written = io.StringIO()

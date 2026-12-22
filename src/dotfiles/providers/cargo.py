@@ -32,10 +32,12 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from dotfiles import archives
 from dotfiles import catalog
-from dotfiles import effects
+from dotfiles import downloads
 from dotfiles import github_release
 from dotfiles import paths
+from dotfiles import processes
 from dotfiles.coordinates import OSFamily
 from dotfiles.coordinates import Target
 from dotfiles.providers import Kind
@@ -242,7 +244,7 @@ def from_binstall(entry: catalog.CargoPackage, target: Target, *, reinstall: boo
     """
     forced = ['--force'] if reinstall or placed_without_a_cargo_receipt(entry) else []
     crate = f'{entry.name}@{entry.version}' if entry.version else entry.name
-    completed = effects.run(['cargo', 'binstall', '-y', *forced, *release_override(entry, target), crate])
+    completed = processes.run(['cargo', 'binstall', '-y', *forced, *release_override(entry, target), crate])
     if completed.ok:
         return Result(True, f'{entry.executable} installed by cargo binstall from {entry.name}', kind=Kind.APPLIED)
     return Result(
@@ -367,7 +369,7 @@ def from_bundle(entry: catalog.CargoPackage, row: bundle.Staged, archive: Path) 
     """
     with tempfile.TemporaryDirectory(prefix=f'dotfiles-{entry.name}-') as scratch:
         unpacked = Path(scratch) / 'unpacked'
-        if not effects.unpack(archive, unpacked):
+        if not archives.unpack(archive, unpacked):
             return Result(False, f'{row.filename} is neither a tar nor a zip this could open', kind=Kind.ARCHIVE_UNREADABLE)
 
         binary = inside(unpacked, entry.executable)
@@ -433,7 +435,7 @@ def binstall(target: Target) -> Result:
             False, f'cargo-binstall is unavailable: {placed.detail}, and there is no cargo to build it', kind=Kind.PREREQUISITE_MISSING
         )
 
-    built = effects.run(['cargo', 'install', 'cargo-binstall'])
+    built = processes.run(['cargo', 'install', 'cargo-binstall'])
     if not built.ok:
         # `PREREQUISITE_MISSING` rather than `COMMAND_FAILED`, matching the branch
         # above it: both are one question — is there a cargo-binstall to install
@@ -463,12 +465,12 @@ def binstall_from_release(target: Target) -> Result:
     with tempfile.TemporaryDirectory(prefix='dotfiles-cargo-binstall-') as scratch:
         staging = Path(scratch)
         download = staging / archive_name
-        arrived = effects.fetch(url, download)
+        arrived = downloads.fetch(url, download)
         if not arrived:
             return Result(False, f'could not download {url}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
 
         unpacked = staging / 'unpacked'
-        if not effects.unpack(download, unpacked):
+        if not archives.unpack(download, unpacked):
             return Result(False, f'{archive_name} is neither a tar nor a zip this could open', kind=Kind.ARCHIVE_UNREADABLE)
 
         binary = inside(unpacked, 'cargo-binstall')

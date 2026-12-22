@@ -263,7 +263,7 @@ def slow_commands(record_path: Path) -> list[tuple[float, str]]:
     """The commands a run spent longest in, from the event log beside its record.
 
     Read here rather than accumulated into the record, because it already exists:
-    `effects.run` writes one `ran` line per command with its duration, and has for
+    `processes.run` writes one `ran` line per command with its duration, and has for
     as long as there has been a debug stream. What was missing was any reader —
     the file answered "which command took the five minutes" perfectly and only
     for somebody who already suspected a command was the answer.

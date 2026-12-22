@@ -48,7 +48,7 @@ def no_network_from_the_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
 
     `github_release.request` is the one place this package builds a request, but
     guarding it would prove only that nobody called *that* — the same gap
-    `no_installing_on_this_machine` documents about patching `effects.run` instead
+    `no_installing_on_this_machine` documents about patching `processes.run` instead
     of `subprocess`. `HTTPTransport.handle_request` is between every caller and the
     socket, `httpx2.get` and a `Client` built somewhere else included.
 

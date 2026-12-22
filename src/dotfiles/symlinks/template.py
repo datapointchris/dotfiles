@@ -33,8 +33,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from dotfiles import paths
-from dotfiles.effects import Output
-from dotfiles.effects import run
+from dotfiles.processes import Output
+from dotfiles.processes import run
 
 SUFFIX = '.tmpl'
 

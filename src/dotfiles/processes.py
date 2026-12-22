@@ -1,0 +1,346 @@
+"""The door every process leaves through, apart from the one `timer_reports.run` starts.
+
+A chokepoint on purpose. A resource that reaches the world some other way cannot
+be tested without the world, so ruff's `TID251` refuses a child started elsewhere
+in this package.
+
+Which is also why each command is written to the debug event stream from here. The
+question asked after a slow install is which step was slow, and it is answered one
+level *below* the run record — the record says an item took nine seconds, and only
+these lines say which command behind it did. Instrumenting the walk instead would
+restate the record in a second format.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+
+from dotfiles import logging
+from dotfiles.redaction import redacted
+from dotfiles.redaction import yields_credential
+
+log = logging.get_logger('processes')
+
+
+class Output(StrEnum):
+    """Where a child's output goes, which is a different question per caller."""
+
+    STREAM = 'stream'
+    """Merged and echoed to our stderr as it arrives, and kept. The default.
+
+    Merged and streamed rather than buffered for the reason
+    `install/run-installer.sh:34-38` records: buffering is what made a long
+    install look hung, and capturing stderr alone silently dropped TPM's cause,
+    which it prints on stdout. Echoed to *our* stderr because a shelled-out
+    installer's chatter is a diagnostic of this process — which is what keeps
+    `--json` parseable while it is talking.
+    """
+
+    DATA = 'data'
+    """Streams inherited, nothing kept: the child's stdout is the caller's.
+
+    For a child whose output is meant to be parsed or piped (`env show`), where
+    routing it to stderr would break the pipeline it exists to feed.
+    """
+
+    QUIET = 'quiet'
+    """Kept, echoed nowhere. For a probe whose output is evidence, not a message.
+
+    `git config --get user.email` answers a question; printing its answer as
+    though it were progress is noise in the middle of a check.
+    """
+
+
+ANSWER_LIMIT = 200
+"""How much of a successful command's stdout the run log keeps.
+
+Long enough for the answers whose whole content is the answer — a version
+string, a resolved path, a one-line status — and far short of an install
+transcript. The cut is by length rather than by naming which commands count,
+because the caller that would have to declare it is every provider.
+
+A credential is short, so the length cut is exactly what lets one through.
+`redacted` and `yields_credential` are the gates that stop it.
+"""
+
+SLOW_SECONDS = 5.0
+"""How long a single command may take before the run says so unasked.
+
+Every command here is timed and written to the run's event stream at debug,
+which answers the question perfectly and only for somebody who already suspected
+a command was the answer. A run that stalls for five minutes and prints nothing
+gives nobody that suspicion, so a command over this threshold is an `info` record
+instead, which reaches the console at the default level.
+
+Five seconds because it has to sit above the slowest *legitimate* probe and below
+anything a person would call a stall. Measured across this fleet's records, the
+slowest ordinary command is `aws --version` at ~0.5s — a Python interpreter start
+— so five is an order of magnitude clear of normal and still names a stall long
+before the five minutes that prompted it.
+
+Deliberately applied to `Output.QUIET` alone. A streaming command is an install,
+minutes are its normal cost, and it is already narrating itself on screen. An
+`Output.DATA` child holds the terminal, so its time includes a person answering
+it, such as `sudo -v` waiting on a password.
+"""
+
+NOT_FOUND = 127
+"""A command that does not exist, as a shell reports it rather than as a crash."""
+
+TIMED_OUT = 124
+"""What `timeout(1)` exits with, so a bounded probe reports what the shell would."""
+
+GITHUB_TOKEN_HELPER = '!f() { test "$1" = get && echo username=x-access-token && echo "password=$GITHUB_TOKEN"; }; f'
+"""A git credential helper answering from `$GITHUB_TOKEN`, which git's shell expands only when asked."""
+
+
+def with_github_token_for_git(environment: dict[str, str]) -> dict[str, str]:
+    """`environment` with a GitHub credential helper added to git's config wherever `GITHUB_TOKEN` is set.
+
+    Git reads no variable, so without this a private `go install` or `uv` git
+    install on a box with only the token has no credential to offer. Command-line
+    scope is read after every config file, so a working `gh auth git-credential`
+    still answers first. A count git cannot parse is one git refuses anyway, so
+    the helper replaces it rather than stopping every child.
+    """
+    if not environment.get('GITHUB_TOKEN'):
+        return environment
+    declared = environment.get('GIT_CONFIG_COUNT', '')
+    count = int(declared) if declared.isdigit() else 0
+    return {
+        **environment,
+        'GIT_CONFIG_COUNT': str(count + 1),
+        f'GIT_CONFIG_KEY_{count}': 'credential.https://github.com.helper',
+        f'GIT_CONFIG_VALUE_{count}': GITHUB_TOKEN_HELPER,
+    }
+
+
+@dataclass(frozen=True)
+class Completed:
+    """What a subprocess did. `transcript` is empty when output was not captured."""
+
+    command: tuple[str, ...]
+    returncode: int
+    transcript: str
+
+    stdout: str = ''
+    """The answer alone. Parse this; `transcript` is for reading, not for parsing.
+
+    `transcript` is stdout and stderr concatenated, which is right for a diagnosis
+    — `go install`'s TLS error and npm's warnings are the whole point of keeping
+    it — and wrong for anything that reads fields out of lines. `brew outdated
+    --formula --quiet` printed one package and brew's auto-update wrote a `✔︎`
+    progress line to stderr, so the currency row reported `2 brew package(s)
+    behind: ollama, ✔︎`. `syspkg._names` already carried a guard against apt's
+    chatter, which is the same disease treated one manager at a time.
+
+    Only `Output.QUIET` separates the two. `Output.STREAM` redirects stderr into
+    the stdout pipe deliberately, so there is no separated answer to give and this
+    stays empty rather than handing back the merged text under a name that says
+    otherwise — empty parses to nothing, where merged text parses to something
+    wrong.
+    """
+
+    @property
+    def ok(self) -> bool:
+        return self.returncode == 0
+
+
+def run(
+    command: list[str] | tuple[str, ...],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    unset: tuple[str, ...] = (),
+    output: Output = Output.STREAM,
+    show: Callable[[str], str | None] | None = None,
+    timeout: float | None = None,
+    stdin_text: str | None = None,
+) -> Completed:
+    """Run a command. See `Output` for where its output goes and why.
+
+    `unset` removes variables, which `env` cannot: it merges over this process's
+    environment, so the most it can do is blank one. TPM is the case that needs
+    the difference — `$TMUX` names the live server's socket and outranks the
+    `TMUX_TMPDIR` a caller sets, so a plugin install started from inside a session
+    drives the user's real tmux however carefully the rest is arranged, and an
+    empty `$TMUX` is set rather than absent.
+
+    `show` filters what reaches the terminal without touching what is kept:
+    returning None swallows a line, and the transcript is whole either way. Both
+    plugin managers need it — lazy.nvim's headless output is fifty plugins' raw git
+    spew, and sending that to a file instead leaves a fresh install with nothing on
+    screen for minutes.
+
+    `timeout` is for a caller that is *asking* rather than *installing*: a probe
+    that has not answered is not answering, and one that never returns takes the
+    whole run with it. A version probe runs whatever binary a declaration names,
+    and a GUI blocks on its event loop until a person closes a window, which on a
+    scheduled check is never. Refused for STREAM, where minutes are a normal
+    install rather than a hang, and where the reader loop would not observe a
+    deadline anyway.
+
+    `stdin_text` is the one way to send a child anything, and it is `QUIET` only.
+    A git credential helper is the case: its request arrives on stdin as
+    `protocol=https\\nhost=...\\n\\n` and there is no flag spelling of it. Supplying
+    bytes is the opposite of the hazard below — the child reads a value this
+    process chose and then EOF, rather than whatever terminal happened to be
+    wired up — so the guarantee that closed stdin gives every other caller is
+    unchanged. Refused for STREAM and DATA because neither captures the answer
+    that would make writing worth it.
+
+    **Every other child's stdin is closed, on every branch, rather than inherited.**
+    `yay -S --needed --noconfirm` still opens a menu when a name has several AUR
+    providers — `--noconfirm` bypasses pacman's "Are you sure?" questions and
+    nothing else, by pacman's own manual — and that menu reads its answer with
+    `fgets(stdin, ...)`, unlike sudo's password prompt, which opens `/dev/tty`
+    directly and so does not care what stdin is. Left inherited, the menu blocks
+    on whatever this process's stdin happens to be: a real terminal when a person
+    runs `dotfiles apply` by hand, which is a question nobody is watching for in
+    the middle of a package transaction. Closed here, the read is EOF every time,
+    which every caller observed to take the listed default — turning that from an
+    accident of how stdin was wired into a guarantee this module makes.
+
+    A missing binary is exit 127, not an exception. Every caller here already
+    branches on the exit code, and several run something a machine may legitimately
+    not have — `hyprctl` on a box with no compositor. Raising would mean each of
+    those call sites needs its own `shutil.which` guard, and the one that forgets
+    is a crash rather than a reported failure.
+    """
+    argv = tuple(command)
+    environment = with_github_token_for_git({**os.environ, **(env or {})})
+    for name in unset:
+        environment.pop(name, None)
+    directory = str(cwd) if cwd else None
+
+    if timeout is not None and output is Output.STREAM:
+        raise ValueError('a streaming command has no deadline: its reader loop cannot observe one, and installs legitimately take minutes')
+    if show is not None and output is not Output.STREAM:
+        raise ValueError('only a streaming command echoes anything, so there is nothing for `show` to filter')
+    if stdin_text is not None and output is not Output.QUIET:
+        raise ValueError('writing to a child is only worth it where its answer is captured, which is QUIET alone')
+
+    began = time.perf_counter()
+
+    def answered(completed: Completed) -> Completed:
+        """Every command, on the way out, whichever of the five exits it took.
+
+        The transcript only when the command failed. A successful `apt-get
+        install` is thousands of lines nobody will ever read, and keeping all of
+        them is how a debug stream turns into something people switch off — while
+        a failed one is the entire reason the stream exists.
+
+        The exception is a *short* successful answer, kept up to `ANSWER_LIMIT`.
+        A version probe succeeds and its whole meaning is the one line it prints,
+        so recording only the argv and the exit code makes a permanently stale item
+        undiagnosable from the record: the probe appears to have run fine, on every
+        run, and the drift can only be read by logging into the machine.
+        """
+        seconds = round(time.perf_counter() - began, 3)
+        fields = {
+            'argv': [redacted(part) for part in argv],
+            'returncode': completed.returncode,
+            'seconds': seconds,
+            'cwd': directory,
+        }
+        if not completed.ok:
+            fields['transcript'] = redacted(completed.transcript)
+        elif not yields_credential(argv) and (answer := redacted(completed.stdout.strip())) and len(answer) <= ANSWER_LIMIT:
+            fields['answer'] = answer
+        log.debug('ran', **fields)
+
+        # A second record rather than the first one promoted, so the debug stream
+        # keeps one line per command whatever its duration and nothing reading it
+        # has to know that slow commands are spelled differently.
+        if seconds >= SLOW_SECONDS and output is Output.QUIET:
+            log.info('slow command', command=' '.join(argv), seconds=seconds)
+        return completed
+
+    def missing(problem: OSError) -> Completed:
+        """A command the kernel would not start, reported as a shell reports one.
+
+        Every `OSError` and not only the not-found and permission cases. `Exec
+        format error` is a bare `OSError` — a PE32 binary reached on Linux, an
+        architecture mismatch, a script with no interpreter — and an escaping one
+        travels out of the provider, out of `observe`, and into a `Refusal` that
+        takes a whole resource's measurement with it. A WSL container is where
+        that is reachable: `win32yank` is a declared Windows executable with no
+        Windows under it, and one unrunnable binary makes every package
+        unmeasurable.
+        """
+        return answered(Completed(command=argv, returncode=NOT_FOUND, transcript=f'{argv[0]}: {problem.strerror}'))
+
+    def expired(problem: subprocess.TimeoutExpired) -> Completed:
+        """A timeout is a non-answer, in the shape every caller already handles.
+
+        `subprocess.run` has already killed the child by the time this raises, so
+        nothing is left running behind the report.
+        """
+        return answered(Completed(command=argv, returncode=TIMED_OUT, transcript=f'{argv[0]} did not answer within {problem.timeout:g}s'))
+
+    if output is Output.DATA:
+        try:
+            completed = subprocess.run(argv, cwd=directory, env=environment, check=False, timeout=timeout, stdin=subprocess.DEVNULL)
+        except OSError as problem:
+            return missing(problem)
+        except subprocess.TimeoutExpired as problem:
+            return expired(problem)
+        return answered(Completed(command=argv, returncode=completed.returncode, transcript=''))
+
+    if output is Output.QUIET:
+        try:
+            captured = subprocess.run(
+                argv,
+                cwd=directory,
+                env=environment,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                **({'input': stdin_text} if stdin_text is not None else {'stdin': subprocess.DEVNULL}),
+            )
+        except OSError as problem:
+            return missing(problem)
+        except subprocess.TimeoutExpired as problem:
+            return expired(problem)
+        return answered(
+            Completed(
+                command=argv,
+                returncode=captured.returncode,
+                transcript=captured.stdout + captured.stderr,
+                stdout=captured.stdout,
+            )
+        )
+
+    lines: list[str] = []
+    try:
+        with subprocess.Popen(
+            argv,
+            cwd=directory,
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        ) as process:
+            # `process.stdout` is not Optional in practice given stdout=PIPE, but the
+            # stub says otherwise and the walrus keeps mypy from needing an assert.
+            if stream := process.stdout:
+                for line in stream:
+                    lines.append(line)
+                    if show is None:
+                        sys.stderr.write(line)
+                    elif (visible := show(line)) is not None:
+                        sys.stderr.write(visible)
+    except OSError as problem:
+        return missing(problem)
+
+    return answered(Completed(command=argv, returncode=process.returncode, transcript=''.join(lines)))

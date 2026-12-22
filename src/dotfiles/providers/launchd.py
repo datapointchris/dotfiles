@@ -20,9 +20,9 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from dotfiles import effects
-from dotfiles.effects import Completed
-from dotfiles.effects import Output
+from dotfiles import processes
+from dotfiles.processes import Completed
+from dotfiles.processes import Output
 
 __all__ = ['agent_path', 'available', 'loaded', 'reload', 'serialize']
 
@@ -59,7 +59,7 @@ def serialize(job: dict[str, Any]) -> bytes:
 
 def loaded(label: str) -> bool:
     """Whether launchd currently holds this job."""
-    return effects.run(['launchctl', 'print', f'{domain()}/{label}'], output=Output.QUIET).ok
+    return processes.run(['launchctl', 'print', f'{domain()}/{label}'], output=Output.QUIET).ok
 
 
 def bootout(label: str) -> Completed:
@@ -70,7 +70,7 @@ def bootout(label: str) -> Completed:
     hold is the ordinary case and the bootstrap after it is the verdict, while
     here it is the whole act and the caller reports what it said.
     """
-    return effects.run(['launchctl', 'bootout', f'{domain()}/{label}'], output=Output.QUIET)
+    return processes.run(['launchctl', 'bootout', f'{domain()}/{label}'], output=Output.QUIET)
 
 
 def reload(label: str) -> Completed:
@@ -80,8 +80,8 @@ def reload(label: str) -> Completed:
     already holds and the command reports success — so an interval or an argument
     that moved in this repo never takes.
     """
-    effects.run(['launchctl', 'bootout', f'{domain()}/{label}'], output=Output.QUIET)
-    return effects.run(['launchctl', 'bootstrap', domain(), str(agent_path(label))], output=Output.QUIET)
+    processes.run(['launchctl', 'bootout', f'{domain()}/{label}'], output=Output.QUIET)
+    return processes.run(['launchctl', 'bootstrap', domain(), str(agent_path(label))], output=Output.QUIET)
 
 
 def domain() -> str:

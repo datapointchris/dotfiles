@@ -558,7 +558,7 @@ def retract() -> None:
     **Gated again on `-v`, and that is the trap.** This erases *the line above*
     rather than the announcement by identity, so it is only correct while nothing
     printed in between. At DEBUG that is false: `engine._measure` and every
-    `effects.run` log to this console.
+    `processes.run` log to this console.
     """
     if not showing_evidence() or listing_everything() or not err_console.is_terminal:
         return

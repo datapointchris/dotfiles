@@ -18,15 +18,15 @@ from pathlib import Path
 import pytest
 
 from dotfiles import diagnose
-from dotfiles import effects
+from dotfiles import processes
 from dotfiles.coordinates import PackageManager
 
 
 def answering(returncode: int, stdout: str = ''):
-    """A stand-in for `effects.run` that reports what a probe would have got."""
+    """A stand-in for `processes.run` that reports what a probe would have got."""
 
     def ran(command, **_):
-        return effects.Completed(tuple(command), returncode, stdout, stdout)
+        return processes.Completed(tuple(command), returncode, stdout, stdout)
 
     return ran
 
@@ -46,7 +46,7 @@ def test_a_probe_that_times_out_is_reported_rather_than_swallowed(monkeypatch: p
     """Diagnosis runs when something is already wrong, so a probe that hangs must
     surface as a bounded failure rather than as a run that stopped."""
     monkeypatch.setattr(diagnose.shutil, 'which', lambda _: '/usr/bin/pacman')
-    monkeypatch.setattr(effects, 'run', answering(effects.TIMED_OUT))
+    monkeypatch.setattr(processes, 'run', answering(processes.TIMED_OUT))
 
     owner, why = diagnose.package_owning(Path('/usr/bin/shellcheck'), PackageManager.PACMAN)
 
@@ -61,7 +61,7 @@ def test_a_probe_that_raises_never_escapes(monkeypatch: pytest.MonkeyPatch) -> N
     def explode(*_args, **_kwargs):
         raise RuntimeError('the probe itself broke')
 
-    monkeypatch.setattr(effects, 'run', explode)
+    monkeypatch.setattr(processes, 'run', explode)
 
     owner, why = diagnose.package_owning(Path('/usr/bin/shellcheck'), PackageManager.PACMAN)
 
@@ -73,7 +73,7 @@ def test_no_package_owning_a_file_is_an_answer_not_a_broken_probe(monkeypatch: p
     """`pacman -Qo` exits 1 for a file no package owns. Reported as unavailable it
     told a reader the check had broken when it had succeeded and said no."""
     monkeypatch.setattr(diagnose.shutil, 'which', lambda _: '/usr/bin/pacman')
-    monkeypatch.setattr(effects, 'run', answering(1))
+    monkeypatch.setattr(processes, 'run', answering(1))
 
     owner, why = diagnose.package_owning(Path('/home/chris/.local/bin/mypy'), PackageManager.PACMAN)
 
@@ -94,7 +94,7 @@ def test_each_manager_answers_in_its_own_shape(
     """dpkg answers `package: /path` and pacman the name alone, so one parser for
     both would be wrong for one of them."""
     monkeypatch.setattr(diagnose.shutil, 'which', lambda _: '/usr/bin/tool')
-    monkeypatch.setattr(effects, 'run', answering(0, stdout))
+    monkeypatch.setattr(processes, 'run', answering(0, stdout))
 
     owner, why = diagnose.package_owning(Path('/usr/bin/shellcheck'), manager)
 
@@ -122,7 +122,7 @@ def test_a_cargo_binary_names_its_crate_rather_than_itself(monkeypatch: pytest.M
     """`cargo uninstall fd` fails: the crate is `fd-find`. Guessing the crate from
     the binary would print a command that does not work."""
     monkeypatch.setattr(diagnose.shutil, 'which', lambda _: '/usr/bin/cargo')
-    monkeypatch.setattr(effects, 'run', answering(0, 'fd-find v10.2.0:\n    fd\nripgrep v14.1.1:\n    rg\n'))
+    monkeypatch.setattr(processes, 'run', answering(0, 'fd-find v10.2.0:\n    fd\nripgrep v14.1.1:\n    rg\n'))
 
     removal = diagnose.removal_of(tmp_path / '.cargo' / 'bin' / 'fd', PackageManager.BREW, tmp_path)
 
@@ -133,7 +133,7 @@ def test_a_cargo_binary_no_crate_claims_falls_back_to_the_file(monkeypatch: pyte
     """A name cargo does not list is a file somebody put there, and removing the
     file is what works on it."""
     monkeypatch.setattr(diagnose.shutil, 'which', lambda _: '/usr/bin/cargo')
-    monkeypatch.setattr(effects, 'run', answering(0, 'ripgrep v14.1.1:\n    rg\n'))
+    monkeypatch.setattr(processes, 'run', answering(0, 'ripgrep v14.1.1:\n    rg\n'))
 
     removal = diagnose.removal_of(tmp_path / '.cargo' / 'bin' / 'stray', PackageManager.BREW, tmp_path)
 
@@ -160,7 +160,7 @@ def test_a_uv_tool_is_told_apart_from_a_release_binary_beside_it(monkeypatch: py
     mechanism cannot be read off the path and uv is asked. A file uv does not
     claim is not uv's, so its row says `installed by` nothing."""
     monkeypatch.setattr(diagnose.shutil, 'which', lambda _: '/usr/bin/uv')
-    monkeypatch.setattr(effects, 'run', answering(0, 'safekeep v0.4.0\n- safekeep\n'))
+    monkeypatch.setattr(processes, 'run', answering(0, 'safekeep v0.4.0\n- safekeep\n'))
 
     tool = diagnose.removal_of(tmp_path / '.local' / 'bin' / 'safekeep', PackageManager.BREW, tmp_path)
     release = diagnose.removal_of(tmp_path / '.local' / 'bin' / 'lazygit', PackageManager.BREW, tmp_path)
@@ -189,7 +189,7 @@ def test_a_binary_no_manager_claims_is_still_given_a_command(monkeypatch: pytest
     """A stray nobody owns is the case the row exists for, so it must not be the
     one that ends without something to type."""
     monkeypatch.setattr(diagnose.shutil, 'which', lambda _: '/usr/bin/pacman')
-    monkeypatch.setattr(effects, 'run', answering(1, ''))
+    monkeypatch.setattr(processes, 'run', answering(1, ''))
 
     removal = diagnose.removal_of(Path('/usr/local/bin/stray'), PackageManager.PACMAN, tmp_path)
 
@@ -336,7 +336,7 @@ def test_a_full_filesystem_names_its_mount_point_through_the_front_door(monkeypa
     `tests/install/test_provider_seams.py::test_a_full_filesystem_is_named_when_df_answers_in_the_shape_it_was_asked_for`.
     """
     target = tmp_path / 'bundle.tar.gz'
-    monkeypatch.setattr(effects, 'run', answering(0, 'Mounted on Avail\n/home 0'))
+    monkeypatch.setattr(processes, 'run', answering(0, 'Mounted on Avail\n/home 0'))
 
     explained = diagnose.explain('ghrelease/x', f"[Errno 28] No space left on device: '{target}'").splitlines()
 

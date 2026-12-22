@@ -53,7 +53,7 @@ engine with none of it, so an apply or a check that reaches for that data breaks
   config loses what its dependency provides. `dotfiles` itself and `dotfiles check` never call it.
 - **Permitted**: reading a shared file `settings.SHARED_PATHS` names, where the tool compiles in its
   own default for a box that names none. The run log's scrub masks with the library's
-  `secret-shapes.json` that way, and with `effects.SECRET_SHAPES` where nothing names it.
+  `secret-shapes.json` that way, and with `redaction.SECRET_SHAPES` where nothing names it.
 - **Forbidden**: a fleet path hardcoded in `configs/common/`, `apps/common/` or `shell/common/`; a
   tool set declaring a fleet data clone; an engine resource that clones, pulls or reports on fleet data.
 - **When common code needs the location**, it reads an environment variable declared in
@@ -63,15 +63,22 @@ engine with none of it, so an apply or a check that reaches for that data breaks
 
 ## A process or a request leaves `src/dotfiles/` through one door
 
-`effects.py` starts every process and lands every downloaded file. `effects.run` runs a command:
-it closes the child's stdin, reports a missing binary as exit 127 and a timeout as exit 124, and
-writes each command to the run's debug stream with secrets redacted. `effects.fetch`, `unpack`,
-`gunzip` and `install` download and place files. HTTP goes out through `github_release.request`,
-`revalidate` and `carries`, the only functions that call `httpx2` for a read, and `effects.fetch`
-reaches the network through them. A new effect calls one of these, so a timeout or a redaction
-rule lands once.
+Each kind of effect has one module, and a new effect calls it. So a timeout or a redaction rule
+lands once:
 
-Two call sites stay outside, each needing what `effects.run` does not give:
+- `processes.run` runs a command. It closes the child's stdin, reports a missing binary as exit 127
+  and a timeout as exit 124, and writes each command to the run's debug stream.
+- `redaction` masks the secrets in the `ran` line that `processes.run` writes for each command.
+- `github_release.request`, `revalidate` and `carries` make every HTTP read. No other function calls
+  `httpx2` for one.
+- `downloads.fetch` downloads a file for an install, through those requests.
+- `archives.unpack` and `gunzip` open what it downloaded.
+- `file_placement.install` puts the file at its path in one rename, over a binary that is running.
+
+ruff's `TID251` holds the door. `pyproject.toml` bans each call that starts a process or a request
+under `src/dotfiles/`, and exempts `processes.py`, `github_release.py` and the two modules below.
+
+Two call sites stay outside, each needing what those modules do not give:
 
 - `timer_reports.run` keeps stdout apart from stderr, and keeps what a timed-out child printed.
   `Completed` carries neither.

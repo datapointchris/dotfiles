@@ -44,13 +44,13 @@ from pathlib import Path
 
 from dotfiles import evidence
 from dotfiles import gitconfig
-from dotfiles.effects import NOT_FOUND
-from dotfiles.effects import TIMED_OUT
-from dotfiles.effects import Output
-from dotfiles.effects import run
 from dotfiles.plan import Plan
 from dotfiles.plan import Stage
 from dotfiles.privilege import Escalates
+from dotfiles.processes import NOT_FOUND
+from dotfiles.processes import TIMED_OUT
+from dotfiles.processes import Output
+from dotfiles.processes import run
 from dotfiles.resources import Change
 from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
@@ -311,7 +311,7 @@ def asked(helper: Helper) -> Found:
         return Found(helper, Verdict.UNKNOWN, f'{located} did not answer within {evidence.PROBE_SECONDS:g}s')
     if answer.returncode == NOT_FOUND:
         # The file is there and the kernel refused it, which is the WSL case. The
-        # transcript carries the OS's own `strerror` — `effects.run` folds every
+        # transcript carries the OS's own `strerror` — `processes.run` folds every
         # OSError to this code and keeps the wording — so the reader sees `Exec
         # format error` in the words the shell would have used.
         return Found(

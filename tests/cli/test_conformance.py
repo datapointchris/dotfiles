@@ -123,7 +123,7 @@ RECONCILING = [
 
 The rule is the verb, not the subject. A reader who learns `-v` on one `check` has
 learned it everywhere, which is worth more than sparing a few leaves a flag. So
-`profile check` is here although it emits nothing through `effects`.
+`profile check` is here although it emits nothing through `processes`.
 """
 
 

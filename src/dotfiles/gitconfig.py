@@ -31,9 +31,9 @@ import dataclasses as dc
 import fnmatch
 from pathlib import Path
 
-from dotfiles.effects import Output
-from dotfiles.effects import run
 from dotfiles.output import quoted
+from dotfiles.processes import Output
+from dotfiles.processes import run
 
 
 def entry_point(home: Path | None = None) -> Path:

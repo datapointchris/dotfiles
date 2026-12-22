@@ -170,7 +170,7 @@ def test_a_helper_the_kernel_will_not_start_is_stale_not_missing(global_config: 
     `missing` verdict would be looking in the wrong file entirely.
 
     Measured against a real `execve` refusal rather than a patched `run`: the
-    thing under test is that `effects.run` folds ENOEXEC into a code this can
+    thing under test is that `processes.run` folds ENOEXEC into a code this can
     read, which a stub would assert about itself.
     """
     binary = unrunnable(tmp_path)

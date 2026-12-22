@@ -37,8 +37,10 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from dotfiles import archives
 from dotfiles import catalog
-from dotfiles import effects
+from dotfiles import downloads
+from dotfiles import file_placement
 from dotfiles import github_release
 from dotfiles import paths
 from dotfiles.coordinates import Arch
@@ -279,7 +281,7 @@ def stage(download: Path, url: str, repo: str, tag: str, asset_name: str, bundle
 
     if offline:
         return False
-    return bool(effects.fetch(url, download, repo=repo, tag=tag, asset_name=asset_name))
+    return bool(downloads.fetch(url, download, repo=repo, tag=tag, asset_name=asset_name))
 
 
 def verify(download: Path, asset_name: str, entry: catalog.GithubRelease, tag: str, *, bundled: Located | None, offline: bool) -> str:
@@ -379,7 +381,7 @@ def place(asset: ReleaseArtifact, executable: str, download: Path, staging: Path
     target.parent.mkdir(parents=True, exist_ok=True)
 
     if asset.archive is Archive.RAW:
-        if not effects.install(download, target):
+        if not file_placement.install(download, target):
             return Result(False, unplaceable(executable, target), kind=Kind.WRITE_FAILED)
         return Result(True, str(target), kind=Kind.APPLIED)
 
@@ -388,9 +390,9 @@ def place(asset: ReleaseArtifact, executable: str, download: Path, staging: Path
         # opening the destination for writing is the thing that fails when the
         # destination is running. `install` is what lands it.
         plain = staging / executable
-        if not effects.gunzip(download, plain):
+        if not archives.gunzip(download, plain):
             return Result(False, f'{asset.name} did not decompress', kind=Kind.ARCHIVE_UNREADABLE)
-        if not effects.install(plain, target):
+        if not file_placement.install(plain, target):
             return Result(False, unplaceable(executable, target), kind=Kind.WRITE_FAILED)
         return Result(True, str(target), kind=Kind.APPLIED)
 
@@ -398,13 +400,13 @@ def place(asset: ReleaseArtifact, executable: str, download: Path, staging: Path
         return place_tree(asset, download, target)
 
     unpacked = staging / 'unpacked'
-    if not effects.unpack(download, unpacked):
+    if not archives.unpack(download, unpacked):
         return Result(False, f'{asset.name} is neither a tar nor a zip this could open', kind=Kind.ARCHIVE_UNREADABLE)
 
     source = unpacked / asset.path
     if not source.is_file():
         return Result(False, f'{asset.name} contains no {asset.path}', kind=Kind.ARCHIVE_INCOMPLETE)
-    if not effects.install(source, target):
+    if not file_placement.install(source, target):
         return Result(False, unplaceable(executable, target), kind=Kind.WRITE_FAILED)
 
     for extra in asset.extras:
@@ -412,7 +414,7 @@ def place(asset: ReleaseArtifact, executable: str, download: Path, staging: Path
         if not beside.is_file():
             continue
         placed = bin_dir() / Path(extra).name
-        if not effects.install(beside, placed):
+        if not file_placement.install(beside, placed):
             return Result(False, unplaceable(Path(extra).name, placed), kind=Kind.WRITE_FAILED)
 
     if asset.unit:
@@ -421,7 +423,7 @@ def place(asset: ReleaseArtifact, executable: str, download: Path, staging: Path
             return Result(False, f'{asset.name} contains no {asset.unit}', kind=Kind.ARCHIVE_INCOMPLETE)
         source.write_text(exec_at(source.read_text(), target))
         placed = unit_dir() / Path(asset.unit).name
-        if not effects.install(source, placed, executable=False):
+        if not file_placement.install(source, placed, executable=False):
             return Result(False, unplaceable(Path(asset.unit).name, placed), kind=Kind.WRITE_FAILED)
 
     return Result(True, str(target), kind=Kind.APPLIED)
@@ -671,14 +673,14 @@ def place_tree(asset: ReleaseArtifact, download: Path, target: Path) -> Result:
     root = local_dir() / Path(asset.path).parts[0]
     shutil.rmtree(root, ignore_errors=True)
 
-    if not effects.unpack(download, local_dir()):
+    if not archives.unpack(download, local_dir()):
         return Result(False, f'{asset.name} did not unpack into {local_dir()}', kind=Kind.ARCHIVE_UNREADABLE)
 
     binary = local_dir() / asset.path
     if not binary.is_file():
         return Result(False, f'{asset.name} unpacked without a {asset.path}', kind=Kind.ARCHIVE_INCOMPLETE)
 
-    effects.make_executable(binary)
+    file_placement.make_executable(binary)
     target.unlink(missing_ok=True)
     target.symlink_to(binary)
     return Result(True, f'{target} -> {binary}', kind=Kind.APPLIED)
@@ -728,9 +730,9 @@ def companions(name: str, tag: str, staged_asset: Located | None, *, offline: bo
         elif offline:
             return f'{companion.name} is not in the offline bundle and cannot be downloaded'
         else:
-            arrived = effects.fetch(url, destination)
+            arrived = downloads.fetch(url, destination)
             if not arrived:
                 return f'could not download {companion.name} from {url}: {arrived.reason}'
 
-        effects.make_executable(destination)
+        file_placement.make_executable(destination)
     return ''

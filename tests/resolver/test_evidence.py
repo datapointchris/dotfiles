@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from dotfiles import evidence
-from dotfiles.effects import Completed
+from dotfiles.processes import Completed
 from dotfiles.providers import gotool
 from dotfiles.session import Session
 

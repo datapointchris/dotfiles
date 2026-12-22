@@ -22,12 +22,12 @@ from rich.markup import escape
 
 from dotfiles import coordinates as axes
 from dotfiles import generations
-from dotfiles.effects import Output
-from dotfiles.effects import run
 from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.output import err_console
 from dotfiles.output import hint
+from dotfiles.processes import Output
+from dotfiles.processes import run
 from dotfiles.resources import Verdict
 from dotfiles.resources import symlinks
 from dotfiles.session import Session

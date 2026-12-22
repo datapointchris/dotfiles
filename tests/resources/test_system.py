@@ -327,7 +327,7 @@ def test_a_row_that_became_true_since_the_report_is_skipped(tmp_path: Path, gran
 class Manager:
     """The package manager, recording what it was asked to do rather than doing it.
 
-    The seam is `syspkg`, not `effects.run`: what these assert is which manager was
+    The seam is `syspkg`, not `processes.run`: what these assert is which manager was
     chosen, what it was handed and in how many calls — the decisions this provider
     makes. Whether `pacman -S` is spelled right is `INSTALL`'s business, and a test
     that let it run would install packages on the machine running the suite.

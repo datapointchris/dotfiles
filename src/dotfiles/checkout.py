@@ -16,10 +16,10 @@ import datetime as dt
 from pathlib import Path
 
 from dotfiles import paths
-from dotfiles.effects import Completed
-from dotfiles.effects import Output
-from dotfiles.effects import run
 from dotfiles.output import warn
+from dotfiles.processes import Completed
+from dotfiles.processes import Output
+from dotfiles.processes import run
 
 STALE_AFTER = dt.timedelta(days=1)
 """How old a fetch gets before the position stops reading as a current answer.

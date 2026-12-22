@@ -44,16 +44,19 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from dotfiles import archives
 from dotfiles import catalog
-from dotfiles import effects
+from dotfiles import downloads
 from dotfiles import evidence
+from dotfiles import file_placement
 from dotfiles import github_release
 from dotfiles import paths
+from dotfiles import processes
 from dotfiles import routing
 from dotfiles.coordinates import Target
-from dotfiles.effects import Output
 from dotfiles.output import err_console
 from dotfiles.output import warn
+from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import bin_dir
@@ -319,7 +322,7 @@ def checkout_tool(request: Request) -> Result:
 def delegate_update(name: str, checkout: Path) -> Result:
     if not shutil.which(name):
         return Result(False, f'{name} is checked out at {checkout} but is not on PATH — is {bin_dir()} in it?', kind=Kind.NOT_ON_PATH)
-    completed = effects.run([name, 'update'])
+    completed = processes.run([name, 'update'])
     return Result(
         completed.ok,
         '' if completed.ok else f'{name} update exited {completed.returncode}',
@@ -383,7 +386,7 @@ def claude_code(request: Request) -> Result:
                 kind=Kind.NOT_IN_BUNDLE if blocked else Kind.DOWNLOAD_FAILED,
                 refused=blocked,
             )
-        completed = effects.run(['bash', str(staged.path)], output=Output.STREAM)
+        completed = processes.run(['bash', str(staged.path)], output=Output.STREAM)
 
     if completed.ok:
         return Result(True, 'claude-code installed', kind=Kind.APPLIED)
@@ -450,7 +453,7 @@ def awscli(request: Request) -> Result:
         staging = Path(scratch)
         archive = staging / 'awscliv2.zip'
         err_console.print(f'awscli: {url}', soft_wrap=True)
-        arrived = effects.fetch(url, archive)
+        arrived = downloads.fetch(url, archive)
         if not arrived:
             return Result(False, f'could not download {url}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
 
@@ -458,14 +461,14 @@ def awscli(request: Request) -> Result:
         if refused:
             return Result(False, refused, kind=Kind.UNVERIFIED)
 
-        if not effects.unpack(archive, staging / 'unpacked'):
+        if not archives.unpack(archive, staging / 'unpacked'):
             return Result(False, 'the awscli zip did not unpack', kind=Kind.ARCHIVE_UNREADABLE)
 
         installer = staging / 'unpacked' / 'aws' / 'install'
         if not installer.is_file():
             return Result(False, 'the awscli zip contains no aws/install', kind=Kind.ARCHIVE_INCOMPLETE)
-        effects.make_executable(installer)
-        completed = effects.run([str(installer), '--install-dir', str(local_dir() / 'aws-cli'), '--bin-dir', str(bin_dir()), '--update'])
+        file_placement.make_executable(installer)
+        completed = processes.run([str(installer), '--install-dir', str(local_dir() / 'aws-cli'), '--bin-dir', str(bin_dir()), '--update'])
 
     if not completed.ok:
         return Result(False, f"aws's own installer exited {completed.returncode}", kind=Kind.COMMAND_FAILED)
@@ -516,7 +519,7 @@ def mount_s3(request: Request) -> Result:
         staging = Path(scratch)
         archive = staging / 'mount-s3.tar.gz'
         err_console.print(f'mount-s3: {tarball_url}', soft_wrap=True)
-        arrived = effects.fetch(tarball_url, archive)
+        arrived = downloads.fetch(tarball_url, archive)
         if not arrived:
             return Result(False, f'could not download {tarball_url}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
 
@@ -526,7 +529,7 @@ def mount_s3(request: Request) -> Result:
         if refused:
             return Result(False, refused, kind=Kind.UNVERIFIED)
 
-        if not effects.unpack(archive, staging / 'unpacked'):
+        if not archives.unpack(archive, staging / 'unpacked'):
             return Result(False, 'the mount-s3 tarball did not unpack', kind=Kind.ARCHIVE_UNREADABLE)
         binary = staging / 'unpacked' / 'bin' / 'mount-s3'
         if not binary.is_file():
@@ -556,12 +559,12 @@ def verify_signature(tool: str, archive: Path, signature_url: str, keys: Path | 
         return f'gpg is not installed, so the {tool} signature cannot be checked; install gnupg and apply again'
 
     signature = staging / f'{archive.name}.sig'
-    arrived = effects.fetch(signature_url, signature)
+    arrived = downloads.fetch(signature_url, signature)
     if not arrived:
         return f'could not download the {tool} signature {signature_url}: {arrived.reason}'
     if isinstance(keys, str):
         served = staging / 'KEYS'
-        arrived = effects.fetch(keys, served)
+        arrived = downloads.fetch(keys, served)
         if not arrived:
             return f'could not download the {tool} signing keys {keys}: {arrived.reason}'
         keys = served
@@ -569,18 +572,18 @@ def verify_signature(tool: str, archive: Path, signature_url: str, keys: Path | 
     home = staging / 'gnupg'
     home.mkdir(mode=0o700)
     environment = {'GNUPGHOME': str(home)}
-    effects.run(['gpg', '--quiet', '--import', str(keys)], env=environment, output=Output.QUIET)
+    processes.run(['gpg', '--quiet', '--import', str(keys)], env=environment, output=Output.QUIET)
 
-    listed = effects.run(['gpg', '--list-keys', '--with-colons'], env=environment, output=Output.QUIET)
+    listed = processes.run(['gpg', '--list-keys', '--with-colons'], env=environment, output=Output.QUIET)
     imported = primary_fingerprints(listed.stdout)
     if not imported & set(pinned):
         return f'the {tool} signing key is not one of the pinned fingerprints'
 
     unpinned = sorted(imported - set(pinned))
-    if unpinned and not effects.run(['gpg', '--batch', '--yes', '--delete-keys', *unpinned], env=environment, output=Output.QUIET).ok:
+    if unpinned and not processes.run(['gpg', '--batch', '--yes', '--delete-keys', *unpinned], env=environment, output=Output.QUIET).ok:
         return f'the {tool} signing keys include an unpinned one that could not be removed'
 
-    verified = effects.run(['gpg', '--verify', str(signature), str(archive)], env=environment, output=Output.QUIET)
+    verified = processes.run(['gpg', '--verify', str(signature), str(archive)], env=environment, output=Output.QUIET)
     return '' if verified.ok else f'the {tool} GPG signature did not verify against a pinned key'
 
 
@@ -594,7 +597,7 @@ def primary_fingerprints(listing: str) -> set[str]:
 
 
 def have_fuse() -> bool:
-    listed = effects.run(['ldconfig', '-p'], output=Output.QUIET)
+    listed = processes.run(['ldconfig', '-p'], output=Output.QUIET)
     return listed.ok and 'libfuse.so.2' in listed.transcript
 
 
@@ -638,7 +641,7 @@ def terraform_ls(request: Request) -> Result:
         staging = Path(scratch)
         archive = staging / asset
         err_console.print(f'terraform-ls {latest}: {release}/{asset}', soft_wrap=True)
-        arrived = effects.fetch(f'{release}/{asset}', archive)
+        arrived = downloads.fetch(f'{release}/{asset}', archive)
         if not arrived:
             return Result(False, f'could not download {release}/{asset}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
 
@@ -646,7 +649,7 @@ def terraform_ls(request: Request) -> Result:
         if refused:
             return Result(False, refused, kind=Kind.UNVERIFIED)
 
-        if not effects.unpack(archive, staging / 'unpacked'):
+        if not archives.unpack(archive, staging / 'unpacked'):
             return Result(False, 'the terraform-ls zip did not unpack', kind=Kind.ARCHIVE_UNREADABLE)
         binary = staging / 'unpacked' / 'terraform-ls'
         if not binary.is_file():
@@ -665,7 +668,7 @@ def verify_checksum(archive: Path, asset_name: str, checksums_url: str, staging:
     with the download path, and that is exactly when a checksum matters.
     """
     published = staging / 'SHA256SUMS'
-    arrived = effects.fetch(checksums_url, published)
+    arrived = downloads.fetch(checksums_url, published)
     if not arrived:
         # The reason matters most here of anywhere: the whole justification for
         # refusing rather than warning is that a miss indicates something specific
@@ -726,7 +729,7 @@ def telegraf(request: Request) -> Result:
         staging = Path(scratch)
         archive = staging / 'telegraf.tar.gz'
         err_console.print(f'telegraf {latest}: {tarball_url}', soft_wrap=True)
-        arrived = effects.fetch(tarball_url, archive)
+        arrived = downloads.fetch(tarball_url, archive)
         if not arrived:
             return Result(False, f'could not download {tarball_url}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
 
@@ -734,7 +737,7 @@ def telegraf(request: Request) -> Result:
         if refused:
             return Result(False, refused, kind=Kind.UNVERIFIED)
 
-        if not effects.unpack(archive, staging / 'unpacked'):
+        if not archives.unpack(archive, staging / 'unpacked'):
             return Result(False, 'the telegraf tarball did not unpack', kind=Kind.ARCHIVE_UNREADABLE)
         binary = staging / 'unpacked' / inside
         if not binary.is_file():
@@ -789,11 +792,11 @@ def bats(request: Request) -> Result:
     with tempfile.TemporaryDirectory(prefix='dotfiles-bats-') as scratch:
         checkout = Path(scratch) / 'bats-core'
         err_console.print(f'bats {latest}: {core}', soft_wrap=True)
-        cloned = effects.run(['git', 'clone', '--quiet', '--depth', '1', '--branch', latest, core, str(checkout)])
+        cloned = processes.run(['git', 'clone', '--quiet', '--depth', '1', '--branch', latest, core, str(checkout)])
         if not cloned.ok:
             return Result(False, f'could not clone {core} at {latest}', kind=Kind.DOWNLOAD_FAILED)
 
-        completed = effects.run(['bash', str(checkout / 'install.sh'), str(local_dir())])
+        completed = processes.run(['bash', str(checkout / 'install.sh'), str(local_dir())])
         if not completed.ok:
             return Result(False, f"bats-core's own install.sh exited {completed.returncode}", kind=Kind.COMMAND_FAILED)
 
@@ -819,7 +822,7 @@ def clone_bats_helper(url: str, helper: str) -> None:
 
     with tempfile.TemporaryDirectory(prefix=f'dotfiles-bats-{helper}-') as scratch:
         checkout = Path(scratch) / helper
-        cloned = effects.run(['git', 'clone', '--quiet', '--depth', '1', url, str(checkout)], output=Output.QUIET)
+        cloned = processes.run(['git', 'clone', '--quiet', '--depth', '1', url, str(checkout)], output=Output.QUIET)
         if not cloned.ok or not checkout.is_dir():
             warn(f'could not clone bats-{helper} from {url}; bats runs without it, but a suite loading it will fail')
             return
@@ -838,12 +841,12 @@ def git_repo(entry: catalog.CustomInstaller) -> str:
 def place(binary: Path, executable: str) -> Result | None:
     """Put one unpacked binary in `~/.local/bin` under the name it is called by, or say why not.
 
-    Through `effects.install`, which replaces a binary that is running, as a
+    Through `file_placement.install`, which replaces a binary that is running, as a
     service's is. A move from the tmpfs staging directory copies into the live
     path instead, and the kernel refuses that with ETXTBSY.
     """
     destination = bin_dir() / executable
-    if effects.install(binary, destination):
+    if file_placement.install(binary, destination):
         return None
     return Result(False, f'could not write {destination}', kind=Kind.WRITE_FAILED)
 

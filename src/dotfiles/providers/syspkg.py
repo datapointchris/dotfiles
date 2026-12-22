@@ -34,11 +34,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from dotfiles import catalog
-from dotfiles import effects
-from dotfiles.effects import Output
+from dotfiles import processes
 from dotfiles.privilege import Escalates
 from dotfiles.privilege import PrivilegeUnavailable
 from dotfiles.privilege import refusal
+from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import systemd
@@ -240,7 +240,7 @@ def answers(binary: str) -> bool:
 
 @functools.cache
 def probe(path: str) -> bool:
-    return effects.run([path, '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok
+    return processes.run([path, '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok
 
 
 def unchosen() -> frozenset[str]:
@@ -249,7 +249,7 @@ def unchosen() -> frozenset[str]:
     for manager, command in UNCHOSEN.items():
         if not answers(INSTALL[manager][0]):
             continue
-        listed = effects.run(list(command), output=Output.QUIET, timeout=PROBE_SECONDS)
+        listed = processes.run(list(command), output=Output.QUIET, timeout=PROBE_SECONDS)
         if listed.ok:
             found.update(line.strip() for line in listed.stdout.splitlines() if line.strip())
     return frozenset(found)
@@ -287,7 +287,7 @@ def requested(manager: str) -> frozenset[str] | None:
     # `brew leaves --installed-on-request` answers 67 names in about 1.4s, against a
     # whole `dotfiles system check` of 4.4s. A wedged brew holds the scheduled timer
     # for 10 seconds rather than 90.
-    listed = effects.run(list(command), output=Output.QUIET, timeout=PROBE_SECONDS)
+    listed = processes.run(list(command), output=Output.QUIET, timeout=PROBE_SECONDS)
     if not listed.ok:
         return None
     return frozenset(line.strip().rsplit('/', 1)[-1] for line in listed.stdout.splitlines() if line.strip())
@@ -308,7 +308,7 @@ def owner_of(path: str) -> str:
     for manager, command in OWNER.items():
         if not answers(command[0]):
             continue
-        found = effects.run([*command, path], output=Output.QUIET, timeout=PROBE_SECONDS)
+        found = processes.run([*command, path], output=Output.QUIET, timeout=PROBE_SECONDS)
         if not found.ok or not found.stdout.strip():
             continue
         # `pacman -Qoq` prints the bare name; `dpkg-query -S` prints
@@ -352,7 +352,7 @@ def install(manager: str, names: Sequence[str], privilege: Escalates) -> Result:
     """One transaction. The caller has already refreshed and grouped.
 
     Streamed on both branches, and the escalating one has to ask: `Escalates.run`
-    defaults to `Output.QUIET` where `effects.run` defaults to `Output.STREAM`, so
+    defaults to `Output.QUIET` where `processes.run` defaults to `Output.STREAM`, so
     without this apt and pacman — the two managers that install the most — go
     silent through a transaction over every declared package while brew and
     flatpak do not. `Output.STREAM` records the reason in its own docstring, and
@@ -363,7 +363,7 @@ def install(manager: str, names: Sequence[str], privilege: Escalates) -> Result:
         completed = (
             privilege.run(command, reason=f'install {len(names)} package(s) with {manager}', output=Output.STREAM)
             if manager in ESCALATES
-            else effects.run(command)
+            else processes.run(command)
         )
     except PrivilegeUnavailable:
         return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
@@ -389,7 +389,7 @@ def stop_service(manager: str, package: str, unit: str) -> None:
     if manager in REMOVES_AS_ROOT and unit and systemd.available():
         systemd.disable(unit)
     elif manager in {'brew', 'cask'} and shutil.which('brew'):
-        effects.run(['brew', 'services', 'stop', package], output=Output.QUIET)
+        processes.run(['brew', 'services', 'stop', package], output=Output.QUIET)
 
 
 def uninstall(manager: str, names: Sequence[str], privilege: Escalates) -> Result:
@@ -409,7 +409,7 @@ def uninstall(manager: str, names: Sequence[str], privilege: Escalates) -> Resul
         completed = (
             privilege.run(command, reason=f'remove {", ".join(names)} with {manager}', output=Output.STREAM)
             if manager in REMOVES_AS_ROOT
-            else effects.run(command)
+            else processes.run(command)
         )
     except PrivilegeUnavailable:
         return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
@@ -446,7 +446,7 @@ def refresh(manager: str, privilege: Escalates) -> Result:
 
 
 def available(manager: str) -> bool:
-    return effects.run([INSTALL[manager][0], '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok
+    return processes.run([INSTALL[manager][0], '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -588,10 +588,10 @@ def apt_outdated() -> frozenset[str] | None:
         with contextlib.suppress(OSError, shutil.Error):
             shutil.copytree(APT_LISTS, scratch / 'lists', dirs_exist_ok=True)
         redirect = apt_redirect(scratch)
-        refreshed = effects.run(['apt-get', 'update', '-qq', *redirect], output=Output.QUIET, timeout=CURRENCY_SECONDS)
+        refreshed = processes.run(['apt-get', 'update', '-qq', *redirect], output=Output.QUIET, timeout=CURRENCY_SECONDS)
         if not refreshed.ok:
             return None
-        listed = effects.run([*OUTDATED['apt'], *redirect], output=Output.QUIET, timeout=CURRENCY_SECONDS)
+        listed = processes.run([*OUTDATED['apt'], *redirect], output=Output.QUIET, timeout=CURRENCY_SECONDS)
     return simulated(listed.stdout) if listed.ok else None
 
 
@@ -607,15 +607,15 @@ def outdated(manager: str) -> frozenset[str] | None:
     and a scratch directory, both `apt-get`.
     """
     command = OUTDATED.get(manager)
-    if command is None or not effects.run([command[0], '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok:
+    if command is None or not processes.run([command[0], '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok:
         return None
     if manager == 'apt':
         return apt_outdated()
-    listed = effects.run(list(command), output=Output.QUIET, timeout=CURRENCY_SECONDS)
+    listed = processes.run(list(command), output=Output.QUIET, timeout=CURRENCY_SECONDS)
     if listed.ok:
         return names(listed.stdout)
     # A timeout is not the "exited non-zero having printed nothing" that
-    # `EMPTY_IS_NONZERO` decodes as *nothing behind*. `effects.run` names the
+    # `EMPTY_IS_NONZERO` decodes as *nothing behind*. `processes.run` names the
     # expiry in the transcript, so the silence test already separates them — and
     # getting it wrong would report a firewalled Arch box as current.
     silent = not listed.transcript.strip()
@@ -657,7 +657,7 @@ def upgrade(manager: str, privilege: Escalates) -> Result:
         completed = (
             privilege.run(command, reason=f'upgrade every {manager} package', output=Output.STREAM)
             if manager in ESCALATES
-            else effects.run(command)
+            else processes.run(command)
         )
     except PrivilegeUnavailable:
         return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
@@ -675,7 +675,7 @@ CURRENCY_SECONDS = 90.0
 """How long a currency read may take before it is a non-answer.
 
 **Bounded here because no layer above does**: `httpx2` carries its own timeout and
-`effects.run` defaults to none, so a subprocess reaching the network is unbounded
+`processes.run` defaults to none, so a subprocess reaching the network is unbounded
 otherwise. A `checkupdates` hanging behind a firewall hangs `dotfiles plan` with
 nothing on screen, and hangs the timer's `Type=oneshot` unit — whose start timeout
 systemd disables by default, so an active unit suppresses its own next fire.

@@ -256,12 +256,54 @@ select = [
 ignore = [
     "SIM108",  # ternary operator — often less readable
 ]
+extend-select = [
+    "TID251",  # a process or a request started outside the modules that own them
+]
 
 [tool.ruff.lint.isort]
 force-single-line = true
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
+"!src/dotfiles/**" = ["TID251"]                # the ban covers the engine alone
+"src/dotfiles/processes.py" = ["TID251"]
+"src/dotfiles/github_release.py" = ["TID251"]
+"src/dotfiles/bundle_service.py" = ["TID251"]  # secret headers, and a Range download
+"src/dotfiles/timer_reports.py" = ["TID251"]   # stderr apart, and a timed-out child's output
+
+# Every call that starts a child or a request. `os.exec*` stays allowed, because it
+# hands this process to another program and starts none.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"subprocess.run".msg = "start a process through dotfiles.processes.run"
+"subprocess.Popen".msg = "start a process through dotfiles.processes.run"
+"subprocess.call".msg = "start a process through dotfiles.processes.run"
+"subprocess.check_call".msg = "start a process through dotfiles.processes.run"
+"subprocess.check_output".msg = "start a process through dotfiles.processes.run"
+"subprocess.getoutput".msg = "start a process through dotfiles.processes.run"
+"subprocess.getstatusoutput".msg = "start a process through dotfiles.processes.run"
+"os.system".msg = "start a process through dotfiles.processes.run"
+"os.popen".msg = "start a process through dotfiles.processes.run"
+"os.posix_spawn".msg = "start a process through dotfiles.processes.run"
+"os.posix_spawnp".msg = "start a process through dotfiles.processes.run"
+"os.spawnl".msg = "start a process through dotfiles.processes.run"
+"os.spawnle".msg = "start a process through dotfiles.processes.run"
+"os.spawnlp".msg = "start a process through dotfiles.processes.run"
+"os.spawnlpe".msg = "start a process through dotfiles.processes.run"
+"os.spawnv".msg = "start a process through dotfiles.processes.run"
+"os.spawnve".msg = "start a process through dotfiles.processes.run"
+"os.spawnvp".msg = "start a process through dotfiles.processes.run"
+"os.spawnvpe".msg = "start a process through dotfiles.processes.run"
+"httpx2.get".msg = "make a request through dotfiles.github_release"
+"httpx2.head".msg = "make a request through dotfiles.github_release"
+"httpx2.post".msg = "make a request through dotfiles.github_release"
+"httpx2.put".msg = "make a request through dotfiles.github_release"
+"httpx2.patch".msg = "make a request through dotfiles.github_release"
+"httpx2.delete".msg = "make a request through dotfiles.github_release"
+"httpx2.options".msg = "make a request through dotfiles.github_release"
+"httpx2.request".msg = "make a request through dotfiles.github_release"
+"httpx2.stream".msg = "make a request through dotfiles.github_release"
+"httpx2.Client".msg = "make a request through dotfiles.github_release"
+"httpx2.AsyncClient".msg = "make a request through dotfiles.github_release"
 
 [tool.ruff.lint.flake8-import-conventions]
 banned-from = ["datetime", "pyspark.sql.functions", "pyspark.sql.types"]

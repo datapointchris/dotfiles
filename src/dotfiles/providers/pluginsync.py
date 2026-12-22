@@ -31,8 +31,8 @@ import tempfile
 from itertools import chain
 from pathlib import Path
 
-from dotfiles.effects import Output
-from dotfiles.effects import run
+from dotfiles.processes import Output
+from dotfiles.processes import run
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 
@@ -59,7 +59,7 @@ SESSION = 'dotfiles-tpm-install'
 REAP_TIMEOUT = 10.0
 """How long `kill-server` gets before the throwaway is taken by signal instead.
 
-Asking is not installing, so the deadline `effects.run` refuses to a stream is
+Asking is not installing, so the deadline `processes.run` refuses to a stream is
 the right shape here: a server that has not acknowledged in ten seconds is not
 going to.
 """

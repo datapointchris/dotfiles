@@ -35,10 +35,10 @@ from typing import Protocol
 
 from dotfiles import catalog
 from dotfiles import paths
-from dotfiles.effects import Output
-from dotfiles.effects import run
 from dotfiles.plan import DesiredItem
 from dotfiles.plan import Preconditions
+from dotfiles.processes import Output
+from dotfiles.processes import run
 from dotfiles.providers import bin_dir
 from dotfiles.providers import ghrelease
 from dotfiles.providers import gotool

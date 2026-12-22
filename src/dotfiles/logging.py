@@ -248,7 +248,7 @@ def clear_run() -> None:
 def bound(**fields: str) -> Iterator[None]:
     """Stamp every event emitted inside the block, and take the fields back off after.
 
-    The walk is what knows which resource is being examined; `effects` is what
+    The walk is what knows which resource is being examined; `processes` is what
     emits the lines and is deliberately below it, so neither can name the other.
     Contextvars are what carry the answer across that gap without a logger being
     threaded through four call layers — the same mechanism `bind_run` already uses

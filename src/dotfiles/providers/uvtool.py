@@ -42,12 +42,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from dotfiles import catalog
-from dotfiles import effects
 from dotfiles import github_release
+from dotfiles import processes
 from dotfiles import python_index
 from dotfiles import uv_lock
-from dotfiles.effects import Output
 from dotfiles.output import warn
+from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import unreadable_kind
@@ -186,7 +186,7 @@ def locked_at(name: str, repo: str, tag: str | None, scratch: Path, *, member: b
     revision = tag or 'the default branch'
     checkout = scratch / 'checkout'
     branch = ('--branch', tag) if tag else ()
-    cloned = effects.run(('git', 'clone', '--quiet', '--depth', '1', *branch, repo, str(checkout)), output=Output.QUIET)
+    cloned = processes.run(('git', 'clone', '--quiet', '--depth', '1', *branch, repo, str(checkout)), output=Output.QUIET)
     if not cloned.ok:
         raise LockUnreadable(f'could not clone {repo} at {revision} to read its uv.lock: {cloned.transcript.strip()}', Kind.DOWNLOAD_FAILED)
 
@@ -236,7 +236,7 @@ def uv_tool_install(
     """
     sources = ['--index', f'{index[0]}={index[1]}'] if index else []
     command = ['uv', 'tool', 'install', *(['--reinstall'] if again else []), *sources, *held, target]
-    completed = effects.run(command, output=Output.QUIET)
+    completed = processes.run(command, output=Output.QUIET)
     if completed.ok:
         origin = f'the {index[0]} index' if index else target
         return Result(True, f'{name} installed from {origin}{", held to its uv.lock" if held else ""}', kind=Kind.APPLIED)

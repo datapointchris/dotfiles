@@ -35,10 +35,10 @@ from rich.text import Text
 from dotfiles import runs
 from dotfiles.commands import kept
 from dotfiles.commands import limit_option
-from dotfiles.effects import SLOW_SECONDS
 from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.output import error
+from dotfiles.processes import SLOW_SECONDS
 from dotfiles.vocabulary import ExitCode
 
 app = typer.Typer(

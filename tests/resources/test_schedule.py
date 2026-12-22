@@ -23,8 +23,8 @@ from pathlib import Path
 import pytest
 from resolved_profiles import desk
 
-from dotfiles import effects
 from dotfiles import paths
+from dotfiles import processes
 from dotfiles import providers
 from dotfiles import reconcile
 from dotfiles import settings
@@ -301,9 +301,9 @@ def test_turning_it_off_removes_a_timer_that_is_already_installed(linux: Path, f
 
     stopped: list[str] = []
 
-    def spy(unit: str) -> effects.Completed:
+    def spy(unit: str) -> processes.Completed:
         stopped.append(unit)
-        return effects.Completed((), 0, '')
+        return processes.Completed((), 0, '')
 
     monkeypatch.setattr(periodic_job.systemd, 'disable', spy)
     removed = schedule.apply(BOX)
@@ -325,7 +325,7 @@ def test_a_profile_that_declines_removes_a_timer_the_config_turned_on(linux: Pat
     assert leftover.verdict is Verdict.STALE
     assert 'check_schedule is off' in leftover.detail
 
-    monkeypatch.setattr(periodic_job.systemd, 'disable', lambda _unit: effects.Completed((), 0, ''))
+    monkeypatch.setattr(periodic_job.systemd, 'disable', lambda _unit: processes.Completed((), 0, ''))
 
     assert schedule.apply(declines).ok
     assert not (linux / 'dotfiles-check.timer').exists()

@@ -33,8 +33,8 @@ import shutil
 from pathlib import Path
 
 from dotfiles import catalog
-from dotfiles import effects
-from dotfiles.effects import Output
+from dotfiles import processes
+from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import bundle_file
@@ -152,7 +152,7 @@ def install(entry: catalog.WingetPackage, into: Path, *, offline: bool) -> Resul
         return from_bundle(entry, into) or Result(False, f'winget is not on PATH, and {unstaged(entry)}', kind=Kind.NOT_IN_BUNDLE)
 
     home = Path.home()
-    effects.run((winget, 'install', '--accept-package-agreements', '--accept-source-agreements', entry.winget), output=Output.STREAM)
+    processes.run((winget, 'install', '--accept-package-agreements', '--accept-source-agreements', entry.winget), output=Output.STREAM)
 
     if copy_installed(home, into, entry):
         return Result(True, f'winget: {entry.winget}', kind=Kind.APPLIED)

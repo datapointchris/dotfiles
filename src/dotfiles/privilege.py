@@ -45,10 +45,10 @@ import shutil
 from collections.abc import Sequence
 from typing import Protocol
 
-from dotfiles.effects import Completed
-from dotfiles.effects import Output
-from dotfiles.effects import run
 from dotfiles.output import err_console
+from dotfiles.processes import Completed
+from dotfiles.processes import Output
+from dotfiles.processes import run
 
 
 class Authorization(enum.StrEnum):

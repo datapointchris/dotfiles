@@ -28,9 +28,10 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from dotfiles import effects
-from dotfiles.effects import Output
+from dotfiles import downloads
+from dotfiles import processes
 from dotfiles.privilege import Escalates
+from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import syspkg
@@ -78,7 +79,7 @@ def homebrew() -> Result:
 
     with tempfile.TemporaryDirectory(prefix='dotfiles-homebrew-') as scratch:
         script = Path(scratch) / 'install.sh'
-        arrived = effects.fetch(BREW_INSTALLER, script)
+        arrived = downloads.fetch(BREW_INSTALLER, script)
         if not arrived:
             # The first thing that runs on a fresh Mac, so the failure with the least
             # context around it — and the one most likely to be read as "the network
@@ -86,7 +87,7 @@ def homebrew() -> Result:
             return Result(
                 False, f'could not download the Homebrew installer from {BREW_INSTALLER}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED
             )
-        installed = effects.run(['bash', str(script)], env={'NONINTERACTIVE': '1'})
+        installed = processes.run(['bash', str(script)], env={'NONINTERACTIVE': '1'})
 
     if not installed.ok:
         return Result(False, f'the Homebrew installer exited {installed.returncode}', kind=Kind.COMMAND_FAILED)
@@ -119,7 +120,7 @@ def taps(wanted: Sequence[str]) -> Result:
     """
     for tap in wanted:
         for command in (['brew', 'tap', tap], ['brew', 'trust', '--tap', tap]):
-            done = effects.run(command, output=Output.QUIET)
+            done = processes.run(command, output=Output.QUIET)
             if not done.ok:
                 return Result(False, f'{" ".join(command)} exited {done.returncode}', kind=Kind.COMMAND_FAILED)
     return Result(True, '', kind=Kind.APPLIED)
@@ -174,11 +175,11 @@ def yay() -> Result:
     environment = {'GNUPGHOME': str(gnupg_home())}
     with tempfile.TemporaryDirectory(prefix='dotfiles-yay-') as scratch:
         checkout = Path(scratch) / 'yay'
-        cloned = effects.run(['git', 'clone', '--depth', '1', YAY_REPO, str(checkout)])
+        cloned = processes.run(['git', 'clone', '--depth', '1', YAY_REPO, str(checkout)])
         if not cloned.ok:
             return Result(False, f'could not clone {YAY_REPO}: exited {cloned.returncode}', kind=Kind.DOWNLOAD_FAILED)
 
-        built = effects.run(['makepkg', '-si', '--noconfirm'], cwd=checkout, env=environment)
+        built = processes.run(['makepkg', '-si', '--noconfirm'], cwd=checkout, env=environment)
 
     if not built.ok:
         return Result(False, f'makepkg -si exited {built.returncode} building yay', kind=Kind.COMMAND_FAILED)
@@ -207,7 +208,7 @@ def flathub(installer: str, privilege: Escalates) -> Result:
     if not SYSTEM_BUS.exists():
         return Result(False, f'flatpak needs the D-Bus system bus at {SYSTEM_BUS}, and this machine has none', kind=Kind.UNSUPPORTED_HERE)
 
-    added = effects.run(['flatpak', 'remote-add', '--if-not-exists', 'flathub', FLATHUB], output=Output.QUIET)
+    added = processes.run(['flatpak', 'remote-add', '--if-not-exists', 'flathub', FLATHUB], output=Output.QUIET)
     if not added.ok:
         return Result(False, f'could not add the flathub remote: flatpak remote-add exited {added.returncode}', kind=Kind.COMMAND_FAILED)
     return Result(True, '', kind=Kind.APPLIED)

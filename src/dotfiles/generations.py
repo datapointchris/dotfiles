@@ -27,10 +27,10 @@ from typing import Any
 
 from dotfiles import paths
 from dotfiles import settings
-from dotfiles.effects import Output
-from dotfiles.effects import link_through_rename
-from dotfiles.effects import run
-from dotfiles.effects import write_through_rename
+from dotfiles.file_placement import link_through_rename
+from dotfiles.file_placement import write_through_rename
+from dotfiles.processes import Output
+from dotfiles.processes import run
 from dotfiles.profile import Profile
 from dotfiles.profile import overlay_path
 from dotfiles.refusal import Refusal

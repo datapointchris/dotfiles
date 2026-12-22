@@ -29,10 +29,10 @@ import shutil
 from pathlib import Path
 
 from dotfiles import catalog
-from dotfiles import effects
+from dotfiles import processes
 from dotfiles import providers
-from dotfiles.effects import Completed
-from dotfiles.effects import Output
+from dotfiles.processes import Completed
+from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 
@@ -81,7 +81,7 @@ def install(entry: catalog.NpmGlobal, *, offline: bool) -> Result:
     destination.mkdir(parents=True, exist_ok=True)
 
     spec = f'{entry.name}@{entry.version}' if entry.version else entry.name
-    completed = effects.run(
+    completed = processes.run(
         ['npm', 'install', '-g', spec],
         env={'NPM_CONFIG_PREFIX': str(destination)},
         output=Output.QUIET,
@@ -104,7 +104,7 @@ def install_locked(entry: catalog.NpmGlobal, lockfile_dir: Path, *, offline: boo
         shutil.copyfile(lockfile_dir / name, home / name)
 
     argv = ['npm', 'ci', '--ignore-scripts', '--prefix', str(home)]
-    completed = effects.run(argv, output=Output.QUIET)
+    completed = processes.run(argv, output=Output.QUIET)
     if not completed.ok:
         return failed(' '.join(argv), completed, offline=offline)
 

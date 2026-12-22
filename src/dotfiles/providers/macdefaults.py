@@ -31,8 +31,8 @@ from pathlib import Path
 from typing import Any
 
 from dotfiles import catalog
-from dotfiles.effects import Output
-from dotfiles.effects import run
+from dotfiles.processes import Output
+from dotfiles.processes import run
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers.sysconfig import State

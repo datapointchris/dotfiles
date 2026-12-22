@@ -25,8 +25,9 @@ from fake_upstreams import CHECKSUMS
 from fake_upstreams import FakeUpstreams
 from fake_upstreams import sha256
 
+from dotfiles import archives
 from dotfiles import catalog
-from dotfiles import effects
+from dotfiles import downloads
 from dotfiles import github_release
 from dotfiles import providers
 from dotfiles.coordinates import Arch
@@ -198,7 +199,7 @@ def test_a_zip_restores_each_mode_on_the_file_it_wrote_and_writes_nothing_outsid
     landed = {'../escaped': 'escaped', '/absolute': 'absolute', './relative': 'relative', 'a/../../climbed': 'a/climbed'}
     archive.write_bytes(zipped({**dict.fromkeys(landed, 0o100755), 'README.md': 0o644, 'from-windows': 0}))
 
-    assert effects.unpack(archive, into)
+    assert archives.unpack(archive, into)
 
     modes = {str(path.relative_to(into)): path.stat().st_mode & 0o777 for path in into.rglob('*') if path.is_file()}
     assert {name: modes[name] for name in landed.values()} == dict.fromkeys(landed.values(), 0o755)
@@ -488,7 +489,7 @@ def test_a_download_the_asset_api_cannot_give_falls_back_to_the_public_url_and_r
     else:
         destination.mkdir()
 
-    fetched = effects.fetch(URL, destination, repo=REPO, tag=TAG, asset_name='demo')
+    fetched = downloads.fetch(URL, destination, repo=REPO, tag=TAG, asset_name='demo')
 
     assert URL in upstreams.asked
     if reasons is None:

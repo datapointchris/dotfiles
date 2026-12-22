@@ -35,6 +35,7 @@ from pathlib import Path
 
 import httpx2
 
+from dotfiles import processes
 from dotfiles import versions
 
 # Named rather than borrowed. Some hosts answer httpx's default identification
@@ -272,13 +273,10 @@ def github_token() -> str | None:
     `releases.refresh` primes this before it opens its pool, which is what collapses
     it to one.
     """
-    # Imported here because `effects` imports this module at its top.
-    from dotfiles import effects
-
     token = os.environ.get('GITHUB_TOKEN')
     if token:
         return token
-    asked = effects.run(['gh', 'auth', 'token'], output=effects.Output.QUIET)
+    asked = processes.run(['gh', 'auth', 'token'], output=processes.Output.QUIET)
     if asked.ok and asked.stdout.strip():
         return asked.stdout.strip()
     return None
@@ -769,7 +767,7 @@ class Fetched:
     """Whether one download happened, and why it did not.
 
     **Truthy on success, so every existing call site is unchanged.** Eleven
-    providers test the result of `effects.fetch` with `if` or `if not`, and eight
+    providers test the result of `downloads.fetch` with `if` or `if not`, and eight
     test doubles return a bare `True`/`False`. A plain `str` return would have
     inverted every one of them silently — `False` and `''` are both falsy, so a
     double answering `False` would have read as a *successful* fetch. Nothing

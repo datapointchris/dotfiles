@@ -9,7 +9,7 @@ leaving them to be typed by hand afterwards.
 Three rules, in the order they were wanted.
 
 **A probe never blocks.** Every one is bounded by `PROBE_TIMEOUT_SECONDS` and
-goes through `effects.run`, so it lands in the event stream with its own timing
+goes through `processes.run`, so it lands in the event stream with its own timing
 like any other call out of this process. Diagnosis runs when something has
 already gone wrong, which is the worst possible moment to introduce a new way to
 hang.
@@ -35,8 +35,8 @@ import shutil
 from collections.abc import Iterable
 from pathlib import Path
 
-from dotfiles import effects
 from dotfiles import paths
+from dotfiles import processes
 from dotfiles import providers
 from dotfiles.coordinates import PackageManager
 from dotfiles.providers import npm
@@ -96,12 +96,12 @@ def ask(argv: tuple[str, ...], about: str, absent_when: tuple[int, ...] = ()) ->
         # answer would print itself in the middle of a check and arrive here
         # empty. It is the mode for a child whose stdout is the caller's, and a
         # probe's stdout is evidence.
-        answered = effects.run(list(argv), output=effects.Output.QUIET, timeout=PROBE_TIMEOUT_SECONDS)
+        answered = processes.run(list(argv), output=processes.Output.QUIET, timeout=PROBE_TIMEOUT_SECONDS)
     except Exception as broke:  # noqa: BLE001 — a diagnosis must never replace the failure it explains
         return '', f'{about}: {argv[0]} raised {type(broke).__name__}'
-    if answered.returncode == effects.TIMED_OUT:
+    if answered.returncode == processes.TIMED_OUT:
         return '', f'{about}: {argv[0]} did not answer within {PROBE_TIMEOUT_SECONDS:g}s'
-    if answered.returncode == effects.NOT_FOUND:
+    if answered.returncode == processes.NOT_FOUND:
         return '', f'{about}: {argv[0]} could not be executed'
     if answered.returncode in absent_when:
         return '', ''
@@ -368,7 +368,7 @@ def path_in(message: str) -> Path | None:
 def busy(path: Path) -> Diagnosis:
     """ETXTBSY: the kernel refused to write a file that is being executed.
 
-    Worth keeping even though `effects.install` made this impossible for a
+    Worth keeping even though `file_placement.install` made this impossible for a
     release binary, because it is the shape every other writer can still hit and
     the message alone is unreadable — `[Errno 26]` names a condition rather than
     a cause.

@@ -27,9 +27,9 @@ from urllib.parse import urlsplit
 from dotfiles import catalog
 from dotfiles import coordinates
 from dotfiles import diagnose
-from dotfiles import effects
 from dotfiles import machine as machines
 from dotfiles import plan as planning
+from dotfiles import processes
 from dotfiles import resolve
 from dotfiles.coordinates import Target
 from dotfiles.providers import custom
@@ -92,7 +92,7 @@ class Probe:
         reject HEAD, which S3 and some CDNs do. `measure` runs the second only when
         the first fails, so this returns the one that is tried first and
         `fallback_command` returns the other — two commands rather than a shell
-        `||`, because `effects.run` takes argv and the point of going through it is
+        `||`, because `processes.run` takes argv and the point of going through it is
         that every request lands in the event stream individually.
         """
         if self.cloned:
@@ -362,7 +362,7 @@ def registry_probes(plan: planning.Plan) -> tuple[Probe, ...]:
 
 
 def measure(probe: Probe) -> ProbeResult:
-    """Whether this source answered, and which host answered, through `effects`.
+    """Whether this source answered, and which host answered, through `processes`.
 
     The range GET runs only when HEAD fails, so a host that accepts HEAD costs one
     request rather than two — which matters against `api.github.com`, where the
@@ -374,20 +374,20 @@ def measure(probe: Probe) -> ProbeResult:
     that got further do not, and the second is the truer answer.
     """
     environment = {'GIT_TERMINAL_PROMPT': '0'} if probe.cloned else None
-    answered = effects.run(probe.command(), env=environment, output=effects.Output.QUIET)
+    answered = processes.run(probe.command(), env=environment, output=processes.Output.QUIET)
     if answered.ok:
         return ProbeResult(probe, True, landing(probe, answered.stdout))
 
     fallback = probe.fallback_command()
     if fallback is None:
         return ProbeResult(probe, False, landing(probe, answered.stdout), *refusal(probe, answered))
-    retried = effects.run(fallback, output=effects.Output.QUIET)
+    retried = processes.run(fallback, output=processes.Output.QUIET)
     if retried.ok:
         return ProbeResult(probe, True, landing(probe, retried.stdout))
     return ProbeResult(probe, False, landing(probe, retried.stdout or answered.stdout), *refusal(probe, retried))
 
 
-def refusal(probe: Probe, answered: effects.Completed) -> tuple[Refusal, str]:
+def refusal(probe: Probe, answered: processes.Completed) -> tuple[Refusal, str]:
     """Why one probe said no, from what the command exited with and printed.
 
     The transcript's own words win over the exit status, because git has no code for
@@ -450,9 +450,9 @@ def asset_probe(machine: machines.Machine) -> tuple[Probe | None, str]:
 
     repo = releases[0].repo
     latest = f'https://api.github.com/repos/{repo}/releases/latest'
-    answered = effects.run(
+    answered = processes.run(
         ('curl', '-fsSL', '-A', PROBE_AGENT, '--connect-timeout', str(TIMEOUT_SECONDS), latest),
-        output=effects.Output.QUIET,
+        output=processes.Output.QUIET,
     )
     if not answered.ok:
         return None, f'release asset delivery: {repo} did not answer, so no asset URL could be resolved'

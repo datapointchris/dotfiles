@@ -49,12 +49,12 @@ from pathlib import Path
 
 from dotfiles import gitconfig
 from dotfiles import paths
-from dotfiles.effects import Output
-from dotfiles.effects import run
 from dotfiles.output import quoted
 from dotfiles.plan import Plan
 from dotfiles.plan import Stage
 from dotfiles.privilege import Escalates
+from dotfiles.processes import Output
+from dotfiles.processes import run
 from dotfiles.resources import Change
 from dotfiles.resources import Examined
 from dotfiles.resources import Outcome

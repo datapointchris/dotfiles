@@ -28,7 +28,7 @@ def ran(command: str, run_id: str = 'aaaabbbbcccc', **fields: object) -> dict:
     return {
         'argv': command.split(),
         'event': 'ran',
-        'logger': 'effects',
+        'logger': 'processes',
         'run_id': run_id,
         'timestamp': '2026-08-15T19:14:29.550416Z',
         **fields,

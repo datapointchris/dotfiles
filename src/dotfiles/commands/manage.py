@@ -28,14 +28,14 @@ from dotfiles import installed_engine
 from dotfiles import paths
 from dotfiles import python_index
 from dotfiles import versions
-from dotfiles.effects import Completed
-from dotfiles.effects import Output
-from dotfiles.effects import run
 from dotfiles.output import console
 from dotfiles.output import error
 from dotfiles.output import hint
 from dotfiles.output import success
 from dotfiles.output import warn
+from dotfiles.processes import Completed
+from dotfiles.processes import Output
+from dotfiles.processes import run
 from dotfiles.providers import uvtool
 from dotfiles.refusal import Refusal
 from dotfiles.vocabulary import ExitCode

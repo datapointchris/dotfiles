@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import shutil
 
-from dotfiles import effects
-from dotfiles.effects import Completed
-from dotfiles.effects import Output
+from dotfiles import processes
+from dotfiles.processes import Completed
+from dotfiles.processes import Output
 
 __all__ = ['active', 'available', 'disable', 'enable', 'enabled', 'restart']
 
@@ -32,12 +32,12 @@ def available() -> bool:
 
 def enabled(unit: str) -> bool:
     """Whether the user manager starts this unit without being asked."""
-    return effects.run(['systemctl', '--user', 'is-enabled', unit], output=Output.QUIET).ok
+    return processes.run(['systemctl', '--user', 'is-enabled', unit], output=Output.QUIET).ok
 
 
 def active(unit: str) -> bool:
     """Whether the unit is running now."""
-    return effects.run(['systemctl', '--user', 'is-active', unit], output=Output.QUIET).ok
+    return processes.run(['systemctl', '--user', 'is-active', unit], output=Output.QUIET).ok
 
 
 def enable(unit: str) -> Completed:
@@ -56,13 +56,13 @@ def enable(unit: str) -> Completed:
     Whoever changes this policy has to change it in both places. Neither reads the
     other, and they are apart because the reporting is, not by oversight.
     """
-    effects.run(['systemctl', '--user', 'daemon-reload'], output=Output.QUIET)
-    return effects.run(['systemctl', '--user', 'enable', '--now', unit], output=Output.QUIET)
+    processes.run(['systemctl', '--user', 'daemon-reload'], output=Output.QUIET)
+    return processes.run(['systemctl', '--user', 'enable', '--now', unit], output=Output.QUIET)
 
 
 def restart(unit: str) -> Completed:
     """Restart the unit, so a replaced binary or a rewritten unit runs at once."""
-    return effects.run(['systemctl', '--user', 'restart', unit], output=Output.QUIET)
+    return processes.run(['systemctl', '--user', 'restart', unit], output=Output.QUIET)
 
 
 def disable(unit: str) -> Completed:
@@ -73,4 +73,4 @@ def disable(unit: str) -> Completed:
     its own unit file and keeps the ports and the state directory its replacement is
     about to be pointed at.
     """
-    return effects.run(['systemctl', '--user', 'disable', '--now', unit], output=Output.QUIET)
+    return processes.run(['systemctl', '--user', 'disable', '--now', unit], output=Output.QUIET)

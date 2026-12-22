@@ -38,7 +38,7 @@ from dotfiles import installed_engine
 from dotfiles import paths
 from dotfiles import python_index
 from dotfiles.commands import manage
-from dotfiles.effects import Completed
+from dotfiles.processes import Completed
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import uvtool

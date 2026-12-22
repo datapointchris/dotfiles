@@ -8,7 +8,7 @@ installs from. Each is measured through a real seam: a record written by
 sandbox `PATH`.
 
 **`network check` shells out, so the httpx guard is not what holds it.** Its
-probes are `curl` and `git ls-remote` through `effects.run`, and `git` is not among
+probes are `curl` and `git ls-remote` through `processes.run`, and `git` is not among
 the binaries the sandbox shadows by default — an unshadowed run reaches
 github.com over a socket the autouse guard never sees. Every test here that runs it
 shadows both, and `test_a_network_check_asks_only_the_shadowed_binaries` records
@@ -1035,7 +1035,7 @@ def test_a_network_check_records_nothing_about_the_machine(sandbox: Sandbox, cli
 
 def test_a_network_check_asks_only_the_shadowed_binaries(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """The autouse guard sits at httpx, and `network.measure` never goes near it —
-    every probe is `curl` or `git ls-remote` through `effects.run`, which is a
+    every probe is `curl` or `git ls-remote` through `processes.run`, which is a
     subprocess and a socket the guard cannot see.
 
     Recording the argv is what proves the shadows answered rather than the real

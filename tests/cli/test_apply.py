@@ -171,7 +171,7 @@ def test_the_epilogue_follows_a_walk_that_reached_the_symlinks(selection: engine
 @pytest.mark.usefixtures('box', 'fake_resource')
 def test_no_part_of_a_run_hands_work_to_a_shell(fake_bin: Path, tmp_path: Path) -> None:
     """Every shell on PATH logs its name here, so a new caller of
-    `effects.run(['bash', ...])` is seen wherever it sits. A Wayland desk, because
+    `processes.run(['bash', ...])` is seen wherever it sits. A Wayland desk, because
     the display stack is what the epilogue's one gate asks about."""
     started = tmp_path / 'started'
     for name in ('bash', 'sh', 'zsh', 'dash', 'curl', 'hyprctl'):
