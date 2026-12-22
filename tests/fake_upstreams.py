@@ -51,6 +51,9 @@ class FakeUpstreams:
     down: set[str] = dc.field(default_factory=set)
     """Hosts that refuse a connection."""
 
+    failing: set[str] = dc.field(default_factory=set)
+    """Hosts that answer every request with a 502."""
+
     asked: list[str] = dc.field(default_factory=list)
     """Every URL a run requested, in order, redirects included."""
 
@@ -136,6 +139,8 @@ class FakeUpstreams:
         if self.flaky.get(url, 0):
             self.flaky[url] -= 1
             raise httpx2.ConnectError(f'the connection to {url} was reset', request=request)
+        if request.url.host in self.failing:
+            return refusal(502, 'Bad Gateway')
         if self.rate_limit_spent and request.url.host == API:
             return refusal(403, 'API rate limit exceeded', {'x-ratelimit-remaining': '0'})
         if url in self.plain:
@@ -192,7 +197,11 @@ def sha256(body: bytes) -> str:
 
 
 def newest_string_first(tags: Iterable[str]) -> list[str]:
-    """GitHub's order for a listing, which ranks tags as strings, so `v0.9.1` comes ahead of `v0.10.0`."""
+    """An order that is not newest first, so `v0.9.1` comes ahead of `v0.10.0`.
+
+    Not GitHub's rule. GitHub's own listing of one repo has held that inversion, so a
+    caller that takes the first match has to fail here.
+    """
     return sorted(tags, reverse=True)
 
 

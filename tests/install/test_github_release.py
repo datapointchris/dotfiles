@@ -96,11 +96,11 @@ def test_two_runs_stage_the_checksums_file_at_different_paths_and_leave_neither(
 
 
 def test_the_newest_version_is_the_highest_release_one_component_can_install(upstreams: FakeUpstreams) -> None:
-    """Four declared releases are CLIs in a repo that also releases an API and a web
-    app, and `releases/latest` there names whichever component shipped last.
+    """A repo can release several components, and `releases/latest` there names whichever
+    shipped last, so `tag_prefix` picks one.
 
     The listing also carries what that endpoint leaves out: drafts and pre-releases.
-    GitHub orders it by string, so `cli/v0.9.1` arrives ahead of `cli/v0.10.0`.
+    Its order is not reliably newest first, so `cli/v0.9.1` can arrive ahead of `cli/v0.10.0`.
     """
     for tag in ('cli/v0.9.1', 'cli/v0.10.0', 'api/v2.0.0'):
         upstreams.publish_release(REPO, tag)
@@ -171,8 +171,9 @@ def test_a_listing_that_could_not_be_read_is_never_a_repo_that_published_nothing
     assert github_release.latest_tag(REPO) is None
 
 
-def test_a_spent_rate_limit_names_the_credential_that_lifts_it(upstreams: FakeUpstreams) -> None:
-    """A machine with no token has 60 calls an hour, which one full run outspends.
+def test_a_spent_rate_limit_is_answered_by_whether_the_box_is_logged_in(upstreams: FakeUpstreams, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One full run can spend the anonymous limit, and logging in lifts it. A box that
+    is logged in already can only wait, so the two are told different things.
 
     `releases/latest` says a repo published nothing with a 404, so its 403 is not that.
     """
@@ -180,7 +181,13 @@ def test_a_spent_rate_limit_names_the_credential_that_lifts_it(upstreams: FakeUp
 
     with pytest.raises(github_release.Unreadable):
         github_release.latest_version(REPO)
-    assert 'GITHUB_TOKEN' in github_release.newest_version(REPO).failure
+    logged_out = github_release.newest_version(REPO).failure
+    monkeypatch.setenv('GITHUB_TOKEN', 'ghp_synthetic')
+    github_release.github_token.cache_clear()
+    logged_in = github_release.newest_version(REPO).failure
+
+    assert logged_out and logged_in
+    assert logged_out != logged_in
 
 
 @pytest.mark.parametrize(
@@ -213,7 +220,7 @@ def test_a_version_read_again_is_unchanged_until_it_cannot_be_reached(
     assert 'if-none-match' not in upstreams.requests[0].headers
     assert again == Newest(etag=first.etag, unchanged=True)
     assert (unreachable.version, unreachable.unchanged) == (None, False)
-    assert f'{host} could not be reached' in unreachable.failure
+    assert host in unreachable.failure
 
 
 def test_a_page_that_mentions_a_version_is_not_a_version_file(upstreams: FakeUpstreams) -> None:
@@ -235,6 +242,8 @@ def test_a_file_is_present_absent_or_unknown_at_a_ref(upstreams: FakeUpstreams) 
     assert github_release.carries(REPO, 'cli/v0.9.0', 'uv.lock') is False
     assert {request.method for request in upstreams.requests} == {'HEAD'}
     upstreams.rate_limit_spent = True
+    assert github_release.carries(REPO, 'cli/v1.0.0', 'uv.lock') is None
+    upstreams.failing.add('api.github.com')
     assert github_release.carries(REPO, 'cli/v1.0.0', 'uv.lock') is None
     upstreams.down.add('api.github.com')
     assert github_release.carries(REPO, 'cli/v1.0.0', 'uv.lock') is None

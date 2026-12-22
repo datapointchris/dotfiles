@@ -69,7 +69,10 @@ def released(upstreams: FakeUpstreams, tmp_path: Path, monkeypatch: pytest.Monke
     upstreams.publish_release(REPO, 'omitted', **asset, **elsewhere)
     upstreams.publish_release(REPO, 'omitted-without-digest', digests=False, **asset, **elsewhere)
     upstreams.publish_release(REPO, 'nothing-to-check', checksums=False, digests=False, **asset)
+    upstreams.publish_release(REPO, 'checksums-refused', **asset)
+    upstreams.flaky[f'https://github.com/{REPO}/releases/download/checksums-refused/checksums.txt'] = 1
     upstreams.serve(f'https://api.github.com/repos/{REPO}/releases/tags/captive-portal', b'<html>Sign in</html>')
+    upstreams.flaky[f'https://api.github.com/repos/{REPO}/releases/tags/no-route'] = 1
     upstreams.serve(HASHICORP, f'{DIGEST}  {ASSET}\n'.encode())
 
     monkeypatch.chdir(tmp_path)
@@ -91,8 +94,13 @@ def released(upstreams: FakeUpstreams, tmp_path: Path, monkeypatch: pytest.Monke
         ([REPO, 'nothing-to-check'], Verification.UNPUBLISHED, True),
         # Something is published, so this tool is one upstream fix from verifiable.
         ([REPO, 'omitted-without-digest'], Verification.UNLISTED, True),
-        # A fact about the attempt. UNPUBLISHED is one a declaration can accept.
+        # An online install that GitHub refuses, or that has no route to it, learned nothing.
+        # UNPUBLISHED is a fact that a declaration can accept, so it would install unverified.
         ([REPO, 'captive-portal'], Verification.UNREADABLE, True),
+        ([REPO, 'never-released'], Verification.UNREADABLE, True),
+        ([REPO, 'no-route'], Verification.UNREADABLE, True),
+        # The release lists a checksums file that never arrived, so nothing was compared.
+        ([REPO, 'checksums-refused'], Verification.FAILED, True),
         ([REPO], Verification.UNPUBLISHED, True),
         (['--bundle-checksums', 'bundled.txt'], Verification.VERIFIED, True),
         (['--bundle-checksums', 'stale.txt'], Verification.FAILED, False),
@@ -112,7 +120,7 @@ def test_verify_exits_with_what_it_established_and_prints_nothing(
     assert (code, Path(ASSET).exists()) == (outcome, kept)
     assert capsys.readouterr().out == '', 'the status is the whole answer, so a shell can `case` on it'
     api_calls = [request for request in upstreams.requests if request.url.host == 'api.github.com']
-    assert len(api_calls) <= 1, 'a logged-out box has 60 of these an hour, so downloading the checksums file spends none'
+    assert len(api_calls) <= 1, 'GitHub limits these for a logged-out box, so downloading the checksums file spends none'
 
 
 @pytest.mark.parametrize(

@@ -8,11 +8,10 @@ the offline path had no executed statement at all, and neither did `add_uv`,
 a file named after the feature, four tests on a pure helper beside it, and the
 orchestrator untouched.
 
-**One seam, and it is the network.** `FakeUpstreams` answers where the socket
-would be, for GitHub's release API, the asset CDN, crates.io, and nothing else.
-`catalog.load`, `resolve.resolve`, `machines.load`, `tarfile`, `Bundle` and every
-`add_*` adder are the real ones, which is what makes a row in the manifest
-evidence that the real adder wrote it.
+**One seam, and it is the network.** `FakeUpstreams` answers every request where
+the socket would be. `catalog.load`, `resolve.resolve`, `machines.load`, `tarfile`,
+`Bundle` and every `add_*` adder are the real ones, which is what makes a row in the
+manifest evidence that the real adder wrote it.
 
 **The declaration is synthetic.** A test that read `install/packages.yml` would
 be a description of today's package list, failing on the next unrelated
