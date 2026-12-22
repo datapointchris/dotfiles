@@ -94,9 +94,9 @@ def test_every_flag_that_narrowed_or_authorized_the_run_is_in_its_record(sandbox
     assert sandbox.latest_record['flags'] == {
         'selection': 'packages',
         'entry': ['ruff'],
+        'offline': False,
         'force': True,
         'reinstall': False,
-        'discard_drift': False,
     }
 
 

@@ -347,13 +347,13 @@ def apply_resource(
     source: str | None = None,
     owner: str | None = None,
     entries: frozenset[str] = frozenset(),
-    force: bool = False,
-    reinstall: bool = False,
-    discard_drift: bool = False,
-    generation: int | None = None,
     as_json: bool = False,
+    **flags: Any,
 ) -> None:
     """Converge this resource, or just what `--source` names and what that needs.
+
+    `flags` holds the command's own `Leaf.flags`. The run gets them and its record keeps
+    them from this one mapping, so neither can miss a flag that the command takes.
 
     The same call `dotfiles apply` makes, narrowed by addresses rather than by a
     resource sub-app of its own — and by the same `selected` the read verbs use,
@@ -367,7 +367,7 @@ def apply_resource(
     hand-maintained `owner_aware` column; the column and the script are gone and
     the flag is the survivor.
     """
-    if force and resource == 'symlinks':
+    if resource == 'symlinks' and flags.get('force'):
         refuse_force_where_copying(profile)
     addresses = selected(resource, source, entries)
 
@@ -378,26 +378,21 @@ def apply_resource(
             offline=offline,
             owner=owner,
             entries=entries,
-            force=force,
-            reinstall=reinstall,
-            discard_drift=discard_drift,
-            generation=generation,
             as_json=as_json,
             request_bundle=bundle_requests.requester(offline=offline, forced=False),
-            # The same three the composite records, for the same reason: a row is
-            # read back against what the run covered and why it was actionable.
-            # `selection` is this door's `skip`, spelled as the addresses the noun
-            # and its `--source` resolved to. `force` joins them because it is the
-            # one flag here that decides something was *removed* — without it a
-            # forced run's row is byte-identical to an ordinary install.
+            # A row is read back against what the run covered and why it was
+            # actionable, as the composite's is. `selection` is this door's `skip`,
+            # spelled as the addresses the noun and its `--source` resolved to.
+            # `force` decides that something was *removed*, so without it a forced
+            # run's row is byte-identical to an ordinary install. A flag left at None
+            # was not given, and its missing key says so.
             flags={
                 'selection': ', '.join(addresses),
                 'entry': sorted(entries),
-                'force': force,
-                'reinstall': reinstall,
-                'discard_drift': discard_drift,
-                **({'generation': generation} if generation is not None else {}),
+                'offline': offline,
+                **{name: value for name, value in flags.items() if value is not None},
             },
+            **flags,
         )
     )
 
@@ -529,12 +524,12 @@ class Leaf:
     examples: tuple[str, ...]
     """One command and what it does in each, short enough for one line of the panel.
 
-    Typer 0.24 renders the blank line between two as a line break. So one that overruns
-    wraps into the next example and stops being copyable.
+    Typer renders the blank line between two as a line break. So one that overruns wraps
+    into the next example and stops being copyable.
     """
 
     flags: tuple[inspect.Parameter, ...] = ()
-    """The options `apply` alone takes here. Each is named for the `apply_resource` argument it fills."""
+    """The options `apply` alone takes here. Each is named for the `reconcile.apply_machine` argument it fills."""
 
 
 LEAVES: dict[tuple[str, str], Leaf] = {
@@ -897,8 +892,13 @@ def register(resource: RegisteredResource, verb: str, leaf: Leaf) -> None:
     """Add one command to its resource's group.
 
     Typer reads a command's options off its signature, so this gives the command one made
-    of the options its row and its leaf name.
+    of the options its row and its leaf name. mypy cannot follow a leaf's flag through
+    that signature, so a name that the run does not take raises here, at import.
     """
+    reached = reconcile.apply_machine if verb == 'apply' else survey
+    unknown = sorted({flag.name for flag in leaf.flags} - inspect.signature(reached).parameters.keys())
+    if unknown:
+        raise TypeError(f'`{resource.address} {verb}` has flags that `{reached.__name__}` does not take: {", ".join(unknown)}')
 
     def command(**given: Any) -> None:
         converge_or_survey(resource, verb, **given)
@@ -909,7 +909,7 @@ def register(resource: RegisteredResource, verb: str, leaf: Leaf) -> None:
 
 
 # Ahead of every command below, because a group lists its commands in the order they
-# were registered and these three open each one.
+# were registered and the reconcile verbs come first.
 for registered in REGISTERED:
     for reconciling in verbs_of(registered):
         register(registered, reconciling, LEAVES[registered.address, reconciling])
