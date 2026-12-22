@@ -466,16 +466,6 @@ class Batched[SessionT](Protocol):
         ...
 
 
-GITHUB_AUTH_ADVICE = 'log in with `gh auth login`, or export GITHUB_TOKEN, then re-run'
-"""What to do about a missing GitHub credential, said in one place.
-
-Two resources report it and they must not word it differently: `packages` names
-it as the reason a private-repo tool cannot be installed, and `auth` names it as
-the login itself being absent. A reader seeing both rows in one `check` is
-reading one problem, so one sentence.
-"""
-
-
 def repair_for(item: DesiredItem, verdict: Verdict, met: Preconditions, blocked_by: Blocker | None = None) -> Repair:
     """Whether `apply` could do anything about this one.
 
@@ -505,20 +495,16 @@ def repair_for(item: DesiredItem, verdict: Verdict, met: Preconditions, blocked_
 def advice_for(item: DesiredItem, repair: Repair, blocked_by: Blocker | None = None) -> str:
     """The next step for a `repair_for` verdict of `BY_HAND`, or '' otherwise.
 
-    **Every member of `Precondition` but `NONE` has to answer here.** One this does
-    not name builds a `Change` whose constructor refuses it, which is what stops
-    this and `repair_for` drifting apart silently.
+    An unmet precondition answers with the advice its member carries. A `Change`
+    that is `BY_HAND` with no advice is refused by its constructor, so a member
+    declared with an empty one fails at the first item it stops.
     """
     if repair is not Repair.BY_HAND:
         return ''
     if blocked_by is not None:
         by_hand = f'{blocked_by.package} is installed and conflicts with this; remove it first: {blocked_by.removal}'
         return f'{by_hand} — or let apply do it: {blocked_by.under_force}' if blocked_by.under_force else by_hand
-    if item.precondition is Precondition.GITHUB_AUTH:
-        return GITHUB_AUTH_ADVICE
-    if item.precondition is Precondition.AMD_GPU:
-        return 'this machine has no AMD GPU; there is nothing to install it for here'
-    return ''
+    return item.precondition.advice
 
 
 def privileged(changes: Sequence[Change]) -> tuple[Change, ...]:

@@ -105,26 +105,14 @@ def test_advice_for_a_repair_that_is_not_by_hand_is_empty() -> None:
     assert advice_for(item(), Repair.NONE) == ''
 
 
-def test_advice_for_an_unmet_github_login_names_the_command() -> None:
-    advice = advice_for(item(Precondition.GITHUB_AUTH), Repair.BY_HAND)
-    assert 'gh auth login' in advice
-
-
-def test_advice_for_a_missing_amd_gpu_says_theres_nothing_to_do() -> None:
-    advice = advice_for(item(Precondition.AMD_GPU), Repair.BY_HAND)
-    assert 'AMD GPU' in advice
-
-
-def test_repair_for_and_advice_for_agree_on_every_precondition() -> None:
-    """`repair_for` deciding `BY_HAND` and `advice_for` having nothing to say
-    about it is exactly the gap the `Change` constructor now refuses to let
-    through — proven here for every declared `Precondition`, not only the two
-    presently in use, so a new member added to one and not the other fails at
-    the first `Change` it reaches rather than shipping silent."""
-    met = Preconditions(github_auth=False, amd_gpu=False)
+def test_an_unmet_precondition_is_left_to_a_person_with_the_advice_it_carries() -> None:
+    """Every declared `Precondition`, because the `Change` constructor refuses a
+    `BY_HAND` row with no advice. A member with an empty one would raise on the
+    first machine that does not meet it."""
     for precondition in Precondition:
         if precondition is Precondition.NONE:
             continue
-        repair = repair_for(item(precondition), Verdict.MISSING, met)
+        repair = repair_for(item(precondition), Verdict.MISSING, Preconditions())
         assert repair is Repair.BY_HAND
-        assert advice_for(item(precondition), repair) != ''
+        assert precondition.advice
+        assert advice_for(item(precondition), repair) == precondition.advice

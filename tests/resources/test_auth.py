@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from dotfiles.plan import Precondition
 from dotfiles.plan import Preconditions
 from dotfiles.privilege import Privilege
 from dotfiles.resources import OutcomeStatus
@@ -102,7 +103,7 @@ def test_every_subprocess_a_probe_runs_is_a_local_one(xdg: Path, fake_bin: Path)
         # the fixture wrote and so differs per run.
         executable(fake_bin, tool, f'#!/bin/sh\necho "{tool} $@" >> {log}\nexit 0\n')
     session = build(xdg, *auth.PROBES)
-    session.__dict__['preconditions'] = Preconditions(github_auth=True)
+    session.__dict__['preconditions'] = Preconditions(frozenset({Precondition.GITHUB_AUTH}))
 
     auth.RESOURCE.observe(session, session.plan)
 
@@ -280,7 +281,7 @@ def test_the_gh_probe_runs_no_subprocess_of_its_own(xdg: Path, fake_bin: Path) -
     log = xdg / 'gh-calls'
     executable(fake_bin, 'gh', f'#!/bin/sh\necho "$@" >> {log}\nexit 0\n')
     session = build(xdg, 'gh')
-    session.__dict__['preconditions'] = Preconditions(github_auth=True)
+    session.__dict__['preconditions'] = Preconditions(frozenset({Precondition.GITHUB_AUTH}))
 
     assert changes(session) == ()
     assert not log.exists()
@@ -292,12 +293,12 @@ def test_a_gh_with_no_credential_is_reported_with_the_shared_advice(xdg: Path, f
     one `check` must not be reading two different fixes."""
     executable(fake_bin, 'gh')
     session = build(xdg, 'gh')
-    session.__dict__['preconditions'] = Preconditions(github_auth=False)
+    session.__dict__['preconditions'] = Preconditions()
 
     (found,) = changes(session)
 
     assert found.verdict is Verdict.MISSING
-    assert found.advice == auth.GITHUB_AUTH_ADVICE
+    assert found.advice == Precondition.GITHUB_AUTH.advice
 
 
 def test_a_github_token_answers_for_a_machine_with_no_gh_binary(xdg: Path, fake_bin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -306,7 +307,7 @@ def test_a_github_token_answers_for_a_machine_with_no_gh_binary(xdg: Path, fake_
     credential, which is the thing being asked about."""
     monkeypatch.setenv('GITHUB_TOKEN', 'ghp_stub')
     session = build(xdg, 'gh')
-    session.__dict__['preconditions'] = Preconditions(github_auth=True)
+    session.__dict__['preconditions'] = Preconditions(frozenset({Precondition.GITHUB_AUTH}))
 
     assert changes(session) == ()
 

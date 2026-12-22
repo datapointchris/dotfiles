@@ -37,7 +37,7 @@ from dotfiles.resources import Verdict
 from dotfiles.resources import advice_for
 from dotfiles.resources import repair_for
 
-MET = Preconditions(github_auth=True, amd_gpu=True)
+MET = Preconditions(frozenset(Precondition))
 
 
 def item(*, supersedes: tuple[str, ...] = ()) -> DesiredItem:

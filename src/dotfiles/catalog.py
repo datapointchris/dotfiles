@@ -352,10 +352,9 @@ class Entry:
 
     On the base rather than on the two sections that use it today, for the reason
     `reports_version` is: it is a property of the artifact, and any section can
-    name a private repo. Declared here, `precondition_of` reads it as a plain
-    attribute that raises on a rename instead of a `getattr` default standing in
-    for "this subclass has no such field" — whose quiet answer is
-    `Precondition.NONE`, the absence of the gate.
+    name a private repo. Named for `Precondition.GITHUB_AUTH`, which is how
+    `precondition_of` finds it, and declared here so that a rename raises there
+    instead of answering `Precondition.NONE`, the absence of the gate.
     """
 
     config: tuple[str, ...] = ()

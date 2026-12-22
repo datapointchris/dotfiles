@@ -50,6 +50,7 @@ from pathlib import Path
 from dotfiles import evidence
 from dotfiles import paths
 from dotfiles.plan import Plan
+from dotfiles.plan import Precondition
 from dotfiles.plan import Stage
 from dotfiles.privilege import Escalates
 from dotfiles.processes import NOT_FOUND
@@ -57,7 +58,6 @@ from dotfiles.processes import TIMED_OUT
 from dotfiles.processes import Completed
 from dotfiles.processes import Output
 from dotfiles.processes import run
-from dotfiles.resources import GITHUB_AUTH_ADVICE
 from dotfiles.resources import Change
 from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
@@ -263,9 +263,9 @@ def github(session: Session) -> Credential:
     """
     if not shutil.which('gh') and not os.environ.get('GITHUB_TOKEN'):
         return uninstalled('gh')
-    if session.preconditions.github_auth:
+    if session.preconditions.holds(Precondition.GITHUB_AUTH):
         return Credential(Verdict.MATCHED, 'a credential is present')
-    return Credential(Verdict.MISSING, 'no GITHUB_TOKEN, and `gh auth token` has nothing', advice=GITHUB_AUTH_ADVICE)
+    return Credential(Verdict.MISSING, 'no GITHUB_TOKEN, and `gh auth token` has nothing', advice=Precondition.GITHUB_AUTH.advice)
 
 
 def keychain_cli(tool: str, login: str = '') -> Probe:

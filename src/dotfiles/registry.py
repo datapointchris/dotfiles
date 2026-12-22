@@ -1759,15 +1759,14 @@ def precondition_of(entry: catalogs.Entry) -> planning.Precondition:
     set and `Preconditions.holds` takes it — both are two-line changes, and
     guessing at the shape now would be one more thing to unpick.
 
-    Plain attribute access, not `getattr(..., False)`. Both fields are on `Entry`,
-    so a rename raises here instead of quietly answering NONE — and NONE is the
-    absence of the gate, which for `requires_amd_gpu` is the 12 GiB it exists to
-    stop.
+    The field is named for the member, and read by a `getattr` with no default. So
+    a renamed field, or a member with no field on `Entry`, raises here instead of
+    quietly answering NONE — and NONE is the absence of the gate, which for
+    `requires_amd_gpu` is the 12 GiB it exists to stop.
     """
-    if entry.requires_github_auth:
-        return planning.Precondition.GITHUB_AUTH
-    if entry.requires_amd_gpu:
-        return planning.Precondition.AMD_GPU
+    for precondition in planning.Precondition:
+        if precondition is not planning.Precondition.NONE and getattr(entry, f'requires_{precondition}'):
+            return precondition
     return planning.Precondition.NONE
 
 

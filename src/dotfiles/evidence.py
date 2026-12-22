@@ -32,10 +32,12 @@ import urllib.parse
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
+from typing import assert_never
 
 from dotfiles import catalog
 from dotfiles import paths
 from dotfiles.plan import DesiredItem
+from dotfiles.plan import Precondition
 from dotfiles.plan import Preconditions
 from dotfiles.processes import Output
 from dotfiles.processes import run
@@ -869,11 +871,27 @@ def have_amd_gpu() -> bool:
     return AMD_KFD.exists()
 
 
+def met(precondition: Precondition) -> bool:
+    """Whether this machine meets one precondition now, asked live.
+
+    Every member is named, so mypy refuses a member with no probe.
+    """
+    match precondition:
+        case Precondition.NONE:
+            return True
+        case Precondition.GITHUB_AUTH:
+            return have_github_credentials()
+        case Precondition.AMD_GPU:
+            return have_amd_gpu()
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
 def measured_preconditions() -> Preconditions:
     """Every precondition, answered once for the whole observation.
 
-    Both probes here rather than one per resource, because a machine's credentials
-    and its GPU do not vary between two entries asking about them — and because
-    the `gh` call is the expensive one and was already being made per resource.
+    Measured here rather than once per resource, because a machine's credentials
+    and its GPU do not vary between two entries asking about them, and the `gh`
+    call is a subprocess.
     """
-    return Preconditions(github_auth=have_github_credentials(), amd_gpu=have_amd_gpu())
+    return Preconditions(frozenset(precondition for precondition in Precondition if met(precondition)))

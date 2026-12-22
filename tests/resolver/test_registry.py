@@ -470,13 +470,9 @@ def test_only_the_managers_that_answered_are_reported_as_asked(monkeypatch: pyte
 
 
 def test_a_precondition_is_readable_on_an_entry_from_any_section() -> None:
-    """The fields are on `Entry`, so `precondition_of` is a plain attribute access.
-
-    Asserted through sections that did *not* declare them before the move — a
-    cargo package and a shell plugin — because that is what the move buys: the
-    read no longer has to default for "this subclass has no such field", and a
-    default there answers `NONE`, which is the absence of the gate.
-    """
+    """The fields are on `Entry`, so `precondition_of` needs no default for a
+    section without them. A default there answers `NONE`, which is the absence of
+    the gate."""
     private = catalog.CargoPackage.from_mapping({'name': 'somecrate', 'requires_github_auth': True})
     accelerated = catalog.ShellPlugin.from_mapping({'name': 'someplugin', 'repo': 'x/y', 'requires_amd_gpu': True})
 

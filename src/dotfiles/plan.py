@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import dataclasses as dc
 import enum
-from typing import assert_never
+from typing import Self
 
 from dotfiles import catalog
 from dotfiles import coordinates as axes
@@ -137,12 +137,34 @@ class Precondition(enum.StrEnum):
     plan outright. Credentials are the difference: a `gh` login is something a
     machine can lose, so the item stays in the plan and the run says why it was
     skipped — where a Mac simply never plans win32yank at all.
+
+    Each member is declared here once. `registry.precondition_of` finds the entry
+    field that asks for it by name, `requires_` and then the member's value, and
+    `evidence.met` measures it.
     """
 
-    NONE = ''
-    GITHUB_AUTH = 'github_auth'
+    advice: str
+    """The next step for a person on a machine that does not meet it."""
 
-    AMD_GPU = 'amd_gpu'
+    def __new__(cls, value: str, advice: str = '') -> Self:
+        # The default is for `Precondition('amd_gpu')`, a lookup by value that a type
+        # checker reads as this call.
+        member = str.__new__(cls, value)
+        member._value_ = value
+        member.advice = advice
+        return member
+
+    NONE = ''
+
+    GITHUB_AUTH = 'github_auth', 'log in with `gh auth login`, or export GITHUB_TOKEN, then re-run'
+    """Two resources report it and they must not word the advice differently.
+
+    `packages` names it as the reason a private-repo tool cannot be installed, and
+    `auth` names it as the login itself being absent. A reader seeing both rows in
+    one `check` is reading one problem, so one sentence.
+    """
+
+    AMD_GPU = 'amd_gpu', 'this machine has no AMD GPU; there is nothing to install it for here'
     """A ROCm build, which is 12 GiB of runtime for a device that may not be there.
 
     A precondition rather than a coordinate, and the distinction was argued rather
@@ -165,34 +187,22 @@ class Precondition(enum.StrEnum):
 class Preconditions:
     """Which of them this machine currently meets, measured once per observation.
 
-    A record rather than a probe per item: both are questions about the machine
-    and neither varies between two entries asking it, so one answer is carried to
+    A record rather than a probe per item: each is a question about the machine
+    and none varies between two entries asking it, so one answer is carried to
     every row that names it. `evidence.measured_preconditions` is what fills it,
     and the default is the pessimistic reading — a caller that measured nothing
     has not thereby satisfied anything.
     """
 
-    github_auth: bool = False
-    amd_gpu: bool = False
+    held: frozenset[Precondition] = frozenset()
 
     def holds(self, precondition: Precondition) -> bool:
-        """Every member named, so mypy refuses a member added with no branch.
+        """Whether an item naming this one may install, which `NONE` always may.
 
-        `NONE` answers True by being written down rather than by falling off the
-        end. A dispatch that absorbed a new member would answer "satisfied", and a
-        declared precondition would quietly stop gating the install it was
-        declared to gate. `Precondition('...')` raises, so no value outside the
-        enum reaches the last case.
+        A member nobody measured is unmet, so it gates the install it was declared
+        to gate.
         """
-        match precondition:
-            case Precondition.NONE:
-                return True
-            case Precondition.GITHUB_AUTH:
-                return self.github_auth
-            case Precondition.AMD_GPU:
-                return self.amd_gpu
-            case _ as unreachable:
-                assert_never(unreachable)
+        return precondition is Precondition.NONE or precondition in self.held
 
 
 @dc.dataclass(frozen=True, slots=True)
