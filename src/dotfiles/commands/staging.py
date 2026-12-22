@@ -564,11 +564,10 @@ def prune(
     **The newest full bundle per machine is pinned, whatever the limit.** A sparse
     bundle carries only a difference and falls through to the full one beneath it
     for everything else, so sweeping that base makes every tool the sparse bundle
-    deliberately omitted unrecoverable — on the box that cannot fetch another. A
-    name sorts as its stamp does and the base is always the oldest, so it was
-    always the first thing taken; at the default limit that lands after five
-    sparse builds rather than only at `--keep 1`. A newer full build unpins the
-    older, which bounds the stack at the limit plus one.
+    deliberately omitted unrecoverable — on the box that cannot fetch another. The
+    base is always the oldest, so without the pin a sweep at the default limit
+    takes it after five sparse builds. A newer full build unpins the older, which
+    bounds the stack at the limit plus one.
 
     **The limit counts per machine, not across the cache.** `bundle create` writes
     a bundle built for another box beside this one's, so a sweep that counted them

@@ -213,12 +213,10 @@ def plan(
     write accepts and the read cannot express is not a narrower preview but no
     preview at all.
 
-    **`--offline` is the same argument, arrived at the hard way.** It was ruled
-    write-only on the grounds that it describes *how* to write, and that reading was
-    wrong: under this flag the staged bundle *is* the upstream every currency verdict
-    is decided against, so a plan that ignores it previews a different run. What it
-    does not do is stage — unpacking a tarball is a write, so this reports the bundle
-    it finds and names the absence of one as the finding it is.
+    **`--offline` decides every currency verdict against the staged bundle**, so a
+    plan that ignored it would preview a different run. It does not stage, because
+    unpacking a tarball is a write. It reports the bundle it finds, and says so
+    where there is none.
     """
     commands.verbosity(verbose, quiet)
     if not as_json:
