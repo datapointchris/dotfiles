@@ -41,6 +41,7 @@ import guards  # noqa: E402
 import httpx2  # noqa: E402
 import levels  # noqa: E402
 import pytest  # noqa: E402
+from fake_upstreams import FakeUpstreams
 from guards import WouldInstall  # noqa: E402
 from guards import WroteOntoThisMachine  # noqa: E402
 
@@ -70,6 +71,9 @@ os.environ['DOTFILES_DIR'] = str(REPO)
 
 DESK_ENV_FILE = Path.home() / '.env'
 """The `~/.env` of whoever runs the suite, read before any test points `HOME` elsewhere."""
+
+HTTPX_GET = httpx2.get
+"""The real one, read before `no_network_from_a_test` puts a refusal in its place."""
 
 
 def declared_names() -> tuple[str, ...]:
@@ -380,7 +384,7 @@ def no_network_from_a_test(request, monkeypatch):
         return
 
     def refuse(*_args, **_kwargs):
-        raise ReachedTheNetwork('a test made an HTTP request — stub the transport, or mark the test e2e')
+        raise ReachedTheNetwork('a test made an HTTP request — ask for the `upstreams` fixture, or mark the test e2e')
 
     monkeypatch.setattr(httpx2, 'get', refuse)
     monkeypatch.setattr(httpx2.HTTPTransport, 'handle_request', refuse)
@@ -716,6 +720,49 @@ def fake_bin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     behind = [str(path) for path in system if path not in (Path('/usr/bin'), Path('/bin'))]
     monkeypatch.setenv('PATH', os.pathsep.join([str(directory), *behind, '/usr/bin', '/bin']))
     return directory
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A home directory of the test's own, holding `.local/bin` and all four XDG directories.
+
+    The XDG variables are set because whatever resolves one of those directories reads
+    the variable ahead of `$HOME`. A desk exports them. Inherited, `$XDG_CONFIG_HOME`
+    sends a test's unit file into that desk's real `~/.config/systemd/user`, and
+    `$XDG_CACHE_HOME` hands a test the last bundle that desk built. `PATH` is `fake_bin`'s.
+    """
+    root = tmp_path / 'home'
+    (root / '.local' / 'bin').mkdir(parents=True)
+    monkeypatch.setenv('HOME', str(root))
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(root / '.config'))
+    monkeypatch.setenv('XDG_DATA_HOME', str(root / '.local' / 'share'))
+    monkeypatch.setenv('XDG_STATE_HOME', str(root / '.local' / 'state'))
+    monkeypatch.setenv('XDG_CACHE_HOME', str(root / '.cache'))
+    return root
+
+
+@pytest.fixture
+def upstreams(
+    no_network_from_a_test: None, fake_bin: Path, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> FakeUpstreams:
+    """Every HTTP request this test makes, answered by one `FakeUpstreams` where the socket would be.
+
+    Ordered after the guard, whose two refusals it takes the place of.
+
+    **The box is logged out of GitHub until the test logs it in**, with `$GITHUB_TOKEN`
+    or a `gh` of its own in `fake_bin`. A credential changes which URL a download asks
+    for, so a desk's real `gh` would send a test down a branch that no runner takes.
+
+    `$SSL_CERT_DIR` is empty because no handshake happens here. `httpx2.get` builds a
+    client per call, and reading the real certificates is most of what one costs.
+    """
+    fake = FakeUpstreams()
+    monkeypatch.setenv('SSL_CERT_DIR', str(tmp_path_factory.mktemp('no-certificates')))
+    monkeypatch.delenv('GITHUB_TOKEN', raising=False)
+    executable(fake_bin, 'gh', '#!/bin/sh\nexit 1\n')
+    monkeypatch.setattr(httpx2, 'get', HTTPX_GET)
+    monkeypatch.setattr(httpx2.HTTPTransport, 'handle_request', lambda _transport, request: fake.answer(request))
+    return fake
 
 
 def executable(directory: Path, name: str, script: str = '#!/bin/sh\nexit 0\n') -> Path:
