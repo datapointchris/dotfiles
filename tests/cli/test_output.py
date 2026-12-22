@@ -17,6 +17,7 @@ import pty
 from collections.abc import Callable
 
 import pytest
+from rich.segment import ControlType
 from rich.text import Text
 
 from dotfiles import logging
@@ -244,12 +245,13 @@ def test_the_progress_line_is_taken_back_when_its_answer_arrives(
     monkeypatch.setenv('TERM', 'xterm')
     monkeypatch.setenv('FORCE_COLOR', terminal)
     console_at(**console)
+    sent: list = []
+    monkeypatch.setattr(output.err_console, 'control', lambda control: sent.extend(control.segment.control))
 
     output.announce('packages', 'everything installed from a package manager')
     output.retract()
 
-    written = capsys.readouterr().err
-    assert ('packages' in written, '\x1b[1A' in written) == (announced, erased)
+    assert ('packages' in capsys.readouterr().err, (ControlType.CURSOR_UP, 1) in sent) == (announced, erased)
 
 
 @pytest.mark.parametrize(
