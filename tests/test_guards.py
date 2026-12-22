@@ -1,6 +1,6 @@
 """Nothing in the suite writes into the two directories this tool owns.
 
-`runs.write` takes its directory from `runs_dir or paths.RUNS_DIR`. A
+`runs.write` takes its directory from `runs_dir or paths.runs_dir()`. A
 `control-flow` mutant turning that `or` into an `and` sends a test that handed it
 a `tmp_path` to the real `$XDG_STATE_HOME/dotfiles/runs`, and the fixture record
 lands beside the machine's own as its newest run. An agent ships
@@ -93,7 +93,7 @@ class RaisesWhenMeasured:
 
 def test_the_default_run_record_destination_is_inside_a_directory_the_guard_refuses() -> None:
     """What ties the guard to the mutant. `runs.write` with no directory resolves
-    to `paths.RUNS_DIR`, which `tests/install/test_runs.py` pins separately — this
+    to `paths.runs_dir()`, which `tests/install/test_runs.py` pins separately — this
     is the other half, that the place it resolves to is one the guard owns.
 
     Asserted rather than walked. Calling `runs.write` here would prove the same
@@ -101,7 +101,7 @@ def test_the_default_run_record_destination_is_inside_a_directory_the_guard_refu
     is narrowed, and that record would carry a manifest name and a sub-millisecond
     duration — the two signatures that are not discriminators.
     """
-    assert paths.RUNS_DIR.is_relative_to(guards.STATE_HOME)
+    assert paths.runs_dir().is_relative_to(guards.STATE_HOME)
 
 
 def test_the_default_event_log_destination_is_inside_a_directory_the_guard_refuses() -> None:
@@ -159,7 +159,7 @@ def test_a_refusal_survives_the_boundary_the_engine_wraps_a_resource_in(monkeypa
 
 def test_every_write_verb_is_refused_on_each_owned_root_and_under_it() -> None:
     """Both clauses of the predicate, because each has its own caller.
-    `status.record` names `paths.STATE_HOME` itself, so dropping `self == owned`
+    `status.record` names `paths.state_home()` itself, so dropping `self == owned`
     lets it reach this machine while every probe under a root still refuses.
     """
     targets = list(chain.from_iterable((root, root / PROBE) for root in guards.OWNED))

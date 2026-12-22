@@ -195,7 +195,7 @@ def update_from_clone(clone: Path, check_only: bool) -> None:
     before this pull.** Commits reach the checkout by other routes first: a commit
     made in it, a second scheduled job, or a `git pull` by hand. This pull then
     brings nothing, and measuring from it would skip commits nothing repaired.
-    `paths.REPAIRED_FILE` holds that commit. It is written only when every
+    `paths.repaired_file()` holds that commit. It is written only when every
     repair that ran succeeded, so the next update retries a failed one.
 
     With nothing usable recorded, both repairs run. An absent record says nothing
@@ -323,7 +323,7 @@ def last_repaired(clone: Path) -> str | None:
     cannot be diffed from.
     """
     try:
-        recorded = json.loads(paths.REPAIRED_FILE.read_text())
+        recorded = json.loads(paths.repaired_file().read_text())
         checkout_path, commit = recorded['checkout'], recorded['commit']
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -337,10 +337,10 @@ def last_repaired(clone: Path) -> str | None:
 def record_repair(clone: Path, commit: str) -> None:
     """Degrades to a warning: the repairs happened, and an unwritten record costs only a repeat."""
     try:
-        paths.STATE_HOME.mkdir(parents=True, exist_ok=True)
-        paths.REPAIRED_FILE.write_text(json.dumps({'checkout': str(clone), 'commit': commit}) + '\n')
+        paths.state_home().mkdir(parents=True, exist_ok=True)
+        paths.repaired_file().write_text(json.dumps({'checkout': str(clone), 'commit': commit}) + '\n')
     except OSError as unwritable:
-        warn(f'could not record the repair under {paths.STATE_HOME}: {unwritable}')
+        warn(f'could not record the repair under {paths.state_home()}: {unwritable}')
         hint('the next update repeats these repairs')
 
 

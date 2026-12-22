@@ -1168,7 +1168,7 @@ class UvToolchain(ToolchainProvider):
 
     def converge(self, session: MachineContext, privilege: Escalates) -> providers.Result:
         return toolchain.install_uv(
-            session.repo / paths.PRE_COMMIT_CONFIG.name,
+            session.repo / paths.pre_commit_config().name,
             coordinates.target_for(session.machine.coordinates),
             offline=self.routed(session).bundled,
         )

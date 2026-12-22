@@ -18,7 +18,7 @@ def resolved(
     platform: str, *, machine: str = 'box', base: Path | None = None, home: Path | None = None, **declared: Any
 ) -> machines.Machine:
     """One profile, written out in the call, composed with the base's tool sets and flags."""
-    root = base or paths.REPO_ROOT
+    root = base or paths.repo_root()
     source = f'{machine}.yml'
     loaded = profiles.from_mapping(
         {'schema_version': profiles.SCHEMA_VERSION, 'machine': machine, 'platform': platform, **declared}, source

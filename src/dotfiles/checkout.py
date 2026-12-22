@@ -169,7 +169,7 @@ def report_stray_branch(repo: Path | None = None) -> None:
     upward into the CLI that calls it, which is an import only a deferred one can
     satisfy.
     """
-    if stray := stray_branch(repo or paths.REPO_ROOT):
+    if stray := stray_branch(repo or paths.repo_root()):
         warn(f'deploying from branch {stray}, not {DEPLOYMENT_BRANCH} — this checkout decides what $HOME links to')
 
 

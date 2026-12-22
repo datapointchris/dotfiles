@@ -109,11 +109,11 @@ def record(results: Sequence[ResourceResult], machine: str, when: dt.datetime) -
     warning being the only trace.
     """
     try:
-        paths.STATE_HOME.mkdir(parents=True, exist_ok=True)
-        paths.STATUS_FILE.write_text(json.dumps(state(results, machine, when), indent=2) + '\n')
+        paths.state_home().mkdir(parents=True, exist_ok=True)
+        paths.status_file().write_text(json.dumps(state(results, machine, when), indent=2) + '\n')
     except OSError as unwritable:
-        warn(f'could not record this check under {paths.STATE_HOME}: {unwritable}')
-        hint(f'{paths.STATUS_FILE.name} is now out of date — check the directory permissions and free space')
+        warn(f'could not record this check under {paths.state_home()}: {unwritable}')
+        hint(f'{paths.status_file().name} is now out of date — check the directory permissions and free space')
         return False
     return True
 
@@ -227,7 +227,7 @@ def state(results: Sequence[ResourceResult], machine: str, when: dt.datetime) ->
         'version': STATE_VERSION,
         'verb': 'check',
         'machine': machine,
-        'host': paths.MACHINE_ID,
+        'host': paths.machine_id(),
         'checked': when.isoformat(),
         'verdict': worst(results),
         'resources': [result.as_counts() for result in results],

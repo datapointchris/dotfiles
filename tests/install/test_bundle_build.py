@@ -418,16 +418,14 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> Upstream:
 
 @pytest.fixture(autouse=True)
 def declaration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A synthetic `install/` tree, the two constants that resolve one, and each box's profile.
+    """A synthetic `install/` tree, the two functions that resolve one, and each box's profile.
 
     Autouse because every test in this file builds a bundle and a bundle needs a
     declaration to build from. Without it a run reads this checkout's real
     catalog.
 
-    Two, because they are two separate module constants and the build reads both:
-    `catalog.load` opens `PACKAGES_FILE`, and the build walks from `INSTALL_DIR`.
-    `REPO_ROOT` stays on this checkout, where `machines.load` finds the real
-    coordinate trees.
+    Patched rather than named by `$DOTFILES_DIR`, so `paths.repo_root()` stays on this
+    checkout, where `machines.load` finds the real coordinate trees.
 
     Each profile is written to the working directory, which the fixture enters, so
     a case names one as `--profile box.yml`.
@@ -440,13 +438,12 @@ def declaration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (tmp_path / f'{name}.yml').write_text(yaml.safe_dump(declared, sort_keys=False))
     monkeypatch.chdir(tmp_path)
 
-    monkeypatch.setattr(paths, 'INSTALL_DIR', install)
-    monkeypatch.setattr(paths, 'PACKAGES_FILE', install / 'packages.yml')
+    monkeypatch.setattr(paths, 'install_dir', lambda: install)
 
     # uv's pin is read from the hook rev, so it must name the release `stock` publishes.
     hooks = tmp_path / 'repo' / '.pre-commit-config.yaml'
     hooks.write_text(f'repos:\n  - repo: {toolchain.UV_HOOK_REPO}\n    rev: "{UV_TAG}"\n')
-    monkeypatch.setattr(paths, 'PRE_COMMIT_CONFIG', hooks)
+    monkeypatch.setattr(paths, 'pre_commit_config', lambda: hooks)
     return install
 
 
@@ -863,7 +860,7 @@ def test_the_archive_lands_in_the_bundle_cache_and_not_beside_the_checkout(
     assert built.archive.parent == paths.archive_dir()
     assert list(paths.archive_dir().glob('*.tar.gz')) == [built.archive]
     assert not list(tmp_path.glob('*.tar.gz')), 'the working directory is not where a bundle lives'
-    assert not list(paths.REPO_ROOT.glob('dotfiles-offline-*.tar.gz')), 'nor is the checkout'
+    assert not list(paths.repo_root().glob('dotfiles-offline-*.tar.gz')), 'nor is the checkout'
 
 
 def test_the_archive_holds_one_top_level_directory(upstream: Upstream, cache: Path) -> None:

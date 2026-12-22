@@ -140,7 +140,7 @@ class Session:
     profile_path: Path | None = None
     """The profile this run reads, or None for `profile.default_path()`."""
 
-    repo: Path = paths.REPO_ROOT
+    repo: Path = dc.field(default_factory=paths.repo_root)
     home: Path = dc.field(default_factory=Path.home)
     interactive: bool = False
     as_json: bool = False
@@ -255,7 +255,7 @@ class Session:
         that affordance, and are set by naming the class.
         """
         chosen = profile_path or profiles.default_path()
-        refuse_retired_machine(chosen, paths.clone() or paths.REPO_ROOT)
+        refuse_retired_machine(chosen, paths.clone() or paths.repo_root())
         session = cls(
             profile_path=chosen,
             owner=owner,

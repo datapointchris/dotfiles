@@ -75,8 +75,7 @@ def test_the_printed_step_writes_the_profile_and_the_box_s_own_overlay(repo: Pat
     (home / '.env').write_text('export MACHINE=work-box\n')
     monkeypatch.setenv('HOME', str(home))
     monkeypatch.setenv('XDG_CONFIG_HOME', str(home / '.config'))
-    monkeypatch.setattr(paths, 'STATE_HOME', home / '.local/state/dotfiles')
-    monkeypatch.setattr(paths, 'REPO_ROOT', repo)
+    monkeypatch.setenv('XDG_STATE_HOME', str(home / '.local/state'))
     monkeypatch.setattr(paths, 'clone', lambda: repo)
     runner = CliRunner()
 

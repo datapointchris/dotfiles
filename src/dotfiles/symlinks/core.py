@@ -44,9 +44,6 @@ class Ownership(enum.StrEnum):
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 
-DOTFILES_DIR = paths.REPO_ROOT
-TARGET_DIR = Path.home().resolve()
-
 # The deepest deployed paths sit exactly on this ceiling with no margin —
 # `.config/nvim/lua/plugins/<plugin>.lua` is most of them, five components
 # below `$HOME`. Lowering this, or deploying anything a level deeper, drops
@@ -365,7 +362,7 @@ def console_script_names(pyproject: Path | None = None) -> set[str]:
     competing for one path. The declaration wins; linking the other over it would
     replace the executable that is running.
     """
-    declaration = pyproject or paths.PYPROJECT_FILE
+    declaration = pyproject or paths.pyproject_file()
     if not declaration.exists():
         return set()
     return set(tomllib.loads(declaration.read_text()).get('project', {}).get('scripts', {}))
@@ -509,7 +506,7 @@ def link_ownership(target_path: Path, *roots: Path) -> Ownership:
     if not destination:
         return Ownership.FOREIGN
 
-    owned = (DOTFILES_DIR, *(root.resolve() for root in roots))
+    owned = (paths.repo_root(), *(root.resolve() for root in roots))
     return Ownership.OURS if any(destination.is_relative_to(root) for root in owned) else Ownership.FOREIGN
 
 
@@ -551,7 +548,7 @@ def remove_symlinks(
     string prefix makes `common-backup` part of `common`, and this verb unlinks
     what it matches.
     """
-    _target_dir = (target_dir or TARGET_DIR).resolve()
+    _target_dir = (target_dir or Path.home()).resolve()
     source_dir = source_dir.resolve()
 
     err_console.print(f'[blue]Removing {origin} symlinks...[/]')
@@ -587,8 +584,8 @@ def find_broken_symlinks(
     that list is pruning from a set nothing can say is complete, and a caller
     reporting it converged is reporting a machine it did not finish measuring.
     """
-    _target_dir = (target_dir or TARGET_DIR).resolve()
-    _dotfiles_dir = (dotfiles_dir or DOTFILES_DIR).resolve()
+    _target_dir = (target_dir or Path.home()).resolve()
+    _dotfiles_dir = (dotfiles_dir or paths.repo_root()).resolve()
     scanned = find_symlinks(_target_dir)
     broken = []
 

@@ -232,7 +232,7 @@ def test_system_settings_is_quit_once_before_the_first_write_and_never_again(wri
 
 
 def declared() -> catalog.Catalog:
-    return catalog.load(paths.PACKAGES_FILE)
+    return catalog.load(paths.packages_file())
 
 
 def test_no_declared_preference_needs_root() -> None:

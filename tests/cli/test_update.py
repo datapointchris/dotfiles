@@ -2,18 +2,17 @@
 
 Nothing here stubs git. Each test builds a real repository and a real clone of it
 under `tmp_path`, and hands the path to `checkout.read` — the seam that function
-already has, because this package's own repo root is bound at import and a test
-that reached in to move it would be testing the patch rather than the code.
+already has.
 
 The command itself is exercised through `DOTFILES_DIR`, which is the documented
-way to point the whole package at another tree, in a subprocess so that the
-import-time binding happens against it. `UV_TOOL_DIR` points at an empty
-directory, so no case reads the receipt of the engine this box runs. That subprocess runs a copy of the package
-stamped with the commit its engine was built from, because the suite's own
-editable install names none, and an engine that names no commit is always
-reinstalled. `dotfiles` and `uv` are shadowed by spies in every case, because
-both repairs write to the machine running the suite. Each clone starts with a
-repair recorded at the commit it was cloned at: a checkout with none relinks.
+way to point the whole package at another tree. `UV_TOOL_DIR` points at an empty
+directory, so no case reads the receipt of the engine this box runs. It runs in a
+subprocess, on a copy of the package stamped with the commit its engine was built
+from, because the suite's own editable install names none, and an engine that
+names no commit is always reinstalled. `dotfiles` and `uv` are shadowed by spies
+in every case, because both repairs write to the machine running the suite. Each
+clone starts with a repair recorded at the commit it was cloned at: a checkout
+with none relinks.
 """
 
 from __future__ import annotations
@@ -89,7 +88,7 @@ def clone(tmp_path: Path, remote: Path) -> Path:
 
 def repair_record(repo: Path) -> Path:
     """Where `update` keeps the commit it last repaired `repo` at, under the state home `run_update` gives it."""
-    record = repo.parent / 'state' / 'dotfiles' / paths.REPAIRED_FILE.name
+    record = repo.parent / 'state' / 'dotfiles' / paths.repaired_file().name
     record.parent.mkdir(parents=True, exist_ok=True)
     return record
 
@@ -212,7 +211,7 @@ def test_the_line_names_the_counts_and_its_own_age(ahead: int, behind: int, minu
 
 def test_the_deployed_prefixes_are_directories_this_repo_actually_has() -> None:
     for prefix in manage.DEPLOYED_PREFIXES:
-        assert (paths.REPO_ROOT / prefix).is_dir(), f'{prefix} no longer exists — a pull would never relink'
+        assert (paths.repo_root() / prefix).is_dir(), f'{prefix} no longer exists — a pull would never relink'
 
 
 def engine_built_from(repo: Path, built_from: str) -> Path:
@@ -225,8 +224,7 @@ def engine_built_from(repo: Path, built_from: str) -> Path:
 
 
 def run_update(repo: Path, *args: str, built_from: str = '') -> subprocess.CompletedProcess[str]:
-    """The command in a subprocess, pointed at `repo` by the one variable that
-    can move the repo root — it is read at import, so an in-process test cannot.
+    """The command in a subprocess, pointed at `repo` by `$DOTFILES_DIR`.
 
     `built_from` names the commit the running engine was built from. Left empty, the
     engine names none, as an editable install does.

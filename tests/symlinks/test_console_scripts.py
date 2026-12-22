@@ -31,7 +31,7 @@ import pytest
 from dotfiles import paths
 from dotfiles.symlinks import core
 
-DECLARATION = tomllib.loads(paths.PYPROJECT_FILE.read_text()) if paths.PYPROJECT_FILE.exists() else {}
+DECLARATION = tomllib.loads(paths.pyproject_file().read_text()) if paths.pyproject_file().exists() else {}
 
 SCRIPTS: dict[str, str] = DECLARATION.get('project', {}).get('scripts', {})
 """The table entry by entry, guarded the way `console_script_names` guards it.
@@ -42,7 +42,7 @@ empty mapping here rather than raising, so a stripped declaration fails one test
 instead of taking the module out as a collection error.
 """
 
-RESERVED = core.console_script_names(paths.PYPROJECT_FILE)
+RESERVED = core.console_script_names(paths.pyproject_file())
 
 
 def test_the_declaration_is_not_empty() -> None:
@@ -83,5 +83,5 @@ def test_no_declared_command_collides_with_a_deployed_app(command: str) -> None:
     Asserting the two sets are disjoint is what makes the collision visible while
     it is still a diff.
     """
-    apps = {path.name for path in (paths.REPO_ROOT / 'apps').rglob('*') if path.is_file()}
+    apps = {path.name for path in (paths.repo_root() / 'apps').rglob('*') if path.is_file()}
     assert command not in apps, f'{command} is declared in [project.scripts] and also a file under apps/'

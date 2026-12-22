@@ -33,26 +33,11 @@ from dotfiles.resources import symlinks
 from dotfiles.session import Session
 from dotfiles.symlinks import core
 
-GIT_CONFIG_ENTRY = Path.home() / '.config' / 'git' / 'config'
-HOME_GITCONFIG = Path.home() / '.gitconfig'
-
-IDLE_DAEMON_CONFIG = Path.home() / '.config' / 'hypr' / 'hypridle.conf'
 IDLE_DAEMON_EXIT_SECONDS = 5
-
-NOTIFICATION_DAEMON_CONFIG = Path.home() / '.config' / 'dunst' / 'dunstrc'
 
 ALLOY_RELOAD_URL = 'http://127.0.0.1:12345/-/reload'
 ALLOY_RELOAD_SECONDS = 10
 CURL_HTTP_ERROR = 22
-
-LOCAL_IDENTITY = Path.home() / '.config' / 'git' / 'local.gitconfig'
-"""The identity the repo declares and never holds, which every workstation keeps in its own backup.
-
-Named for what it is to this repo — machine-local, like `~/.local/shell/local.sh`
-beside it — rather than for whose address it happens to carry. A name describing
-the owner claims a category the repo is not entitled to know, and it is wrong on
-the first machine that keeps a second identity for any other reason.
-"""
 
 GIT_CONFIG_STUB = """\
 # This machine's git entry point, and the only file in this directory the repo
@@ -68,6 +53,33 @@ GIT_CONFIG_STUB = """\
 [include]
 path = ~/.config/git/common.gitconfig
 """
+
+
+def git_config_entry() -> Path:
+    return Path.home() / '.config' / 'git' / 'config'
+
+
+def home_gitconfig() -> Path:
+    return Path.home() / '.gitconfig'
+
+
+def local_identity_file() -> Path:
+    """The identity the repo declares and never holds, which every workstation keeps in its own backup.
+
+    Named for what it is to this repo — machine-local, like `~/.local/shell/local.sh`
+    beside it — rather than for whose address it happens to carry. A name describing
+    the owner claims a category the repo is not entitled to know, and it is wrong on
+    the first machine that keeps a second identity for any other reason.
+    """
+    return Path.home() / '.config' / 'git' / 'local.gitconfig'
+
+
+def idle_daemon_config() -> Path:
+    return Path.home() / '.config' / 'hypr' / 'hypridle.conf'
+
+
+def notification_daemon_config() -> Path:
+    return Path.home() / '.config' / 'dunst' / 'dunstrc'
 
 
 def identity_in(path: Path) -> str:
@@ -89,12 +101,13 @@ def ensure_git_config_entry() -> None:
     orphaned entry point first, but a machine reaching this out of order would
     otherwise write through it into the repo.
     """
-    if GIT_CONFIG_ENTRY.is_symlink():
-        GIT_CONFIG_ENTRY.unlink()
-    if not GIT_CONFIG_ENTRY.exists():
-        GIT_CONFIG_ENTRY.parent.mkdir(parents=True, exist_ok=True)
-        GIT_CONFIG_ENTRY.write_text(GIT_CONFIG_STUB)
-        hint(f'created {GIT_CONFIG_ENTRY}')
+    entry = git_config_entry()
+    if entry.is_symlink():
+        entry.unlink()
+    if not entry.exists():
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text(GIT_CONFIG_STUB)
+        hint(f'created {entry}')
     retire_home_gitconfig()
 
 
@@ -109,18 +122,19 @@ def retire_home_gitconfig() -> Path | None:
     hold the only copy of an address, and it moves to the machine-local identity
     file.
     """
-    if not HOME_GITCONFIG.exists():
+    outranking = home_gitconfig()
+    if not outranking.exists():
         # `exists()` follows a link, so a dangling one reads as absent here and
         # still has to be unlinked: left behind it is the write target git picks.
-        if HOME_GITCONFIG.is_symlink():
-            HOME_GITCONFIG.unlink()
+        if outranking.is_symlink():
+            outranking.unlink()
         return None
-    if identity := identity_in(HOME_GITCONFIG):
+    if identity := identity_in(outranking):
         err_console.print(f'  [red]✗[/] ~/.gitconfig holds {identity} and out-ranks ~/.config/git/config')
-        hint(f'move it into {LOCAL_IDENTITY}, then delete ~/.gitconfig')
-        return LOCAL_IDENTITY
-    HOME_GITCONFIG.unlink()
-    hint(f'removed {HOME_GITCONFIG} — the entry point is now {GIT_CONFIG_ENTRY}')
+        hint(f'move it into {local_identity_file()}, then delete ~/.gitconfig')
+        return local_identity_file()
+    outranking.unlink()
+    hint(f'removed {outranking} — the entry point is now {git_config_entry()}')
     return None
 
 
@@ -260,9 +274,10 @@ def restart_idle_daemon() -> None:
     Hyprland's dispatcher starts the new one, so it inherits the compositor's
     environment, as the one autostart.lua started at login did.
     """
-    if not IDLE_DAEMON_CONFIG.exists():
+    config = idle_daemon_config()
+    if not config.exists():
         return
-    written_ago = time.time() - IDLE_DAEMON_CONFIG.stat().st_mtime
+    written_ago = time.time() - config.stat().st_mtime
     listed = run(['ps', '-C', 'hypridle', '-o', 'pid=,etimes='], output=Output.QUIET)
     stale = [int(pid) for pid, running_for in map(str.split, listed.stdout.splitlines()) if int(running_for) > written_ago]
     if not stale:
@@ -292,9 +307,10 @@ def reload_notification_daemon() -> None:
     what it loaded. So each later deploy reloads it again until dunst next starts,
     which re-reads the same files.
     """
-    if not NOTIFICATION_DAEMON_CONFIG.exists():
+    config = notification_daemon_config()
+    if not config.exists():
         return
-    written_ago = time.time() - NOTIFICATION_DAEMON_CONFIG.stat().st_mtime
+    written_ago = time.time() - config.stat().st_mtime
     listed = run(['ps', '-C', 'dunst', '-o', 'etimes='], output=Output.QUIET)
     if not any(int(running_for) > written_ago for running_for in listed.stdout.split()):
         return

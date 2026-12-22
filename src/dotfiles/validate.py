@@ -89,7 +89,7 @@ def declaration(
     templates are checked against what `flags.yml` requires there. With a
     `machine`, that box's own declaration joins them, overlays included.
     """
-    root = repo or paths.REPO_ROOT
+    root = repo or paths.repo_root()
     try:
         declared = catalog() if catalog else catalogs.load(root / 'install' / 'packages.yml')
     except catalogs.CatalogError as refused:

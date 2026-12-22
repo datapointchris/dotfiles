@@ -111,8 +111,8 @@ def get_packages_file() -> Path:
     `paths` is the one module that resolves the checkout, and `$DOTFILES_DIR` is
     the knob it reads.
     """
-    if paths.PACKAGES_FILE.exists():
-        return paths.PACKAGES_FILE
+    if paths.packages_file().exists():
+        return paths.packages_file()
 
     raise Refusal('packages.yml not found')
 

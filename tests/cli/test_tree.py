@@ -10,9 +10,7 @@ What `apply` covers, and what it does with what it finds, is `test_apply.py`.
 
 from __future__ import annotations
 
-import importlib
 import io
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -20,9 +18,7 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from dotfiles import engine
-from dotfiles import paths
 from dotfiles import reconcile
-from dotfiles import runs
 from dotfiles import sinks
 from dotfiles import validate
 from dotfiles import vocabulary
@@ -168,19 +164,10 @@ def test_version_is_the_installed_distribution() -> None:
 
 
 @pytest.fixture
-def empty_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """A machine that has never recorded a run.
-
-    XDG_STATE_HOME is a real knob rather than a seam cut for testing, and
-    `paths` resolves it at import, so the module is reloaded to pick it up.
-    """
+def empty_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A machine that has never recorded a run."""
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path))
-    importlib.reload(paths)
-    importlib.reload(runs)
-    yield tmp_path
-    monkeypatch.undo()
-    importlib.reload(paths)
-    importlib.reload(runs)
+    return tmp_path
 
 
 def test_report_on_a_machine_with_no_runs_is_an_issue(empty_state: Path) -> None:

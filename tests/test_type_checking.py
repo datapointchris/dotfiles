@@ -74,7 +74,7 @@ def probe() -> Iterator[Path]:
     holds a deliberate error.
     """
     worker = os.environ.get('PYTEST_XDIST_WORKER', 'main')
-    path = paths.REPO_ROOT / 'src' / 'dotfiles' / f'_typing_probe_{worker}.py'
+    path = paths.repo_root() / 'src' / 'dotfiles' / f'_typing_probe_{worker}.py'
     path.write_text(PROBE)
     try:
         yield path
@@ -85,7 +85,7 @@ def probe() -> Iterator[Path]:
 def check(probe: Path, config: str = '', tmp_path: Path | None = None) -> str:
     """Run mypy over the probe and return everything it said.
 
-    Run from `paths.REPO_ROOT`, which is how mypy finds `pyproject.toml` and how
+    Run from `paths.repo_root()`, which is how mypy finds `pyproject.toml` and how
     it resolves the relative entries in `mypy_path`. The root conftest pins
     `DOTFILES_DIR` to the checkout the suite lives in, so that is this branch
     rather than whichever tree the shell is pointed at.
@@ -111,7 +111,7 @@ def check(probe: Path, config: str = '', tmp_path: Path | None = None) -> str:
         named.write_text(config)
         command += ['--config-file', str(named)]
 
-    ran = subprocess.run(command, capture_output=True, text=True, check=False, cwd=paths.REPO_ROOT)
+    ran = subprocess.run(command, capture_output=True, text=True, check=False, cwd=paths.repo_root())
     return ran.stdout + ran.stderr
 
 

@@ -217,10 +217,12 @@ def test_no_measurement_is_committed_to_this_repo() -> None:
     debugging.
     """
     tracked = subprocess.run(
-        ['git', '-C', str(paths.REPO_ROOT), 'ls-files', '-z'], capture_output=True, text=True, check=True
+        ['git', '-C', str(paths.repo_root()), 'ls-files', '-z'], capture_output=True, text=True, check=True
     ).stdout.split('\0')
     found = [
-        name for name in tracked if name.endswith('.txt') and network.RESULTS_HEADER in (paths.REPO_ROOT / name).read_text(errors='ignore')
+        name
+        for name in tracked
+        if name.endswith('.txt') and network.RESULTS_HEADER in (paths.repo_root() / name).read_text(errors='ignore')
     ]
 
     assert not found, f'a connectivity measurement is committed: {found}'

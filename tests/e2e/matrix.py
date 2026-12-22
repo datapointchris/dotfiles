@@ -44,7 +44,7 @@ from levels import Level
 
 from dotfiles import paths
 
-RUNS_DIR = paths.STATE_HOME / 'test-runs'
+RUNS_DIR = paths.state_home() / 'test-runs'
 """Logs and one record per matrix run, named for when it started.
 
 Beside `dotfiles`' own run records rather than in the checkout. A directory in the

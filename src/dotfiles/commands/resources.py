@@ -233,7 +233,7 @@ def available_sources() -> list[str]:
     section added afterwards — which is the whole argument against writing one.
     A bare section holds no packages, so it is no source.
     """
-    declared = catalog.parse_yaml(paths.PACKAGES_FILE.read_text())
+    declared = catalog.parse_yaml(paths.packages_file().read_text())
     return sorted(set(declared) - catalog.BARE_SECTIONS)
 
 

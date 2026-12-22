@@ -37,55 +37,36 @@ from collections.abc import Iterator  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import ModuleType  # noqa: E402
 
+import guards  # noqa: E402
 import httpx2  # noqa: E402
 import levels  # noqa: E402
 import pytest  # noqa: E402
+from guards import WouldInstall  # noqa: E402
+from guards import WroteOntoThisMachine  # noqa: E402
 
+from dotfiles import coordinates  # noqa: E402
 from dotfiles import github_release  # noqa: E402
 from dotfiles import logging as dotfiles_logging
+from dotfiles import machine as machines  # noqa: E402
+from dotfiles import session as sessions  # noqa: E402
+from dotfiles import settings  # noqa: E402
 from dotfiles.privilege import Privilege  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 
 # The suite reads the checkout it lives in, whatever the shell says.
 #
-# `paths.REPO_ROOT` lets `$DOTFILES_DIR` win wherever it names a directory, which
+# `paths.repo_root()` lets `$DOTFILES_DIR` win wherever it names a directory, which
 # is right for the CLI: `.zshenv` pins it to ~/dotfiles so a shell standing in a
 # worktree cannot deploy that worktree's config over the machine's. It is wrong
 # here — a run inside a worktree would exercise the worktree's code against
 # ~/dotfiles's packages.yml and configs, green against a declaration the branch
-# never touched. Proven the day the worktree workflow landed: the step-B branch
-# adds `reports_version` to packages.yml and a run from its worktree could not
-# see it.
+# never touched.
 #
-# It has to happen before anything imports `dotfiles.paths`, which resolves the
-# root once at import — so the assert is the guard, not a formality. Nothing
-# above pulls that module in today, and this fails loudly on the day something
-# does rather than silently reading the wrong tree again.
-#
-# `tests/test_suite_checkout.py` runs the guarantee these two lines make, and covers
-# them one each. A child pointed at a decoy checkout holds the assignment; a child
-# preloading `dotfiles.paths` as a plugin holds the assert. So deleting either line
-# turns one of them red, rather than quietly resolving every declaration a test
-# reads without a path against whatever tree the shell names.
-assert 'dotfiles.paths' not in sys.modules, 'something above imported dotfiles.paths, so DOTFILES_DIR is already resolved'
+# Here rather than in a fixture, because test modules read the declaration as they
+# are collected. `tests/test_suite_checkout.py` holds this line with a child pointed
+# at a decoy checkout.
 os.environ['DOTFILES_DIR'] = str(REPO)
-
-# Below the line above rather than with the imports at the top, because each of
-# these reaches `dotfiles.paths` and the assert holds that module out until the
-# root is pinned. `guards` is the one to watch: it reads `paths.STATE_HOME` and
-# `settings.config_file()` at its own import, so moved above the assert it would
-# name the roots of whatever tree the shell was standing in.
-# `github_release`, `logging` and `Privilege` reach it through nothing, so they
-# stay up there.
-import guards  # noqa: E402
-from guards import WouldInstall  # noqa: E402
-from guards import WroteOntoThisMachine  # noqa: E402
-
-from dotfiles import coordinates  # noqa: E402
-from dotfiles import machine as machines  # noqa: E402
-from dotfiles import session as sessions  # noqa: E402
-from dotfiles import settings  # noqa: E402
 
 DESK_ENV_FILE = Path.home() / '.env'
 """The `~/.env` of whoever runs the suite, read before any test points `HOME` elsewhere."""
@@ -487,8 +468,8 @@ def no_writing_into_this_machines_own_directories(request, monkeypatch):
     naming the place the test was supposed to be redirected away from.
 
     Both clauses of the predicate carry a caller. `status.record` names
-    `paths.STATE_HOME` itself at `src/dotfiles/status.py:71`, so `self == owned` is
-    the only one that reaches it; every writer under `runs/` reaches the other.
+    `paths.state_home()` itself, so `self == owned` is the only one that reaches it;
+    every writer under `runs/` reaches the other.
 
     A directory sweep cannot do this job. A sync tool can put a peer's record into
     `runs/` while the suite is running, and a person or a second session can

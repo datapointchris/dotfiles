@@ -37,17 +37,15 @@ from matrix.harness import resource
 
 
 def test_the_repo_the_package_resolves_is_the_sandbox_one(sandbox: Sandbox) -> None:
-    """`$DOTFILES_DIR` is the real knob and `paths` reads it once, at import. Without
-    the rebinding every leaf below would measure ~/dotfiles's own declaration."""
-    assert sandbox.repo == paths.REPO_ROOT
-    assert sandbox.repo / 'install' / 'packages.yml' == paths.PACKAGES_FILE
+    """`$DOTFILES_DIR` is the real knob. Unread, every leaf below would measure this
+    checkout's own declaration."""
+    assert sandbox.repo == paths.repo_root()
+    assert sandbox.repo / 'install' / 'packages.yml' == paths.packages_file()
 
 
 def test_a_session_the_cli_builds_for_itself_lands_in_the_sandbox(sandbox: Sandbox) -> None:
-    """The load-bearing rebinding. A CLI leaf resolves its own Session and cannot be
-    handed one, and `Session.repo`'s default was frozen into the generated
-    `__init__` when the dataclass was created — so the variable alone cannot move
-    it."""
+    """A CLI leaf resolves its own Session and cannot be handed one, so the variables
+    have to reach the defaults of `Session.repo` and `Session.home`."""
     assert Session.resolve().repo == sandbox.repo
     assert Session.resolve().home == sandbox.home
 
@@ -201,8 +199,8 @@ def test_the_home_every_path_resolves_through_is_the_sandbox_one(sandbox: Sandbo
 @pytest.mark.parametrize(
     ('name', 'attribute'),
     [
-        ('STATE_HOME', 'state'),
-        ('RUNS_DIR', 'state'),
+        ('state_home', 'state'),
+        ('runs_dir', 'state'),
         ('staging_dir', 'staging'),
         ('archive_dir', 'cache'),
         ('status_cache', 'cache'),
@@ -210,22 +208,14 @@ def test_the_home_every_path_resolves_through_is_the_sandbox_one(sandbox: Sandbo
     ids=['state', 'runs', 'staged', 'archives', 'statuses'],
 )
 def test_every_directory_the_package_writes_to_is_under_the_sandbox(sandbox: Sandbox, name: str, attribute: str) -> None:
-    """Each is a separate chance to write into this machine's real state directory.
-
-    The cache paths are functions and resolve through `$XDG_CACHE_HOME` on every
-    call, so the sandbox setting that one variable carries all of them — where a
-    constant was a name somebody had to remember to rebind, and `status_cache` was
-    the one nobody did."""
-    found = getattr(paths, name)
-    resolved = found() if callable(found) else found
-
-    assert resolved.is_relative_to(getattr(sandbox, attribute))
+    """Each is a separate chance to write into this machine's real directories."""
+    assert getattr(paths, name)().is_relative_to(getattr(sandbox, attribute))
 
 
 def test_a_recording_verb_files_its_run_inside_the_sandbox(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
     """`plan` writes a run record. 1372 empty ones accumulated in the real
-    directory before anything counted them, which is what `RUNS_DIR` being rebound
-    prevents here rather than detects afterwards."""
+    directory before anything counted them, which is what the sandbox's
+    `$XDG_STATE_HOME` prevents here rather than detects afterwards."""
     cli('plan')
 
     assert len(sandbox.filed_records) == 1

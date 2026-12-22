@@ -57,7 +57,7 @@ MARKERS = ('install.sh', 'tests/e2e/harness.py')
 def repo_under_test(start: Path | None = None) -> Path:
     """The checkout these tests came from, found by what is in it.
 
-    Not `paths.REPO_ROOT`, which honors `$DOTFILES_DIR` — correct for the product,
+    Not `paths.repo_root()`, which honors `$DOTFILES_DIR` — correct for the product,
     because the CLI must deploy the machine's repo from wherever it is invoked, and
     exactly wrong for a harness. `.zshenv` exports that variable to `~/dotfiles`, so
     an e2e run from a git worktree mounted `~/dotfiles` and installed *main's* code

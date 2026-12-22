@@ -265,7 +265,7 @@ def begin(machine: str, verb: str, started: dt.datetime | None = None, host: str
         machine=machine,
         verb=verb,
         started=started or now(),
-        host=paths.MACHINE_ID if host is None else host,
+        host=paths.machine_id() if host is None else host,
         caller=Caller.from_environment(),
     )
 
@@ -471,11 +471,11 @@ def record_filename(record: RunRecord) -> str:
 
 
 def event_log_path(identity: Identity, runs_dir: Path | None = None) -> Path:
-    return (runs_dir or paths.RUNS_DIR) / f'{identity.stem}.jsonl'
+    return (runs_dir or paths.runs_dir()) / f'{identity.stem}.jsonl'
 
 
 def write(record: RunRecord, runs_dir: Path | None = None) -> Path:
-    directory = runs_dir or paths.RUNS_DIR
+    directory = runs_dir or paths.runs_dir()
     directory.mkdir(parents=True, exist_ok=True)
 
     destination = directory / f'{record_filename(record)}.json'
@@ -541,7 +541,7 @@ def list_runs(runs_dir: Path | None = None, *, verb: str | None = None, limit: i
     the caller computing its own bound, `--limit "$(remaining)"`, is the one that
     reaches zero.
     """
-    directory = runs_dir or paths.RUNS_DIR
+    directory = runs_dir or paths.runs_dir()
     if not directory.exists():
         return []
 
@@ -565,7 +565,7 @@ def list_event_logs(runs_dir: Path | None = None, *, limit: int | None = None) -
     show. Routed through the records, the live stream would be the single thing
     this could not find.
     """
-    directory = runs_dir or paths.RUNS_DIR
+    directory = runs_dir or paths.runs_dir()
     if not directory.exists():
         return []
 

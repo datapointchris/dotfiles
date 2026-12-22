@@ -6,9 +6,8 @@ bugs: a unit pinned to a virtualenv, and a check that could not name its own
 machine because systemd inherits no `~/.env`.
 
 `systemctl` and `launchctl` are found on `PATH`, and `$XDG_CONFIG_HOME` and
-`$HOME` decide where the units go — all real seams, so nothing in `src/dotfiles/`
-is patched except the one module constant that stands for an absolute install
-path.
+`$HOME` decide where the units go and which binary they name — all real seams, so
+no path in `src/dotfiles/` is patched.
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ import dataclasses as dc
 import datetime as dt
 import json
 import plistlib
+import socket
 import stat
 from pathlib import Path
 
@@ -55,12 +55,8 @@ def executable(directory: Path, name: str, script: str = '#!/bin/sh\nexit 0\n') 
 
 @pytest.fixture
 def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """`paths` binds its state directory at import, so this is the one place a
-    module constant is redirected rather than an environment variable."""
-    directory = tmp_path / 'state'
-    monkeypatch.setattr(paths, 'STATE_HOME', directory)
-    monkeypatch.setattr(paths, 'STATUS_FILE', directory / 'status.json')
-    return directory
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
+    return paths.state_home()
 
 
 def results(*verdicts: tuple[str, ResourceVerdict]) -> list[ResourceResult]:
@@ -89,7 +85,7 @@ def test_the_status_file_is_versioned_and_still_at_two(state: Path) -> None:
     """
     status.record(results(('system', ResourceVerdict.CONVERGED)), 'box', WHEN)
 
-    assert json.loads(paths.STATUS_FILE.read_text())['version'] == 2
+    assert json.loads(paths.status_file().read_text())['version'] == 2
 
 
 def test_the_status_file_carries_each_resource_verdict_and_no_item_rows(state: Path) -> None:
@@ -102,7 +98,7 @@ def test_the_status_file_carries_each_resource_verdict_and_no_item_rows(state: P
     had asked for.
     """
     status.record(results(('system', ResourceVerdict.ISSUE)), 'box', WHEN)
-    (row,) = json.loads(paths.STATUS_FILE.read_text())['resources']
+    (row,) = json.loads(paths.status_file().read_text())['resources']
 
     assert row['address'] == 'system'
     assert row['verdict'] == 'issue'
@@ -111,7 +107,7 @@ def test_the_status_file_carries_each_resource_verdict_and_no_item_rows(state: P
 
 def test_the_document_names_the_machine_and_when_it_was_measured(state: Path) -> None:
     status.record(results(('system', ResourceVerdict.CONVERGED)), 'box', WHEN)
-    written = json.loads(paths.STATUS_FILE.read_text())
+    written = json.loads(paths.status_file().read_text())
 
     assert written['machine'] == 'box'
     assert written['checked'] == WHEN.isoformat()
@@ -125,10 +121,10 @@ def test_the_document_names_the_box_as_well_as_the_profile_s_machine(state: Path
     last. Recovering the box by parsing the filename is the half mechanism the
     split exists to avoid.
     """
-    monkeypatch.setattr(paths, 'MACHINE_ID', 'box-a')
+    monkeypatch.setattr(socket, 'gethostname', lambda: 'box-a')
 
     status.record(results(('system', ResourceVerdict.CONVERGED)), 'macos-personal-workstation', WHEN)
-    written = json.loads(paths.STATUS_FILE.read_text())
+    written = json.loads(paths.status_file().read_text())
 
     assert written['host'] == 'box-a'
     assert written['machine'] == 'macos-personal-workstation'
@@ -137,7 +133,7 @@ def test_the_document_names_the_box_as_well_as_the_profile_s_machine(state: Path
 def test_an_unwritable_state_directory_never_fails_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A check answered the question it was asked. Not being able to write a
     convenience file afterwards is not a reason to exit non-zero."""
-    monkeypatch.setattr(paths, 'STATE_HOME', tmp_path / 'file' / 'below' / 'a' / 'file')
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'file' / 'below' / 'a' / 'file'))
     (tmp_path / 'file').write_text('not a directory')
 
     status.record(results(('system', ResourceVerdict.ISSUE)), 'box', WHEN)
@@ -163,8 +159,8 @@ def want_schedule(*, enabled: bool) -> Path:
 
 @pytest.fixture
 def linux(tmp_path: Path, fake_bin: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
-    monkeypatch.setattr(periodic_job, 'INSTALLED', tmp_path / 'bin' / 'dotfiles')
     monkeypatch.setattr(periodic_job, 'is_darwin', lambda: False)
     want_schedule(enabled=True)
     return tmp_path / 'config' / 'systemd' / 'user'
@@ -200,8 +196,8 @@ def test_the_unit_names_the_installed_binary_not_whatever_is_on_path(linux: Path
     produced."""
     executable(fake_bin, 'systemctl')
     executable(fake_bin, 'dotfiles')
-    installed = tmp_path / 'bin' / 'dotfiles'
-    installed.parent.mkdir(exist_ok=True)
+    installed = tmp_path / '.local' / 'bin' / 'dotfiles'
+    installed.parent.mkdir(parents=True)
     installed.touch()
 
     schedule.apply(BOX)
@@ -224,7 +220,7 @@ def test_the_schedule_runs_the_check_and_nothing_else(linux: Path, fake_bin: Pat
     schedule.apply(BOX)
     execstart = next(line for line in (linux / 'dotfiles-check.service').read_text().splitlines() if line.startswith('ExecStart='))
 
-    assert execstart == f'ExecStart={periodic_job.INSTALLED} check --refresh'
+    assert execstart == f'ExecStart={periodic_job.installed_executable()} check --refresh'
 
 
 def test_drift_does_not_leave_the_unit_permanently_failed() -> None:
@@ -348,7 +344,6 @@ def test_a_profile_that_wants_the_timer_overrides_a_config_that_declines(linux: 
 def darwin(tmp_path: Path, fake_bin: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.delenv('XDG_CONFIG_HOME', raising=False)
-    monkeypatch.setattr(periodic_job, 'INSTALLED', tmp_path / 'bin' / 'dotfiles')
     monkeypatch.setattr(periodic_job, 'is_darwin', lambda: True)
     want_schedule(enabled=True)
     return tmp_path / 'Library' / 'LaunchAgents' / f'{schedule.LABEL}.plist'

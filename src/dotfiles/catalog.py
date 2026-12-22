@@ -1517,7 +1517,7 @@ def load(path: Path | None = None, *, system: Path | None = None, overlays: Sequ
     Each overlay's `install/system.yml` adds its rows to base's under the same
     section keys. A row name that two files declare in one section is refused.
     """
-    source = path or paths.PACKAGES_FILE
+    source = path or paths.packages_file()
     system_source = system or (source.parent / 'system.yml')
     overlay_systems = tuple(found for overlay in overlays if (found := overlay / 'install' / 'system.yml').is_file())
     declared = {

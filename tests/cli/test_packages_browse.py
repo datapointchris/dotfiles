@@ -10,9 +10,7 @@ to `boundary.Boundary` and becomes an exit code. Most tests call
 `declaration.main(argv)` directly, which is the same function with the click
 group taken off.
 
-`$DOTFILES_DIR` names the synthetic tree and `paths`' own derivation is re-run
-over it, because `paths` reads that variable once at import. Same two-step, and
-the same reasoning, as `tests/matrix/harness.rebind`.
+`$DOTFILES_DIR` names the synthetic tree, as it does in `tests/matrix/harness.py`.
 
 **Every read verb here speaks `--json`**, so a count or a field is asked for
 rather than recovered from the table it was printed in. `answered` is that one
@@ -31,7 +29,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import derivations
 import pytest
 import yaml
 from typer.testing import CliRunner
@@ -102,12 +99,9 @@ def state_color_preference(monkeypatch: pytest.MonkeyPatch, *, wanted: bool) -> 
 
 
 def point_at(root: Path, packages: dict[str, Any] | None, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A checkout holding one `packages.yml`, with `paths` re-derived over it.
+    """A checkout holding one `packages.yml`, with `$DOTFILES_DIR` naming it.
 
-    `$DOTFILES_DIR` is the knob the whole package resolves the repo through, and
-    setting it alone is not enough: `paths` derives `PACKAGES_FILE` from it once,
-    at import, so the constant still names `~/dotfiles`. `derivations.rerun`
-    re-executes the module body over the variable as it now stands.
+    That variable is the knob the whole package resolves the repo through.
 
     `packages` of None writes no file, which is how a test reaches the refusal
     `get_packages_file` raises when a checkout has no declaration.
@@ -121,9 +115,8 @@ def point_at(root: Path, packages: dict[str, Any] | None, monkeypatch: pytest.Mo
         (root / 'install' / 'packages.yml').write_text(yaml.safe_dump(packages, sort_keys=False))
 
     monkeypatch.setenv('DOTFILES_DIR', str(root))
-    derivations.rerun(monkeypatch)
     state_color_preference(monkeypatch, wanted=False)
-    return paths.REPO_ROOT
+    return paths.repo_root()
 
 
 @pytest.fixture

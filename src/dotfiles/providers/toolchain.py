@@ -136,7 +136,7 @@ def pinned_uv(config: Path | None = None) -> str:
     than becoming the float `0.1`. A rev frozen to a commit names its release only
     in the `# frozen:` comment, which YAML drops, so that comment is read from the text.
     """
-    path = config or paths.PRE_COMMIT_CONFIG
+    path = config or paths.pre_commit_config()
     try:
         text = path.read_text()
         declared = yaml.load(text, Loader=catalog.BASE_LOADER)

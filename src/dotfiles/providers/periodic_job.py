@@ -113,9 +113,11 @@ from it pins the schedule to directories that outlive nothing. `executable`
 records the same trap for the binary; this is it for the environment.
 """
 
-INSTALLED = Path.home() / '.local' / 'bin' / 'dotfiles'
-"""Where `uv tool install` puts the console script — `uv tool dir --bin`, the same
-directory `symlinks/core.py` names for the apps tree."""
+
+def installed_executable() -> Path:
+    """Where `uv tool install` puts the console script — `uv tool dir --bin`, the same
+    directory `symlinks/core.py` names for the apps tree."""
+    return Path.home() / '.local' / 'bin' / 'dotfiles'
 
 
 def executable() -> str:
@@ -132,9 +134,10 @@ def executable() -> str:
     PATH — a unit saying `dotfiles` runs on some machines and fails on others for
     reasons nothing in the unit explains.
     """
-    if INSTALLED.exists():
-        return str(INSTALLED)
-    return shutil.which('dotfiles') or str(INSTALLED)
+    installed = installed_executable()
+    if installed.exists():
+        return str(installed)
+    return shutil.which('dotfiles') or str(installed)
 
 
 def is_darwin() -> bool:

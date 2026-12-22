@@ -66,7 +66,7 @@ def observe(entry: catalogs.UserTimer, now: dt.datetime | None = None) -> State:
     try:
         last = timer_reports.latest(entry.name)
     except OSError as failed:
-        return State(Verdict.UNKNOWN, f'could not read its runs in {timer_reports.REPORTS_DIR}: {failed}', repair=Repair.NONE)
+        return State(Verdict.UNKNOWN, f'could not read its runs in {timer_reports.reports_dir()}: {failed}', repair=Repair.NONE)
     if last is None:
         since = installed_at(entry)
         if since is not None and now - since > overdue_after(entry):

@@ -474,8 +474,6 @@ def unbind_windows_terminal_resize_keys() -> Result:
 # The hooks git copies into every clone
 # ─────────────────────────────────────────────────────────────────────────────
 
-TEMPLATE_HOOK = paths.INSTALL_DIR / 'git' / 'template-hook'
-
 GIT_TEMPLATE_DIR = Path('.local') / 'share' / 'git' / 'templates'
 """Below the home directory, and the path `init.templateDir` names in
 common.gitconfig. Fixed rather than read from `$XDG_DATA_HOME`, because git
@@ -484,6 +482,10 @@ expands no variable in a config path and the two have to agree."""
 TEMPLATE_HOOK_STAGES = ('pre-commit', 'commit-msg')
 """The stages every pre-commit config here runs at. The hook reads its stage from
 its own name, so one source is written once per stage."""
+
+
+def template_hook_source() -> Path:
+    return paths.install_dir() / 'git' / 'template-hook'
 
 
 def template_hooks() -> tuple[Path, ...]:
@@ -505,14 +507,14 @@ def template_hook_fault(hook: Path, wanted: bytes) -> str:
     if stat.S_ISLNK(mode):
         return 'is a symlink, which git would copy into each clone as one'
     if not stat.S_ISREG(mode) or hook.read_bytes() != wanted:
-        return f'differs from {TEMPLATE_HOOK.name}'
+        return f'differs from {template_hook_source().name}'
     if not mode & stat.S_IXUSR:
         return 'is not executable, so git would skip it'
     return ''
 
 
 def git_template_hooks() -> State:
-    wanted = TEMPLATE_HOOK.read_bytes()
+    wanted = template_hook_source().read_bytes()
     faults = [(hook, fault) for hook in template_hooks() if (fault := template_hook_fault(hook, wanted))]
     if not faults:
         return State(Verdict.MATCHED)
@@ -598,7 +600,7 @@ def write_git_template_hooks() -> Result:
     that clone. Such a copy is named in the result, which is partial rather than
     failed, because no later apply could write it either.
     """
-    source = TEMPLATE_HOOK.read_bytes()
+    source = template_hook_source().read_bytes()
     retired = {held for hook in template_hooks() if (held := held_template(hook)) is not None and held != source}
     for hook in template_hooks():
         try:

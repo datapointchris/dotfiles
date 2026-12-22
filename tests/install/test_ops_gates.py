@@ -22,7 +22,7 @@ import pytest
 
 from dotfiles import paths
 
-OPS = paths.INSTALL_DIR / 'ops'
+OPS = paths.install_dir() / 'ops'
 
 FINDING = re.compile(r'^\S+:\d+  (test_\w+)$', re.MULTILINE)
 """One reported test per line, which is what a count is read off rather than the summary sentence."""

@@ -9,7 +9,6 @@ an unrelated "no such file" from whichever command ran first.
 
 from __future__ import annotations
 
-import importlib
 from pathlib import Path
 
 import pytest
@@ -26,7 +25,7 @@ def make_checkout(root: Path) -> Path:
 def test_the_real_repo_is_recognized() -> None:
     """Guards every other test here: if the marker were wrong, all of them pass
     while the recognizer recognizes nothing."""
-    assert paths.looks_like_repo(paths.REPO_ROOT)
+    assert paths.looks_like_repo(paths.repo_root())
 
 
 def test_a_directory_without_the_marker_is_not_a_checkout(tmp_path: Path) -> None:
@@ -37,12 +36,8 @@ def test_the_environment_wins_even_over_a_tree_that_is_incomplete(tmp_path: Path
     """DOTFILES_DIR is the injection point tests use, and a fixture is often only
     the few files one check needs — so validating it would break the seam."""
     monkeypatch.setenv('DOTFILES_DIR', str(tmp_path))
-    importlib.reload(paths)
-    try:
-        assert tmp_path.resolve() == paths.REPO_ROOT
-    finally:
-        monkeypatch.undo()
-        importlib.reload(paths)
+
+    assert tmp_path.resolve() == paths.repo_root()
 
 
 def test_an_editable_install_resolves_by_walking_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

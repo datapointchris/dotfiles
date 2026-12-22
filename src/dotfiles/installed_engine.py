@@ -145,7 +145,7 @@ def source_named() -> str:
 def declared_indexes() -> dict[str, str]:
     """The package indexes the base declares, by name, for the line that tells a box to install from one."""
     try:
-        declared = yaml.safe_load(paths.PACKAGES_FILE.read_text()).get(catalog.UV_INDEXES)
+        declared = yaml.safe_load(paths.packages_file().read_text()).get(catalog.UV_INDEXES)
     except (OSError, yaml.YAMLError, AttributeError):
         return {}
     return catalog.uv_indexes(declared)[0]

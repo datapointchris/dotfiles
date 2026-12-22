@@ -1,15 +1,11 @@
 """What the autouse guards in `tests/conftest.py` refuse, and the roots they refuse under.
 
 A module rather than fixtures on the guards themselves. `pythonpath` puts `tests/`
-on the path, which is how `derivations`, `spies` and `runlogs` are already reached
+on the path, which is how `spies` and `runlogs` are already reached
 by bare name, and it is what lets `tests/test_guards.py` read these at import —
 a fixture value cannot be read at module scope, so a table of probes would have to
 sit beside a docstring asserting its own independence rather than beside something
 that checks it.
-
-**Imported below `tests/conftest.py`'s `DOTFILES_DIR` line, never above it.** This
-reaches `dotfiles.paths`, which resolves the repo root once at import, and that
-file asserts the module is still unimported until the root is pinned.
 """
 
 from __future__ import annotations
@@ -19,7 +15,7 @@ from pathlib import Path
 from dotfiles import paths
 from dotfiles import settings
 
-STATE_HOME = paths.STATE_HOME
+STATE_HOME = paths.state_home()
 CONFIG_DIR = settings.config_file().parent
 DATA_DIR = paths.xdg_home('XDG_DATA_HOME', '.local/share') / 'dotfiles'
 OWNED: tuple[Path, ...] = (STATE_HOME, CONFIG_DIR, DATA_DIR)

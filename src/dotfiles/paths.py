@@ -4,6 +4,10 @@ Everything else asks here rather than walking up from `__file__`. That habit is
 what let the symlink manager read `DOTFILES` — an environment variable nothing in
 this repo sets — while every shell script exported `DOTFILES_DIR`, so the two
 agreed only by the accident of the checkout being at ~/dotfiles.
+
+**A path that the environment, the home or the hostname decides is a function,**
+so it is read when it is asked for and setting the variable is all that moves it.
+`PACKAGED_BASE` is a constant because it follows this file instead.
 """
 
 import os
@@ -59,7 +63,8 @@ def clone() -> Path | None:
     tree from the one that apply deploys. A tool install, which deploys its
     packaged base, builds from `~/dotfiles` where a box that develops dotfiles keeps it.
     """
-    candidate = Path.home() / 'dotfiles' if REPO_ROOT == PACKAGED_BASE else REPO_ROOT
+    root = repo_root()
+    candidate = Path.home() / 'dotfiles' if root == PACKAGED_BASE else root
     if (candidate / '.git').exists() and looks_like_repo(candidate):
         return candidate.resolve()
     return None
@@ -80,22 +85,39 @@ def under_home(path: Path, home: Path | None = None) -> str:
         return str(path)
 
 
-REPO_ROOT = repo_root()
+def pyproject_file() -> Path:
+    return repo_root() / 'pyproject.toml'
 
-PYPROJECT_FILE = REPO_ROOT / 'pyproject.toml'
-PRE_COMMIT_CONFIG = REPO_ROOT / '.pre-commit-config.yaml'
-INSTALL_DIR = REPO_ROOT / 'install'
-PACKAGES_FILE = INSTALL_DIR / 'packages.yml'
-FLAGS_FILE = INSTALL_DIR / 'flags.yml'
 
-# State rather than cache or data: it survives runs, nobody authored it, and
-# deleting it changes what the tool can answer rather than costing a recompute. Each
-# machine keeps its own, and nothing else writes into it.
-#
-# Every name still carries the host. A log shipper reading the directory takes the
-# box from the name, and a file handed elsewhere still says where it came from.
-STATE_HOME = xdg_home('XDG_STATE_HOME', '.local/state') / 'dotfiles'
-RUNS_DIR = STATE_HOME / 'runs'
+def pre_commit_config() -> Path:
+    return repo_root() / '.pre-commit-config.yaml'
+
+
+def install_dir() -> Path:
+    return repo_root() / 'install'
+
+
+def packages_file() -> Path:
+    return install_dir() / 'packages.yml'
+
+
+def flags_file() -> Path:
+    return install_dir() / 'flags.yml'
+
+
+def state_home() -> Path:
+    """State rather than cache or data: it survives runs, nobody authored it, and
+    deleting it changes what the tool can answer rather than costing a recompute.
+    Each machine keeps its own, and nothing else writes into it.
+
+    Every name still carries the host. A log shipper reading the directory takes
+    the box from the name, and a file handed elsewhere still says where it came from.
+    """
+    return xdg_home('XDG_STATE_HOME', '.local/state') / 'dotfiles'
+
+
+def runs_dir() -> Path:
+    return state_home() / 'runs'
 
 
 def machine_id() -> str:
@@ -111,10 +133,12 @@ def machine_id() -> str:
     return socket.gethostname().split('.')[0].lower()
 
 
-MACHINE_ID = machine_id()
+def status_file() -> Path:
+    return state_home() / f'status-{machine_id()}.json'
 
-STATUS_FILE = STATE_HOME / f'status-{MACHINE_ID}.json'
-REPAIRED_FILE = STATE_HOME / f'repaired-{MACHINE_ID}.json'
+
+def repaired_file() -> Path:
+    return state_home() / f'repaired-{machine_id()}.json'
 
 
 def uv_tool_dir() -> Path:
@@ -131,11 +155,7 @@ def uv_tool_dir() -> Path:
 
 
 def cache_home() -> Path:
-    """Where this tool's caches live, re-read on every call.
-
-    A function rather than a constant, so `$XDG_CACHE_HOME` redirects it without a
-    module patch somebody has to remember.
-    """
+    """Where this tool's caches live."""
     return xdg_home('XDG_CACHE_HOME', '.cache') / 'dotfiles'
 
 
@@ -164,11 +184,8 @@ def staging_dir() -> Path:
     merging: `providers.locate` reads across them newest-first, and an entry the
     sparse bundle omits falls through to the older full bundle carrying it.
 
-    **Cache rather than state, whatever the recovery cost.** `STATE_HOME` holds what
+    **Cache rather than state, whatever the recovery cost.** `state_home` holds what
     only this box can answer about its own past, and a bundle can be fetched or
     built again.
-
-    A function rather than a constant, so `$DOTFILES_BUNDLE` is read on every call
-    and a test cannot miss rebinding it.
     """
     return Path(os.environ.get('DOTFILES_BUNDLE') or cache_home() / 'staged')

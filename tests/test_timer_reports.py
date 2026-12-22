@@ -44,7 +44,7 @@ def installed_probe(tmp_path: Path, fake_bin: Path, monkeypatch: pytest.MonkeyPa
     """The probe row's units installed on a Linux box whose systemctl answers yes."""
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
     monkeypatch.setattr(periodic_job, 'is_darwin', lambda: False)
-    monkeypatch.setattr(timer_reports, 'REPORTS_DIR', tmp_path / 'reports')
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
     systemctl = fake_bin / 'systemctl'
     systemctl.write_text('#!/bin/sh\nexit 0\n')
     systemctl.chmod(systemctl.stat().st_mode | stat.S_IEXEC)
@@ -79,7 +79,7 @@ def test_an_overlay_s_rows_list_and_show_beside_each_newest_recorded_run(tmp_pat
         )
     )
     profiles.default_path().write_text(f'schema_version: 1\nmachine: box\nplatform: linux\noverlays: [{overlay}]\n')
-    monkeypatch.setattr(timer_reports, 'REPORTS_DIR', tmp_path / 'reports')
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
     timer_reports.record(timer_reports.run(probe))
     newest = timer_reports.record(timer_reports.run(probe)).read_text().splitlines()[-1]
 

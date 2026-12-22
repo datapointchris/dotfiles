@@ -1413,7 +1413,7 @@ def build(
     machine_name = profile.machine
     try:
         base_only = dc.replace(profile, overlays=())
-        machine = machines.load(base_only, paths.REPO_ROOT, source=Path(f'{machine_name}.yml'), home=Path.home())
+        machine = machines.load(base_only, paths.repo_root(), source=Path(f'{machine_name}.yml'), home=Path.home())
         plan = resolve.resolve(catalog.load(), machine)
     except (catalog.CatalogError, machines.MachineError, profiles.ProfileError) as refused:
         raise BundleError(str(refused)) from refused

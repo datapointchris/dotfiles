@@ -39,8 +39,8 @@ is not installed into, and that exits `Could not find package 'dotfiles' in your
 Python path` rather than reporting a contract.
 """
 
-CONFIG = paths.PYPROJECT_FILE
-"""The file the hook reads. `paths.REPO_ROOT` is the checkout the suite lives in,
+CONFIG = paths.pyproject_file()
+"""The file the hook reads. `paths.repo_root()` is the checkout the suite lives in,
 because the root conftest pins `DOTFILES_DIR` to it before anything resolves."""
 
 CONTRACT = 'name = "Layered architecture"\n'
@@ -53,7 +53,7 @@ def contract(config: Path) -> subprocess.CompletedProcess[str]:
         [str(LINT_IMPORTS), '--config', str(config), '--no-cache'],
         capture_output=True,
         text=True,
-        cwd=paths.REPO_ROOT,
+        cwd=paths.repo_root(),
     )
 
 

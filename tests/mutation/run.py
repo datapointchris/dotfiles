@@ -45,7 +45,7 @@ from mutation import targets as target_list
 MARKERS = ('pyproject.toml', 'install/packages.yml')
 """What identifies the checkout.
 
-Anchored on files rather than on `paths.REPO_ROOT`, which honors an inherited `$DOTFILES_DIR`. A harness reading it
+Anchored on files rather than on `paths.repo_root()`, which honors an inherited `$DOTFILES_DIR`. A harness reading it
 could measure `main` while reporting on a worktree. `tests/e2e/harness.py` anchors on the same files.
 """
 
@@ -464,7 +464,7 @@ def measure(
 
 
 def machine_id() -> str:
-    return paths.MACHINE_ID
+    return paths.machine_id()
 
 
 def changed_lines(repo: Path, since: str) -> dict[str, set[int]]:
@@ -569,8 +569,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     say(f'contexts {"measured" if measured else "cached"}: {cached}')
 
     run = measure(setup, chosen, contexts, limit=parsed.limit, lines=lines)
-    directory = parsed.runs_dir if parsed.runs_dir is not None else paths.STATE_HOME / 'mutation-runs'
-    machine = parsed.machine or paths.MACHINE_ID
+    directory = parsed.runs_dir if parsed.runs_dir is not None else paths.state_home() / 'mutation-runs'
+    machine = parsed.machine or paths.machine_id()
     written = score.record(run, directory, machine)
     # This box's own history and nobody else's. The state directory can hold other
     # machines' files, so its newest file may be another machine's measurement of

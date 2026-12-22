@@ -63,12 +63,12 @@ def test_only_privilege_py_contains_the_string_sudo() -> None:
     those sentences to satisfy a grep would remove the reasoning this depends on.
     """
     offenders: list[str] = []
-    for module in sorted((paths.REPO_ROOT / 'src' / 'dotfiles').rglob('*.py')):
+    for module in sorted((paths.repo_root() / 'src' / 'dotfiles').rglob('*.py')):
         if module.name == 'privilege.py':
             continue
         tree = ast.parse(module.read_text())
         literals = [node for node in ast.walk(tree) if isinstance(node, ast.Constant) and node.value == 'sudo']
-        offenders.extend(f'{module.relative_to(paths.REPO_ROOT)}:{node.lineno}' for node in literals)
+        offenders.extend(f'{module.relative_to(paths.repo_root())}:{node.lineno}' for node in literals)
 
     assert not offenders, 'only privilege.py may escalate; these pass sudo as a literal: ' + ', '.join(offenders)
 
@@ -89,13 +89,13 @@ def test_no_reading_verb_is_handed_an_authorization() -> None:
     protocol does not quietly stop this from matching anything.
     """
     offenders: list[str] = []
-    for module in sorted((paths.REPO_ROOT / 'src' / 'dotfiles' / 'resources').rglob('*.py')):
+    for module in sorted((paths.repo_root() / 'src' / 'dotfiles' / 'resources').rglob('*.py')):
         tree = ast.parse(module.read_text())
         for node in ast.walk(tree):
             if not isinstance(node, ast.FunctionDef) or node.name in WRITING:
                 continue
             named = [arg.arg for arg in node.args.args if arg.arg == 'privilege']
-            offenders.extend(f'{module.relative_to(paths.REPO_ROOT)}:{node.lineno} {node.name}' for _ in named)
+            offenders.extend(f'{module.relative_to(paths.repo_root())}:{node.lineno} {node.name}' for _ in named)
 
     assert not offenders, 'only ' + ' and '.join(WRITING) + ' take an authorization; these also do: ' + ', '.join(offenders)
 

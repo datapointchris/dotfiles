@@ -588,7 +588,7 @@ STORE_SECRET = f'place the secret: {SET_SECRET}'
 
 
 def secret_path() -> Path:
-    return paths.STATE_HOME / SECRET_FILENAME
+    return paths.state_home() / SECRET_FILENAME
 
 
 def held_secret() -> bytes:

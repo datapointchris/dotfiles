@@ -135,7 +135,7 @@ def run(name: str = NameArgument, as_json: bool = JsonOption) -> None:
     try:
         path = timer_reports.record(line)
     except OSError as failed:
-        err_console.print(f'{name}: could not record the run in {timer_reports.REPORTS_DIR}: {failed}', soft_wrap=True)
+        err_console.print(f'{name}: could not record the run in {timer_reports.reports_dir()}: {failed}', soft_wrap=True)
         sys.stderr.write(json.dumps(line) + '\n')
         raise typer.Exit(ExitCode.ISSUE) from failed
     if as_json:

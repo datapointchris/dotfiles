@@ -53,7 +53,7 @@ def coordinate_directories(tree: Path) -> set[str]:
 
 @pytest.mark.parametrize('tree', TREES)
 def test_every_directory_in_a_tree_is_common_or_a_real_coordinate(tree: str) -> None:
-    root = paths.REPO_ROOT / tree
+    root = paths.repo_root() / tree
     top_level = {path.name for path in root.iterdir() if path.is_dir()}
 
     assert top_level - NOT_COORDINATES <= set(axes.AXIS_DIRS.values())
@@ -99,7 +99,7 @@ def deployed_paths(source: Path) -> tuple[Path, ...]:
 def test_no_two_variants_ever_claim_one_target(coordinates: axes.Coordinates, tmp_path: Path) -> None:
     claimed: dict[Path, str] = {}
 
-    for source, destination, origin in core.sources(paths.REPO_ROOT, coordinates, tmp_path):
+    for source, destination, origin in core.sources(paths.repo_root(), coordinates, tmp_path):
         for relative in deployed_paths(source):
             target = destination / relative
             assert target not in claimed, f'{origin} and {claimed[target]} both deploy {target}'

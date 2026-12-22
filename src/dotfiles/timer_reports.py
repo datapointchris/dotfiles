@@ -20,7 +20,6 @@ from typing import Any
 from dotfiles import catalog as catalogs
 from dotfiles import paths
 
-REPORTS_DIR = paths.STATE_HOME / 'timer-reports'
 KEEP_DAYS = 30
 
 TAIL_BYTES = 4 * 1024
@@ -29,6 +28,10 @@ an agent tails it, so a run keeps enough to diagnose and no more."""
 
 LONGEST_RUN_SECONDS = 2 * 60 * 60
 """The longest a run may take, so a hung command ends and its timer fires again."""
+
+
+def reports_dir() -> Path:
+    return paths.state_home() / 'timer-reports'
 
 
 def run_seconds(entry: catalogs.UserTimer) -> int:
@@ -86,7 +89,7 @@ def run(entry: catalogs.UserTimer) -> dict[str, Any]:
         summary = report['summary']
     return {
         'timestamp': started.isoformat().replace('+00:00', 'Z'),
-        'host': paths.MACHINE_ID,
+        'host': paths.machine_id(),
         'timer': entry.name,
         'outcome': 'pass' if passed else 'fail',
         'summary': summary,
@@ -99,16 +102,16 @@ def run(entry: catalogs.UserTimer) -> dict[str, Any]:
 
 def own_files(directory: Path) -> list[Path]:
     """This host's files, newest day first. Matched on the whole host, so `box` never reads `my-box`'s."""
-    mine = [path for path in directory.glob('*.jsonl') if path.name[11:] == f'{paths.MACHINE_ID}.jsonl']
+    mine = [path for path in directory.glob('*.jsonl') if path.name[11:] == f'{paths.machine_id()}.jsonl']
     return sorted(mine, reverse=True)
 
 
 def record(line: dict[str, Any], directory: Path | None = None) -> Path:
     """Append the line to today's file for this host, and drop this host's files past KEEP_DAYS."""
-    directory = directory or REPORTS_DIR
+    directory = directory or reports_dir()
     directory.mkdir(parents=True, exist_ok=True)
     day = line['timestamp'][:10]
-    path = directory / f'{day}-{paths.MACHINE_ID}.jsonl'
+    path = directory / f'{day}-{paths.machine_id()}.jsonl'
     with path.open('a') as out:
         out.write(json.dumps(line) + '\n')
     oldest = (dt.date.fromisoformat(day) - dt.timedelta(days=KEEP_DAYS)).isoformat()
@@ -120,7 +123,7 @@ def record(line: dict[str, Any], directory: Path | None = None) -> Path:
 
 def latest(name: str, directory: Path | None = None) -> dict[str, Any] | None:
     """This host's newest line for the timer, or None where none is kept."""
-    directory = directory or REPORTS_DIR
+    directory = directory or reports_dir()
     for path in own_files(directory) if directory.is_dir() else []:
         found = None
         for raw in path.read_text().splitlines():

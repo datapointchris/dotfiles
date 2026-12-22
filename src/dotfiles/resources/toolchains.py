@@ -182,7 +182,7 @@ class ToolchainsResource:
         module_env = toolchain.go_env_setting(go_probe, GONOSUMDB_VAR) if go_probe else None
 
         try:
-            uv_pin, uv_unpinned = toolchain.pinned_uv(session.repo / paths.PRE_COMMIT_CONFIG.name), ''
+            uv_pin, uv_unpinned = toolchain.pinned_uv(session.repo / paths.pre_commit_config().name), ''
         except toolchain.UnpinnedUv as error:
             uv_pin, uv_unpinned = '', str(error)
         uv_item = next((item for item in plan.for_resource(NAME) if item.name == UV_RUNTIME), None)

@@ -266,7 +266,7 @@ def render(run: Run, comparison: Comparison | None = None) -> list[str]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description='What the last mutation run concluded, and what changed since the one before it')
-    parser.add_argument('--runs-dir', type=Path, default=paths.STATE_HOME / 'mutation-runs')
+    parser.add_argument('--runs-dir', type=Path, default=paths.state_home() / 'mutation-runs')
     parser.add_argument('--machine', default=None, help='Only runs from this box (default: every box that shares the directory)')
     parsed = parser.parse_args(argv)
 

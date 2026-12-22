@@ -676,7 +676,7 @@ def test_the_non_interactive_shell_sees_what_the_run_installed() -> None:
     outside a login shell all get. Anything only `.zshrc` adds exists for a human
     at a prompt and for nobody else.
     """
-    zshenv = (paths.REPO_ROOT / 'configs' / 'common' / '.config' / 'zsh' / '.zshenv').read_text()
+    zshenv = (paths.repo_root() / 'configs' / 'common' / '.config' / 'zsh' / '.zshenv').read_text()
     exported = [line for line in zshenv.splitlines() if line.startswith('export PATH=')]
     assert exported, '.zshenv no longer sets PATH'
 

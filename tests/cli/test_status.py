@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import socket
 from pathlib import Path
 
-import derivations
 import pytest
 
 from dotfiles import paths
@@ -30,7 +30,7 @@ def state_at(monkeypatch: pytest.MonkeyPatch, xdg_state: Path) -> Path:
     """Put `$XDG_STATE_HOME` at `xdg_state` and hand back the directory that derives from it.
 
     `status-box.json` is the filename this produces, and it is produced rather
-    than written down. `STATUS_FILE` carries the *hostname*, never the machine
+    than written down. `status_file` carries the *hostname*, never the machine
     name `record` is passed — two boxes legitimately declare one manifest, and
     keying the file on it would have the second overwrite the first in a shared
     directory. A fixture spelling the name itself cannot tell those apart, so it
@@ -42,8 +42,8 @@ def state_at(monkeypatch: pytest.MonkeyPatch, xdg_state: Path) -> Path:
     `status-Box.local.json` beside `status-box.json`.
     """
     monkeypatch.setenv('XDG_STATE_HOME', str(xdg_state))
-    derivations.rerun(monkeypatch, hostname='Box.local')
-    return paths.STATE_HOME
+    monkeypatch.setattr(socket, 'gethostname', lambda: 'Box.local')
+    return paths.state_home()
 
 
 def when() -> dt.datetime:

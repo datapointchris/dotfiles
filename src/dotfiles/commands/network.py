@@ -300,7 +300,7 @@ def declared(machine: machines.Machine, measurement: network.Measurement) -> Dec
     Read through `registry.hosts`, the same answer an apply routes by, so the two
     cannot name different hosts for one item.
     """
-    routes = routing.read(offline=False, declared_at=routing.stacked_copy(paths.REPO_ROOT, machine.overlays, machine.coordinates))
+    routes = routing.read(offline=False, declared_at=routing.stacked_copy(paths.repo_root(), machine.overlays, machine.coordinates))
     refused = {verdict.landed or verdict.probe.host for verdict in measurement.verdicts if not verdict.reachable}
     reached = (verdict for verdict in measurement.verdicts if verdict.reachable)
     reached_hosts = chain.from_iterable((verdict.probe.host, verdict.landed) for verdict in reached)

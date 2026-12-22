@@ -27,7 +27,7 @@ from pathlib import Path
 
 from dotfiles import paths
 
-RUNS_DIR = paths.STATE_HOME / 'test-runs'
+RUNS_DIR = paths.state_home() / 'test-runs'
 
 
 def runs() -> list[Path]:

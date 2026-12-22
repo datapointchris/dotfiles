@@ -7,17 +7,7 @@ a real `$XDG_CACHE_HOME`; the uv tools are real receipts under a real
 `$UV_TOOL_DIR`. Nothing in `src/dotfiles/` is stubbed, so what a matrix test
 measures is what the CLI does.
 
-**Two seams are read once, at import, and so cannot be reached by setting the
-variable alone.** `paths` derives eleven constants from `$DOTFILES_DIR` and the
-XDG variables at module scope, and `Session.repo`'s default is one of them, frozen
-into the generated `__init__` when the dataclass was created. `rebind` runs the
-module's own derivation again and rewrites that captured default — it invents no
-value, and the environment variable is still what decides. Without it every matrix
-test would measure `~/dotfiles`'s own declaration, which is the machine-independence
-the suite exists to keep.
-
-**In process rather than in a subprocess**, and the guards are the whole reason. A
-`python -m dotfiles.main` would need no rebinding at all — but
+**In process rather than in a subprocess**, and the guards are the whole reason.
 `no_installing_on_this_machine` guards `subprocess` inside this interpreter, and so
 does the network guard in `conftest.py`. A CLI run outside it can install and can
 reach GitHub, with nothing able to say it did.
@@ -27,7 +17,6 @@ from __future__ import annotations
 
 import dataclasses as dc
 import datetime as dt
-import inspect
 import json
 import os
 import stat
@@ -35,12 +24,10 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import derivations
 import pytest
 import yaml
 from typer.testing import CliRunner
 
-from dotfiles import deploy
 from dotfiles import envfile
 from dotfiles import paths
 from dotfiles import registry
@@ -51,7 +38,6 @@ from dotfiles.providers import bundle
 from dotfiles.providers import toolchain
 from dotfiles.refusal import Refusal
 from dotfiles.session import Session
-from dotfiles.symlinks import core
 
 
 class ReachedTheNetwork(BaseException):
@@ -381,7 +367,7 @@ class Sandbox:
 
     @property
     def status_file(self) -> Path:
-        return self.state / 'dotfiles' / f'status-{paths.MACHINE_ID}.json'
+        return self.state / 'dotfiles' / f'status-{paths.machine_id()}.json'
 
     @property
     def run_files(self) -> list[Path]:
@@ -581,11 +567,7 @@ def unwrapped(text: str) -> str:
 
 
 def build(root: Path, monkeypatch: pytest.MonkeyPatch) -> Sandbox:
-    """One machine's directories, the variables naming them, and a declaration.
-
-    Ordered: make the directories, name them, write the declaration, then rebind.
-    The rebinding reads the variables, so it has to come last.
-    """
+    """One machine's directories, the variables naming them, and a declaration."""
     box = Sandbox(
         root=root,
         home=root / 'home',
@@ -612,7 +594,6 @@ def build(root: Path, monkeypatch: pytest.MonkeyPatch) -> Sandbox:
     name_the_directories(box, monkeypatch)
     silence_the_ambient_environment(monkeypatch)
     write_declaration(box.repo, machine=box.machine, profile_path=box.profile_path)
-    rebind(box, monkeypatch)
     # An absolute path, so an offline run would otherwise accept this desk's `/usr/bin/node`.
     monkeypatch.setattr(registry, 'PACKAGED_NODE', {manager: (root / 'packaged' / 'node',) for manager in PackageManager})
 
@@ -666,65 +647,6 @@ def silence_the_ambient_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     # system-wide `user.email` answers `identity check` differently from one
     # without. $HOME already redirects the other two rungs.
     monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Rebinding what was derived at import
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def rebind(box: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Re-run the derivations that already happened, now that the variables say this.
-
-    `derivations.rerun` covers everything `paths` computed at import, and is
-    shared with the trees outside this one that need the same thing. What is left
-    here is the sandbox's own half: the symlink manager's two roots, and the
-    captured defaults below.
-
-    `Session.repo` is not a module constant but a captured *function default*,
-    evaluated when the function object was created and unreachable through the
-    module afterwards. The CLI builds its own Session, so without this every leaf
-    would read `~/dotfiles`'s declaration however the sandbox is configured.
-
-    `deploy.GIT_CONFIG_ENTRY` and `deploy.HOME_GITCONFIG` are `Path.home()` at
-    import, and `tests/cli/test_deploy.py` imports `dotfiles.deploy` at collection,
-    before any sandbox exists. Every whole-machine `apply` ends in
-    `deploy.epilogue`, which creates the first and unlinks the second, so unbound
-    they name the real home: a fresh CI runner gains a `~/.config/git/config` and
-    loses a `~/.gitconfig`.
-    """
-    derivations.rerun(monkeypatch)
-    repo = paths.REPO_ROOT
-
-    monkeypatch.setattr(core, 'DOTFILES_DIR', repo)
-    monkeypatch.setattr(core, 'TARGET_DIR', box.home.resolve())
-    monkeypatch.setattr(deploy, 'GIT_CONFIG_ENTRY', box.home / '.config' / 'git' / 'config')
-    monkeypatch.setattr(deploy, 'HOME_GITCONFIG', box.home / '.gitconfig')
-
-    rebind_default(monkeypatch, Session.__init__, 'repo', repo)
-
-
-def rebind_default(monkeypatch: pytest.MonkeyPatch, function: Any, parameter: str, value: Any) -> None:
-    """Replace one captured default in an already-created function.
-
-    A default is evaluated once, when the `def` runs, and stored on the function
-    object — so `paths.REPO_ROOT = x` after the fact changes nothing about a
-    signature that read it at import. Setting the class attribute does not either:
-    a dataclass bakes the value into the generated `__init__`'s defaults tuple, and
-    `Session().repo` still answers the old path.
-
-    The position is computed from the signature rather than written down, so a
-    parameter added before this one cannot silently move the value onto its
-    neighbor.
-    """
-    spec = inspect.getfullargspec(function)
-    defaults = list(spec.defaults or ())
-    offset = len(spec.args) - len(defaults)
-    index = spec.args.index(parameter) - offset
-    if index < 0:
-        raise ValueError(f'{function.__qualname__} takes {parameter} without a default')
-    defaults[index] = value
-    monkeypatch.setattr(function, '__defaults__', tuple(defaults))
 
 
 # ─────────────────────────────────────────────────────────────────────────────

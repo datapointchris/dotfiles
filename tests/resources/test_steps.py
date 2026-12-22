@@ -479,7 +479,7 @@ def test_a_hook_linked_to_its_source_is_drift_and_is_replaced_by_a_file(home: Pa
     `pre-commit install` there would write through it into this repo."""
     pre_commit, _ = steps.template_hooks()
     pre_commit.parent.mkdir(parents=True)
-    pre_commit.symlink_to(steps.TEMPLATE_HOOK)
+    pre_commit.symlink_to(steps.template_hook_source())
     assert steps.observe('git-template-hooks', ANY_RUN).verdict is Verdict.STALE
 
     assert steps.apply('git-template-hooks', Privilege(), ANY_RUN).ok
@@ -529,7 +529,7 @@ def test_replacing_the_template_rewrites_its_copies_in_clones_and_leaves_edits(h
 
     assert steps.apply('git-template-hooks', Privilege(), ANY_RUN).ok
 
-    source = steps.TEMPLATE_HOOK.read_bytes()
+    source = steps.template_hook_source().read_bytes()
     for stage in steps.TEMPLATE_HOOK_STAGES:
         assert (home / 'copied' / '.git' / 'hooks' / stage).read_bytes() == source
     assert edited.read_bytes() == old + b'echo mine\n'
@@ -552,7 +552,7 @@ def test_pre_commit_install_takes_the_template_hook_as_its_own(templated_repo: P
 
 
 def declared() -> tuple[catalog.Entry, ...]:
-    return catalog.load(paths.PACKAGES_FILE).section('steps')
+    return catalog.load(paths.packages_file()).section('steps')
 
 
 def test_every_declared_step_has_a_pair_of_functions() -> None:
@@ -586,7 +586,7 @@ def test_the_windows_font_path_is_asked_of_windows_not_read_from_the_environment
     """`WINDOWS_USER` is declared in flags.yml but lives below the OVERRIDES
     marker in ~/.env and is set by hand, so it is absent during the very first
     install — the run that needs this most."""
-    source = (paths.REPO_ROOT / 'src' / 'dotfiles' / 'providers' / 'steps.py').read_text()
+    source = (paths.repo_root() / 'src' / 'dotfiles' / 'providers' / 'steps.py').read_text()
 
     assert "os.environ.get('WINDOWS_USER')" not in source
     assert 'cmd.exe' in source

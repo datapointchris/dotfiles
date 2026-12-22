@@ -201,7 +201,7 @@ def test_a_link_into_a_repo_sibling_is_foreign(tmp_path, monkeypatch):
     link = home / '.zshrc'
     link.symlink_to(backup / '.zshrc')
 
-    monkeypatch.setattr(core, 'DOTFILES_DIR', repo)
+    monkeypatch.setenv('DOTFILES_DIR', str(repo))
 
     assert core.link_ownership(link, repo) is core.Ownership.FOREIGN
 
@@ -216,7 +216,7 @@ def test_a_link_into_the_repo_is_still_ours(tmp_path, monkeypatch):
     link = home / '.zshrc'
     link.symlink_to(repo / 'common' / '.zshrc')
 
-    monkeypatch.setattr(core, 'DOTFILES_DIR', repo)
+    monkeypatch.setenv('DOTFILES_DIR', str(repo))
 
     assert core.link_ownership(link, repo) is core.Ownership.OURS
 
@@ -263,7 +263,7 @@ def deployed_config_depths() -> tuple[int, ...]:
     goes — one for `common/`, two for an `<axis>/<value>/` directory — and
     both are dropped at the destination. What is left is the deployed depth.
     """
-    root = paths.REPO_ROOT / 'configs'
+    root = paths.repo_root() / 'configs'
     files = (path for path in root.rglob('*') if path.is_file())
     carried = []
     for path in files:
@@ -489,7 +489,7 @@ def test_the_walk_scans_a_root_whose_own_path_is_excluded(tmp_path: Path) -> Non
     the root as a parameter, so this is reachable — and the traversal this replaced
     refused, returning one link where this returns three.
 
-    No machine reaches the difference: `TARGET_DIR` is `$HOME` and no home
+    No machine reaches the difference: the root scanned is `$HOME` and no home
     directory carries a component from `EXCLUDE_SEARCH_DIRS`. It is pinned because
     the equivalence claim is otherwise stated without its one exception.
     """

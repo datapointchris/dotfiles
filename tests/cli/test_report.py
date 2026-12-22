@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import socket
 from pathlib import Path
 
-import derivations
 import pytest
 from typer.testing import CliRunner
 
@@ -47,8 +47,8 @@ def runs_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     prints are the same on every desk as the `machine` the records carry.
     """
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
-    derivations.rerun(monkeypatch, hostname=MACHINE)
-    return paths.RUNS_DIR
+    monkeypatch.setattr(socket, 'gethostname', lambda: MACHINE)
+    return paths.runs_dir()
 
 
 def change(item: str, verdict: Verdict) -> Change:

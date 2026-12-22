@@ -178,13 +178,13 @@ def test_a_tool_set_installing_npm_globals_also_installs_fnm() -> None:
     Asked of every tool set in base, each resolved as the only thing a box takes,
     so one added tomorrow is covered the day it is written.
     """
-    declaration = catalog.load(paths.PACKAGES_FILE)
+    declaration = catalog.load(paths.packages_file())
     fnm = declaration.find('cargo_packages', 'fnm')
     assert fnm is not None, 'fnm is the node toolchain; nothing else puts a node on PATH'
-    flag_data = validate.machines.flags_declared(paths.REPO_ROOT)
+    flag_data = validate.machines.flags_declared(paths.repo_root())
 
-    for name, path in sorted(validate.machines.tool_set_files(paths.REPO_ROOT, (), []).items()):
-        machine = validate.tool_set_alone(name, path, paths.REPO_ROOT, flag_data)
+    for name, path in sorted(validate.machines.tool_set_files(paths.repo_root(), (), []).items()):
+        machine = validate.tool_set_alone(name, path, paths.repo_root(), flag_data)
         npm = machine.subscription('npm_globals')
         if not any(npm.wants(entry) for entry in declaration.section('npm_globals')):
             continue
@@ -194,7 +194,7 @@ def test_a_tool_set_installing_npm_globals_also_installs_fnm() -> None:
 def test_fnm_overrides_both_target_triples() -> None:
     """fnm names its assets after the OS word — `fnm-linux.zip`, `fnm-macos.zip` —
     so the bare `{target}` triple 404s on every bundle build."""
-    fnm = catalog.load(paths.PACKAGES_FILE).find('cargo_packages', 'fnm')
+    fnm = catalog.load(paths.packages_file()).find('cargo_packages', 'fnm')
 
     assert isinstance(fnm, catalog.CargoPackage), 'fnm is the node toolchain; nothing else puts a node on PATH'
     assert (fnm.linux_target, fnm.darwin_target) == ('linux', 'macos')

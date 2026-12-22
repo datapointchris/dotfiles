@@ -129,7 +129,7 @@ def test_asking_for_one_environment_collects_only_that_one() -> None:
         # `-o addopts=` drops the repo's `-vv`, which makes `--collect-only` print
         # a node tree rather than the ids this reads.
         ['uv', 'run', 'pytest', 'tests/e2e', '--docker', '--environment', 'offline', '--collect-only', '-q', '-o', 'addopts='],
-        cwd=paths.REPO_ROOT,
+        cwd=paths.repo_root(),
         capture_output=True,
         text=True,
         check=False,
@@ -170,7 +170,7 @@ def test_the_set_tier_is_not_collected_when_nothing_may_install() -> None:
                 '-o',
                 'addopts=',
             ],
-            cwd=paths.REPO_ROOT,
+            cwd=paths.repo_root(),
             capture_output=True,
             text=True,
             check=False,
@@ -400,7 +400,7 @@ def answering(stdout: str, returncode: int = 0):
 
 
 def test_the_container_gets_the_checkout_the_tests_came_from() -> None:
-    """`paths.REPO_ROOT` honors an inherited `$DOTFILES_DIR`. Where it names
+    """`paths.repo_root()` honors an inherited `$DOTFILES_DIR`. Where it names
     ~/dotfiles, an e2e run from a git worktree would mount the wrong repo and
     install main's code while reporting on the branch.
 
@@ -592,7 +592,7 @@ def test_every_item_node_is_paired_with_the_container_that_declares_it() -> None
     """
     collected = subprocess.run(
         ['uv', 'run', 'pytest', 'tests/e2e/test_verification.py', '--docker', '--collect-only', '-q', '-o', 'addopts='],
-        cwd=paths.REPO_ROOT,
+        cwd=paths.repo_root(),
         capture_output=True,
         text=True,
         check=False,

@@ -22,16 +22,13 @@ IDENTITY = '[user]\n\temail = someone@example.com\n'
 
 @pytest.fixture
 def entry_point(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Both constants resolve `Path.home()` at import, so redirect them."""
-    path = tmp_path / '.config' / 'git' / 'config'
-    monkeypatch.setattr(deploy, 'GIT_CONFIG_ENTRY', path)
-    monkeypatch.setattr(deploy, 'HOME_GITCONFIG', tmp_path / '.gitconfig')
-    return path
+    monkeypatch.setenv('HOME', str(tmp_path))
+    return tmp_path / '.config' / 'git' / 'config'
 
 
 @pytest.fixture
-def home_gitconfig(entry_point: Path) -> Path:
-    return deploy.HOME_GITCONFIG
+def home_gitconfig(entry_point: Path, tmp_path: Path) -> Path:
+    return tmp_path / '.gitconfig'
 
 
 def test_absent_entry_point_is_created(entry_point: Path) -> None:
@@ -124,5 +121,5 @@ def test_an_identity_is_told_where_to_move_it(entry_point: Path, home_gitconfig:
 
     rescue = deploy.retire_home_gitconfig()
 
-    assert rescue == deploy.LOCAL_IDENTITY
+    assert rescue == deploy.local_identity_file()
     assert home_gitconfig.exists()

@@ -362,11 +362,11 @@ class TestNamingTheStatus:
         offline apply took that pointer off the apply and put it on a two-resource
         plan — on the box whose run records are the only account of what happened
         there."""
-        before = sorted(path.name for path in paths.RUNS_DIR.iterdir()) if paths.RUNS_DIR.is_dir() else []
+        before = sorted(path.name for path in paths.runs_dir().iterdir()) if paths.runs_dir().is_dir() else []
 
         cli('bundle', 'request', '--dry-run')
 
-        after = sorted(path.name for path in paths.RUNS_DIR.iterdir()) if paths.RUNS_DIR.is_dir() else []
+        after = sorted(path.name for path in paths.runs_dir().iterdir()) if paths.runs_dir().is_dir() else []
         assert after == before
 
     def test_composing_a_request_does_not_name_the_bundle(self, sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:

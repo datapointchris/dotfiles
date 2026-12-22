@@ -30,11 +30,7 @@ The door is the membership rule for `tests/matrix/`. That package builds one
 synthetic machine out of files and drives the real CLI against it in process,
 with nothing in `src/dotfiles/` stubbed. The rule, and the four things that send
 a test to `tests/resources/` instead, are the module docstring in
-`tests/matrix/__init__.py`. Two seams are read at import and so cannot be reached
-by setting the variable alone. `tests/derivations.py` carries the constants
-`paths` derives, and is shared with the trees outside `tests/matrix/` that need
-the same thing; `tests/matrix/harness.py` carries the defaults captured into a
-function object when it was created.
+`tests/matrix/__init__.py`.
 
 ## Tests are flat functions, grouped by a section comment
 
@@ -209,7 +205,7 @@ does not rebuild and a dropped package does. Rebuilt after two weeks regardless,
 because the digest cannot see which versions the distro shipped.
 
 **The harness never reads the product's environment.** It mounted
-`paths.REPO_ROOT`, which honors `$DOTFILES_DIR`, so every run launched from a
+`paths.repo_root()`, which honors `$DOTFILES_DIR`, so every run launched from a
 worktree installed `main`'s code while reporting on the branch. Anchor on marker
 files, not on the product's own configuration and not on `parents[n]`.
 
