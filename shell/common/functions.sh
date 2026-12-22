@@ -815,8 +815,8 @@ ccr() {
 }
 
 # The second argument takes cc's name rule. claude-profile launch does the rest:
-# it applies the artifact to the label's target, logs in with the desk's access
-# token, passes bypass and stamps the session, and prints why when it refuses.
+# it applies the artifact to the label's target, uses the desk's own login,
+# passes bypass and stamps the session, and prints why when it refuses.
 #@ccp
 #--> ccp <label> [name] — start claude under a profile's applied artifact; `ccp <label> --resume` resumes under it
 ccp() {
