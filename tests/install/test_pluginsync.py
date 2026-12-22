@@ -22,6 +22,7 @@ import json
 import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -249,6 +250,10 @@ def test_the_isolation_holds_even_when_run_from_inside_a_session(tmux: Tmux, mon
     assert pluginsync.SESSION in reported
 
 
+def processes_naming(text: str) -> list[str]:
+    return subprocess.run(['pgrep', '-f', text], capture_output=True, text=True, check=False).stdout.split()
+
+
 @needs_tmux
 def test_a_server_that_never_answers_kill_server_is_still_reaped(tmux: Tmux, monkeypatch) -> None:
     """A blocking `run-shell` occupies the command queue `kill-server` arrives on,
@@ -275,8 +280,11 @@ def test_a_server_that_never_answers_kill_server_is_still_reaped(tmux: Tmux, mon
     try:
         assert tmux.sync().ok
         socket = recorded.read_text()
-        survivors = subprocess.run(['pgrep', '-f', socket], capture_output=True, text=True, check=False)
-        assert survivors.stdout.split() == [], f'{socket} still has processes: {survivors.stdout!r}'
+        # `SIGKILL` returns before the process is gone, so a loaded box still lists one for a moment.
+        deadline = time.monotonic() + 5
+        while (survivors := processes_naming(socket)) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert survivors == [], f'{socket} still has processes'
     finally:
         for pattern in (recorded.read_text(), str(blocker)):
             subprocess.run(['pkill', '-9', '-f', pattern], check=False)
