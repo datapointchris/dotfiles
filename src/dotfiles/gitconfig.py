@@ -387,7 +387,7 @@ def branch(path: Path, edges: dict[Path, list[Include]], contributed: dict[Path,
         condition = f'  [yellow]if {include.condition}[/]' if include.condition else ''
         if include.undecided:
             skipped = '  [yellow]— decided per repository; a global read cannot say[/]'
-        elif include.taken or not include.target.exists():
+        elif include.taken or not include.condition or not include.target.exists():
             skipped = ''
         else:
             skipped = '  [yellow]— condition did not hold here[/]'
