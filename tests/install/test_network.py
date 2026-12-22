@@ -123,7 +123,7 @@ def test_the_results_file_keeps_its_columns_and_names_the_machine_but_no_host_or
     REACH is recorded because a section cannot answer it: a custom installer clones or
     downloads. The LANDED field is written only on a row that ended on another host.
     """
-    cloned = network.Probe('custom_installer', 'theme', 'https://github.com/datapointchris/theme.git', Reach.CLONE)
+    cloned = network.Probe('custom_installer', 'theme', 'https://github.com/example/theme.git', Reach.CLONE)
     moved = network.Probe('language_manager', 'uv installer', 'https://astral.sh/uv/install.sh')
     blocked = network.Probe('registry', 'crates.io', 'https://crates.io/api/v1/crates/bat')
     verdicts = (
