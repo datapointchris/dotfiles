@@ -214,8 +214,8 @@ not reach. The apply skips the unpacking of an archive already staged.
 
 The builder is Python rather than shell because of that name. A bash function has
 no return value, so "produce a tarball and tell the caller what it is called" has
-no direct expression there. `tests/install/test_create_bundle.py` covers the
-logic and needs neither a network nor a container.
+no direct expression there. `tests/install/test_bundle_build.py` builds whole
+bundles against a fake upstream, so it needs neither a network nor a container.
 
 To read back what an apply did, run `dotfiles report latest` on the restricted
 box. The record says what the run decided, and `dotfiles logs` prints what it ran.

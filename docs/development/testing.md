@@ -42,9 +42,8 @@ is a declarative sentence rather than a noun.
 
 **A guarantee shared by a whole group is an autouse fixture, not a class-level
 marker.** That is the one thing a class carried that a section comment cannot,
-and `tests/install/test_bundle_build.py` is the worked case: six classes each
-carrying `@pytest.mark.usefixtures('declaration')` became one autouse fixture
-saying the same thing once.
+and `tests/install/test_bundle_build.py` is the worked case: its autouse
+`declaration` fixture gives every test the same small repo to build from.
 
 ## Coverage says a line ran; the mutation harness says whether anything asserted on it
 

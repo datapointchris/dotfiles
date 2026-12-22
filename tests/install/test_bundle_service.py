@@ -26,7 +26,6 @@ from dotfiles import bundle_request_signature_vectors as vectors
 from dotfiles import bundle_requests
 from dotfiles import bundle_service
 from dotfiles import coordinates as axes
-from dotfiles import offline_bundle
 from dotfiles import profile
 from dotfiles import publishing
 from dotfiles import status
@@ -107,28 +106,6 @@ def test_each_fact_the_hand_written_schemas_copy_is_what_the_python_owning_it_ho
     assert [branch['const'] for branch in record['completeness']['oneOf']] == [str(kind) for kind in bundle.Completeness]
 
 
-def test_the_record_publishing_writes_is_one_the_record_schema_accepts() -> None:
-    record = offline_bundle.Record(
-        'dotfiles-offline-v20251203T192712Z-example-workstation-linux-x86_64-sparse.tar.gz',
-        1,
-        '0' * 64,
-        bundle.Description(
-            created='2025-12-03T19:27:12Z',
-            machine='example-workstation',
-            platform='linux/x86_64',
-            completeness=bundle.Completeness.SPARSE,
-            built_from='dotfiles-status-v20251203T192640Z-example-workstation-5d41402a.json',
-            built_for='5d41402a',
-            current={'binary/fd': '10.2.0'},
-            requested=('ripgrep',),
-            left_out=('packages/fd',),
-            request=vectors.REQUEST_ID,
-            unstaged={'bat': 'the release names no asset for linux/x86_64'},
-        ),
-    )
-    validator('bundle-record').validate(record.as_dict())
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # The signature decision table, run over the vector schema's examples
 # ─────────────────────────────────────────────────────────────────────────────
@@ -177,7 +154,10 @@ def test_the_signer_reproduces_each_vector_and_the_verifier_reaches_its_verdict(
         assert signer == vector.get('accepts_as')
 
 
-def test_each_row_failing_two_checks_expects_the_refusal_listed_first() -> None:
+def test_the_vectors_pin_every_refusal_and_the_one_listed_first_where_a_call_fails_two_checks() -> None:
+    reasons = {vector['refuses_with']['reason'] for vector in VECTORS if 'refuses_with' in vector}
+    assert reasons == {str(reason) for reason in bundle_service.CallRefusal} - {str(bundle_service.CallRefusal.MALFORMED_SIGNATURE)}
+
     order = list(bundle_service.CallRefusal)
     pinned = [(row.refusal, row.also_fails) for row in vectors.ROWS if row.refusal and row.also_fails]
     assert pinned
@@ -192,8 +172,3 @@ def test_a_covered_header_that_is_not_ascii_is_malformed_before_a_stale_unknown_
             bundle_service.Call('GET', vectors.BASE), headers, bundle_service.SignerDirectory(tmp_path), now=vectors.NOW
         )
     assert refused.value.reason is bundle_service.CallRefusal.MALFORMED_SIGNATURE
-
-
-def test_the_vectors_cover_every_refusal() -> None:
-    reasons = {vector['refuses_with']['reason'] for vector in VECTORS if 'refuses_with' in vector}
-    assert reasons == {str(reason) for reason in bundle_service.CallRefusal} - {str(bundle_service.CallRefusal.MALFORMED_SIGNATURE)}

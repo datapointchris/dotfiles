@@ -1,14 +1,9 @@
 """The two `install/ops/` sweeps, driven the way a hook drives them.
 
-Both are gates now, so the exit code is the contract and a false positive costs
+Both are gates, so the exit code is the contract and a false positive costs
 whoever is committing. Each sweep is handed a corpus built here rather than the
 repo's own, because a gate measured against a tree that is green today says
-nothing about what it rejects. A guard is proved by breaking what it names and
-watching it go red.
-
-`negative()` decides four kinds of claim and each one carries findings, so each
-gets a corpus that has to be reported. Deleting any single branch reddens a case
-here.
+nothing about what it rejects.
 """
 
 from __future__ import annotations
@@ -17,8 +12,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-
-import pytest
 
 from dotfiles import paths
 
@@ -30,174 +23,75 @@ FINDING = re.compile(r'^\S+:\d+  (test_\w+)$', re.MULTILINE)
 RANKED = re.compile(r'^\s*(\d+)  (.+)$', re.MULTILINE)
 """One ranked page per line. Two spaces, which the `N across M pages` trailer does not have."""
 
-CONFOUNDED = """
-def test_it_writes_nothing():
+A_CRASH_WOULD_PASS = '''
+def test_not_there():
     run(['tool', 'plan'])
     assert not (home / 'out.json').exists()
-"""
 
-ABSENT_FROM_A_STREAM = """
-def test_it_says_nothing_about_the_declined_item():
+def test_missing_from_a_stream():
     ran = run(['tool', 'plan'])
     assert 'zk' not in ran.stdout
-"""
 
-AN_EMPTY_STREAM = """
-def test_a_refusal_never_reaches_stdout():
-    result = run(['tool', 'land'])
-    assert result.stdout == ''
-"""
+def test_an_empty_stream():
+    ran = run(['tool', 'land'])
+    assert ran.stdout == ''
 
-TWO_CLAIMS_IN_ONE_ASSERTION = """
-def test_it_writes_neither():
+def test_two_claims_in_one_assertion():
     run(['tool', 'plan'])
     assert not (home / 'a.json').exists() and not (home / 'b.json').exists()
-"""
 
-PAIRED = """
-def test_it_writes_nothing():
-    ran = run(['tool', 'plan'])
-    assert ran.returncode == 0
-    assert not (home / 'out.json').exists()
-"""
-
-POSITIVE_CLAIM_CARRYING_THE_WORD = """
-def test_it_says_the_file_is_absent():
-    ran = cli('config', 'show')
-    assert 'not present' in ran.stdout
-"""
-
-RETURN_VALUE = """
-def test_it_answers_nothing_rather_than_raising():
-    assert resolve(machine) == ''
-    assert not (home / 'out.json').exists()
-"""
-
-DOCSTRING_SAYING_RAISES = '''
-def test_it_writes_nothing():
+def test_a_docstring_naming_a_status_word():
     """A config that raises on startup is the failure this catches."""
     run(['tool', 'plan'])
     assert not (home / 'out.json').exists()
 '''
 
+A_CRASH_WOULD_FAIL = """
+def test_paired_with_the_exit_it_expects():
+    with pytest.raises(SystemExit):
+        run(['tool', 'plan'])
+    assert not (home / 'out.json').exists()
 
-def sweep(where: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(OPS / 'undiscriminating-tests.py'), '--tests', str(where), *args],
-        capture_output=True,
-        text=True,
-    )
+def test_a_positive_claim_whose_text_carries_the_word():
+    ran = cli('config', 'show')
+    assert 'not present' in ran.stdout
 
-
-def reported(ran: subprocess.CompletedProcess[str]) -> list[str]:
-    return FINDING.findall(ran.stdout)
-
-
-def corpus(tmp_path: Path, body: str) -> Path:
-    (tmp_path / 'test_subject.py').write_text(body)
-    return tmp_path
+def test_a_return_value_a_crash_never_reaches():
+    assert resolve(machine) == ''
+    assert not (home / 'out.json').exists()
+"""
 
 
-class TestEveryKindOfNegativeClaimIsReported:
-    """One case per branch of `negative()`. `not in` alone carried nine of the
-    twenty-two findings this suite arrived with, so a branch losing its case is a
-    gate that has quietly stopped covering most of what it found."""
-
-    @pytest.mark.parametrize(
-        ('body', 'name'),
-        [
-            pytest.param(CONFOUNDED, 'test_it_writes_nothing', id='not-x'),
-            pytest.param(ABSENT_FROM_A_STREAM, 'test_it_says_nothing_about_the_declined_item', id='x-not-in-y'),
-            pytest.param(AN_EMPTY_STREAM, 'test_a_refusal_never_reaches_stdout', id='x-equals-nothing'),
-            pytest.param(TWO_CLAIMS_IN_ONE_ASSERTION, 'test_it_writes_neither', id='x-and-y'),
-        ],
-    )
-    def test_the_shape_fails_the_gate(self, tmp_path: Path, body: str, name: str) -> None:
-        ran = sweep(corpus(tmp_path, body))
-
-        assert ran.returncode == 1
-        assert reported(ran) == [name]
+def swept(script: str, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, str(OPS / script), *args], capture_output=True, text=True)
 
 
-class TestWhatTheGateLetsThrough:
-    def test_the_paired_exit_code_is_what_clears_it(self, tmp_path: Path) -> None:
-        """The repair — the exit code it expects plus one positive fact — and the whole exemption."""
-        ran = sweep(corpus(tmp_path, PAIRED))
+def test_the_sweep_reports_each_test_a_crash_would_pass_and_no_other(tmp_path: Path) -> None:
+    (tmp_path / 'test_subject.py').write_text(A_CRASH_WOULD_PASS + A_CRASH_WOULD_FAIL)
+    found = re.findall(r'def (test_\w+)', A_CRASH_WOULD_PASS)
 
-        assert ran.returncode == 0
-        assert reported(ran) == []
+    gated = swept('undiscriminating-tests.py', '--tests', str(tmp_path))
+    allowed = swept('undiscriminating-tests.py', '--tests', str(tmp_path), '--max', str(len(found)))
 
-    def test_a_negative_claim_about_a_return_value_is_not_a_finding(self, tmp_path: Path) -> None:
-        """A crash raises, so the empty string is only reachable by the code deciding on it."""
-        ran = sweep(corpus(tmp_path, RETURN_VALUE))
-
-        assert ran.returncode == 0
-        assert reported(ran) == []
-
-    def test_the_word_inside_a_string_literal_is_not_a_negative_claim(self, tmp_path: Path) -> None:
-        """`assert 'not present' in ran.stdout` is a positive claim about stdout whose
-        text carries the word. Matching the rendered line called three of those a
-        finding, which is why the match reads the tree instead."""
-        ran = sweep(corpus(tmp_path, POSITIVE_CLAIM_CARRYING_THE_WORD))
-
-        assert ran.returncode == 0
-        assert reported(ran) == []
-
-    def test_a_docstring_naming_a_status_word_does_not_exempt_the_test(self, tmp_path: Path) -> None:
-        """`raises` in prose exempted a test whose twin, twelve lines below, was reported."""
-        ran = sweep(corpus(tmp_path, DOCSTRING_SAYING_RAISES))
-
-        assert ran.returncode == 1
-        assert reported(ran) == ['test_it_writes_nothing']
-
-    def test_max_is_where_the_gate_sits_rather_than_whether_it_reports(self, tmp_path: Path) -> None:
-        ran = sweep(corpus(tmp_path, CONFOUNDED), '--max', '1')
-
-        assert ran.returncode == 0
-        assert reported(ran) == ['test_it_writes_nothing'], 'raising the threshold hides nothing'
+    assert (gated.returncode, FINDING.findall(gated.stdout)) == (1, found)
+    assert (allowed.returncode, FINDING.findall(allowed.stdout)) == (0, found), 'raising the threshold hides nothing'
 
 
-PROSE = 'the sweep walks every declared entry and reports the ones that did not land\n'
+def test_the_docs_sweep_fails_on_a_page_restating_a_docstring_and_on_no_other(tmp_path: Path) -> None:
+    """Its default threshold is calibrated, so what is asserted is that `--max` decides the exit code."""
+    prose = 'the sweep walks every declared entry and reports the ones that did not land\n'
+    code, pages = tmp_path / 'code', tmp_path / 'pages'
+    code.mkdir()
+    pages.mkdir()
+    (code / 'module.py').write_text(f'"""{prose}"""\n')
+    (pages / 'restates.md').write_text(prose)
+    (pages / 'decides.md').write_text('why the axes are chosen by hand instead of guessed at\n')
 
+    ran = swept('docs-duplication.py', '--pages', str(pages), '--code', str(code), '--max', '0')
 
-class TestTheDocsDuplicationSweep:
-    """Its threshold is calibrated rather than chosen, so what is asserted here is
-    that `--max` decides the exit code — never where the default sits."""
-
-    @pytest.fixture
-    def corpus(self, tmp_path: Path) -> tuple[Path, Path]:
-        code, pages = tmp_path / 'code', tmp_path / 'pages'
-        code.mkdir()
-        pages.mkdir()
-        (code / 'module.py').write_text(f'"""{PROSE}"""\n')
-        return pages, code
-
-    def rank(self, pages: Path, code: Path, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(OPS / 'docs-duplication.py'), '--pages', str(pages), '--code', str(code), *args],
-            capture_output=True,
-            text=True,
-        )
-
-    def scores(self, ran: subprocess.CompletedProcess[str]) -> dict[str, int]:
-        return {Path(page).name: int(score) for score, page in RANKED.findall(ran.stdout)}
-
-    def test_a_page_restating_a_docstring_fails_the_gate(self, corpus: tuple[Path, Path]) -> None:
-        pages, code = corpus
-        (pages / 'page.md').write_text(PROSE)
-
-        ran = self.rank(pages, code, '--max', '0')
-
-        assert ran.returncode == 1
-        assert self.scores(ran)['page.md'] > 0, 'it ranked the page rather than dying on it'
-        assert 'page.md' in ran.stderr
-
-    def test_a_page_sharing_no_prose_with_the_code_passes(self, corpus: tuple[Path, Path]) -> None:
-        pages, code = corpus
-        (pages / 'page.md').write_text('why the axes are chosen by hand instead of guessed at\n')
-
-        ran = self.rank(pages, code, '--max', '0')
-
-        assert ran.returncode == 0
-        assert self.scores(ran) == {'page.md': 0}
-        assert ran.stderr == ''
+    scores = {Path(page).name: int(score) for score, page in RANKED.findall(ran.stdout)}
+    assert ran.returncode == 1
+    assert scores['restates.md'] > 0
+    assert scores['decides.md'] == 0
+    assert 'restates.md' in ran.stderr
+    assert 'decides.md' not in ran.stderr

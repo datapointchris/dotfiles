@@ -1,32 +1,29 @@
 """The whole offline build, driven through `dotfiles bundle create`.
 
-`tests/install/test_create_bundle.py` holds the leaves — one asset name, one
-zip repacked. None of them enters `build`, so the function that orchestrates
-the offline path had no executed statement at all, and neither did `add_uv`,
-`verify_against_upstream`, `fetch_latest_version` or anything inside
-`DownloadCache`. That is the shape the report-upload failure had:
-a file named after the feature, four tests on a pure helper beside it, and the
-orchestrator untouched.
-
 **One seam, and it is the network.** `FakeUpstreams` answers every request where
 the socket would be. `catalog.load`, `resolve.resolve`, `machines.load`, `tarfile`,
-`Bundle` and every `add_*` adder are the real ones, which is what makes a row in the
-manifest evidence that the real adder wrote it.
+the download cache, the checksum check and every `add_*` adder are the real ones,
+which is what makes a row in the manifest evidence that the real adder wrote it.
 
-**The declaration is synthetic.** A test that read `install/packages.yml` would
-be a description of today's package list, failing on the next unrelated
-addition. So the declaration paths are pointed at a tree this file writes.
+**The declaration is synthetic**, and `$DOTFILES_DIR` names the tree holding it. A
+test that read this checkout's `install/packages.yml` would be a description of
+today's package list, failing on the next unrelated addition. It declares one entry
+for each shape an upstream publishes, so one full build crosses them all.
+
+`tests/matrix/test_sparse_bundles.py` holds what the target decides from a sparse
+bundle, and `tests/matrix/test_report_bundle_network.py` the usage errors a missing
+`--profile` or an unknown `--arch` gets.
 """
 
 from __future__ import annotations
 
 import dataclasses as dc
+import datetime as dt
 import gzip
 import hashlib
 import io
 import json
 import os
-import re
 import tarfile
 import time
 import zipfile
@@ -39,7 +36,10 @@ import yaml
 from fake_upstreams import FakeUpstreams
 from typer.testing import CliRunner
 
+from dotfiles import catalog
+from dotfiles import crates_io
 from dotfiles import create_bundle
+from dotfiles import offline_bundle
 from dotfiles import paths
 from dotfiles import profile as profiles
 from dotfiles import status as status_document
@@ -49,6 +49,8 @@ from dotfiles.coordinates import Target
 from dotfiles.main import app
 from dotfiles.providers import bundle as bundle_format
 from dotfiles.providers import cargo
+from dotfiles.providers import ghrelease
+from dotfiles.providers import gotool
 from dotfiles.providers import releases
 from dotfiles.providers import toolchain
 from dotfiles.providers import winget
@@ -59,114 +61,82 @@ WINDOWS_MACHINE = 'winbox'
 
 LINUX = Target(OSFamily.LINUX, Arch.X86_64)
 LINUX_ARM = Target(OSFamily.LINUX, Arch.ARM64)
+MACOS = Target(OSFamily.DARWIN, Arch.X86_64)
+MACOS_ARM = Target(OSFamily.DARWIN, Arch.ARM64)
 WINDOWS = Target(OSFamily.WINDOWS, Arch.X86_64)
+WINDOWS_ARM = Target(OSFamily.WINDOWS, Arch.ARM64)
 
-LAZYGIT_REPO = 'jesseduffield/lazygit'
-LAZYGIT_TAG = 'v0.45.0'
-FZF_REPO = 'junegunn/fzf'
-FZF_TAG = 'v0.55.0'
-TASK_REPO = 'go-task/task'
-TASK_TAG = 'v3.44.0'
-CHEAT_REPO = 'cheat/cheat'
-CHEAT_TAG = '4.4.4'
-RIPGREP_REPO = 'BurntSushi/ripgrep'
-RIPGREP_TAG = '14.1.1'
-FNM_REPO = 'Schniz/fnm'
-FNM_TAG = 'v1.38.1'
-JQ_REPO = 'jqlang/jq'
-JQ_TAG = 'jq-1.7.1'
-THEME_REPO = 'datapointchris/theme'
-THEME_TAG = 'v6.5.0'
-UV_TAG = '0.9.9'
+LAZYGIT, LAZYGIT_TAG = 'jesseduffield/lazygit', 'v0.45.0'
+FZF, FZF_TAG = 'junegunn/fzf', 'v0.55.0'
+KUSTOMIZE, KUSTOMIZE_TAG = 'kubernetes-sigs/kustomize', 'kustomize/v5.6.0'
+TASK, TASK_TAG = 'go-task/task', 'v3.44.0'
+GDU, GDU_TAG = 'dundee/gdu', 'v5.30.1'
+CHEAT, CHEAT_TAG = 'cheat/cheat', '4.4.4'
+GOFUMPT, GOFUMPT_TAG = 'mvdan/gofumpt', 'v0.7.0'
+RIPGREP, RIPGREP_TAG = 'BurntSushi/ripgrep', '14.1.1'
+FNM, FNM_TAG = 'Schniz/fnm', 'v1.38.1'
+BROOT, BROOT_TAG = 'Canop/broot', 'v1.44.6'
+JQ, JQ_TAG = 'jqlang/jq', 'jq-1.7.1'
+FD, FD_TAG = 'sharkdp/fd', 'v10.2.0'
+THEME, THEME_TAG = 'datapointchris/theme', 'v6.5.0'
+MONOREPO, MONOREPO_TAG = 'owner/monorepo', 'cli/v0.9.0'
+UV, UV_TAG = create_bundle.UV_REPO, '0.9.9'
+EZA = 'eza-community/eza'
 
 THEME_SCRIPT = 'https://raw.githubusercontent.com/datapointchris/theme/v1.0.0/install.sh'
+MONOREPO_SCRIPT = 'https://raw.githubusercontent.com/owner/monorepo/main/install.sh'
 VENDOR_SCRIPT = 'https://vendor.example.invalid/install.sh'
 
+# A pattern here is a literal name upstream publishes, which the build has to arrive
+# at. Expanding one is the naming tables' subject, at the end of this file.
 PACKAGES: dict[str, Any] = {
     'github_releases': [
-        {'name': 'lazygit', 'repo': LAZYGIT_REPO, 'description': 'Terminal UI for git'},
-        # The one declared tool that owes a file its release does not carry, so
-        # the companion loop and the "not a GitHub release, no checksum" branch
-        # are both reached by a real declaration rather than by a hand-built item.
-        {'name': 'fzf', 'repo': FZF_REPO, 'description': 'Fuzzy finder'},
+        {'name': 'lazygit', 'repo': LAZYGIT},
+        # The one declared tool that owes a file its release does not carry.
+        {'name': 'fzf', 'repo': FZF},
+        {'name': 'kustomize', 'repo': KUSTOMIZE, 'release_tag_prefix': 'kustomize/'},
     ],
-    # Placeholder-free `binary_pattern`s, deliberately. Expansion is
-    # `TestPatternExpansion`'s subject next door, and a pattern here would make
-    # the fake either guess the expansion or ask the same function the code
-    # asked — which is a name agreeing with itself. A literal is a name upstream
-    # publishes and the build has to arrive at.
+    # The four shapes a Go release ships: a tarball, one naming the binary after its
+    # platform, a lone gzipped binary, and the bare executable. `go-task` installs
+    # `task`, because a row is keyed on one of the two names and its file is the other.
     'go_tools': [
-        # `command` differs from `name` deliberately: the sparse decision asks by
-        # name and the manifest row files by executable, so a fixture where the
-        # two are one word tests neither against the other.
-        {
-            'name': 'go-task',
-            'command': 'task',
-            'package': 'github.com/go-task/task/v3/cmd/task',
-            'github_repo': TASK_REPO,
-            'binary_pattern': 'task.tar.gz',
-            'description': 'Task runner',
-        },
-        # The other shape a Go release ships: one gzipped binary and no tar
-        # around it, which is a different branch from the tarball above.
-        {
-            'name': 'cheat',
-            'package': 'github.com/cheat/cheat/cmd/cheat',
-            'github_repo': CHEAT_REPO,
-            'binary_pattern': 'cheat.gz',
-            'description': 'Interactive cheatsheet CLI',
-        },
+        {'name': 'go-task', 'command': 'task', 'package': 'x', 'github_repo': TASK, 'binary_pattern': 'task.tar.gz'},
+        {'name': 'gdu', 'package': 'x', 'github_repo': GDU, 'binary_pattern': 'gdu.tar.gz'},
+        {'name': 'cheat', 'package': 'x', 'github_repo': CHEAT, 'binary_pattern': 'cheat.gz'},
+        {'name': 'gofumpt', 'package': 'x', 'github_repo': GOFUMPT, 'binary_pattern': 'gofumpt_linux'},
     ],
+    # A tarball, a zip holding the binary, a zip holding one for every platform, and a
+    # crate naming no release to stage from.
     'cargo_packages': [
-        {
-            'name': 'ripgrep',
-            'command': 'rg',
-            'github_repo': RIPGREP_REPO,
-            'binary_pattern': 'ripgrep.tar.gz',
-            'description': 'Fast grep alternative',
-        },
-        # A crate publishing a zip, which the target has no zip handling for —
-        # so the bundler repacks it as a tarball and records the new name.
-        {
-            'name': 'fnm',
-            'command': 'fnm',
-            'github_repo': FNM_REPO,
-            'binary_pattern': 'fnm.zip',
-            'description': 'Node version manager',
-        },
+        {'name': 'ripgrep', 'command': 'rg', 'github_repo': RIPGREP, 'binary_pattern': 'ripgrep.tar.gz'},
+        {'name': 'fnm', 'github_repo': FNM, 'binary_pattern': 'fnm.zip'},
+        {'name': 'broot', 'github_repo': BROOT, 'binary_pattern': 'broot.zip'},
+        {'name': 'zoxide'},
     ],
+    # A bare `.exe` under the publisher's name, one already under its own, and a zip.
     'winget_packages': [
-        # The two shapes a Windows asset comes in, which is a fact about the
-        # asset rather than about the tool: a bare `.exe` is copied and a `.zip`
-        # is opened.
-        {
-            'name': 'jq',
-            'command': 'jq',
-            'winget': 'jqlang.jq',
-            'repo': JQ_REPO,
-            'asset': 'jq-windows-amd64.exe',
-            'description': 'JSON processor',
-        },
-        {
-            'name': 'ripgrep',
-            'command': 'rg',
-            'winget': 'BurntSushi.ripgrep',
-            'repo': RIPGREP_REPO,
-            'asset': 'rg.zip',
-            'description': 'Fast grep alternative',
-        },
+        {'name': 'jq', 'winget': 'jqlang.jq', 'repo': JQ, 'asset': 'jq-windows-amd64.exe'},
+        {'name': 'fd', 'winget': 'sharkdp.fd', 'repo': FD, 'asset': 'fd.exe'},
+        {'name': 'ripgrep', 'command': 'rg', 'winget': 'BurntSushi.ripgrep', 'repo': RIPGREP, 'asset': 'rg.zip'},
     ],
+    # A script pinned at one tag whose repo has moved to another, one from a repo that
+    # releases several tools, one no repo is named for, and an entry that never opted in.
     'custom_installers': [
         {
             'name': 'theme',
-            'repo': THEME_REPO,
+            'repo': THEME,
             'install_url': THEME_SCRIPT,
             'bundle_install_script': True,
             'description': 'Unified theming',
         },
-        # A vendor script served from one unversioned URL, naming no repo — so
-        # nothing can say what version running it installs, and the row records
-        # none rather than a word.
+        {
+            'name': 'monocli',
+            'repo': MONOREPO,
+            'release_tag_prefix': 'cli/',
+            'install_url': MONOREPO_SCRIPT,
+            'bundle_install_script': True,
+            'description': 'One tool of several its repo releases',
+        },
         {
             'name': 'vendor-cli',
             'command': 'vendor',
@@ -174,8 +144,6 @@ PACKAGES: dict[str, Any] = {
             'bundle_install_script': True,
             'description': 'A tool that ships itself',
         },
-        # Declares a repo and does not opt in. Asking this one for a version
-        # would fail a build over a script nobody staged.
         {'name': 'awscli', 'command': 'aws', 'description': 'AWS CLI'},
     ],
 }
@@ -185,16 +153,16 @@ PROFILES: dict[str, dict[str, Any]] = {
         'schema_version': 1,
         'machine': MACHINE,
         'platform': 'linux',
-        'github_releases': ['lazygit', 'fzf'],
-        'go_tools': ['go-task', 'cheat'],
-        'cargo_packages': ['ripgrep', 'fnm'],
-        'custom_installers': ['theme', 'vendor-cli', 'awscli'],
+        **{
+            section: [entry['name'] for entry in PACKAGES[section]]
+            for section in ('github_releases', 'go_tools', 'cargo_packages', 'custom_installers')
+        },
     },
     WINDOWS_MACHINE: {
         'schema_version': 1,
         'machine': WINDOWS_MACHINE,
         'platform': {'package_manager': 'winget', 'os_family': 'windows', 'display_stack': 'none', 'virtualization': 'none'},
-        'winget_packages': ['jq', 'ripgrep'],
+        'winget_packages': [entry['name'] for entry in PACKAGES['winget_packages']],
     },
 }
 
@@ -203,74 +171,101 @@ def digest(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
 
 
-def tarball(member: str, body: bytes = b'#!/bin/sh\nexit 0\n') -> bytes:
-    """A real `.tar.gz` holding one named file, which is what a Go release ships."""
+def tarball(member: str, body: bytes) -> bytes:
+    """A real `.tar.gz` holding one executable."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
         info = tarfile.TarInfo(member)
-        info.size = len(body)
+        info.size, info.mode = len(body), 0o755
         archive.addfile(info, io.BytesIO(body))
     return buffer.getvalue()
 
 
-def gzipped(body: bytes) -> bytes:
-    """A lone gzipped executable, which is the second shape a Go release ships."""
-    return gzip.compress(body)
-
-
-def zipped(member: str, body: bytes = b'MZ\x90\x00') -> bytes:
-    """A real `.zip` holding one named file, which is what astral and the winget publishers ship."""
+def zipped(**members: bytes) -> bytes:
+    """A real `.zip`, whose members carry no mode, as the publishers' own do not."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w') as archive:
-        archive.writestr(member, body)
+        for member, body in members.items():
+            archive.writestr(member, body)
     return buffer.getvalue()
+
+
+def asset_named(tool: str, tag: str, target: Target = LINUX) -> str:
+    """What a release binary's asset is called, asked of the table that names it."""
+    return releases.ASSETS[tool](tag, target).name
+
+
+LAZYGIT_ASSET = asset_named('lazygit', LAZYGIT_TAG)
+FZF_ASSET = asset_named('fzf', FZF_TAG)
+KUSTOMIZE_ASSET = asset_named('kustomize', KUSTOMIZE_TAG)
+
+UV_ARCHIVE = 'uv-x86_64-unknown-linux-gnu.tar.gz'
+UV_ARCHIVE_ARM = 'uv-aarch64-unknown-linux-gnu.tar.gz'
+UV_ARCHIVE_WINDOWS = 'uv-x86_64-pc-windows-msvc.zip'
+
+RG_SCRIPT = b'#!/bin/sh\necho "ripgrep 14.1.1"\n'
+"""A binary that prints its version as a cargo-built one does, because installing it runs it."""
 
 
 def stock(upstream: FakeUpstreams) -> FakeUpstreams:
     """Everything the declaration above resolves to, published as upstream has it.
 
-    The two names this cannot fix in the declaration are asked of the module that
-    decides them — `providers.releases.ASSETS` for a release binary and
-    `cargo.triple` for uv's archive — rather than written out here, which is the
-    same rule the bundler follows and the reason those two live in the providers.
+    A release offers a digest per asset, a checksums file, both, or neither, and a
+    checksums file can omit an asset. Each of the five is here once.
     """
-    upstream.publish_release(LAZYGIT_REPO, LAZYGIT_TAG, **{asset_named('lazygit'): tarball('lazygit', b'LAZYGIT')})
-    upstream.publish_release(FZF_REPO, FZF_TAG, **{asset_named('fzf', FZF_TAG): tarball('fzf', b'FZF')})
-    upstream.publish_release(TASK_REPO, TASK_TAG, **{'task.tar.gz': tarball('task', b'TASK')})
-    upstream.publish_release(CHEAT_REPO, CHEAT_TAG, **{'cheat.gz': gzipped(b'CHEAT')})
+    upstream.publish_release(LAZYGIT, LAZYGIT_TAG, **{LAZYGIT_ASSET: tarball('lazygit', b'LAZYGIT')})
+    upstream.publish_release(FZF, FZF_TAG, **{FZF_ASSET: tarball('fzf', b'FZF')})
+    upstream.publish_release(KUSTOMIZE, KUSTOMIZE_TAG, **{KUSTOMIZE_ASSET: tarball('kustomize', b'KUSTOMIZE')})
+    upstream.serve(releases.COMPANIONS['fzf'][0].url(FZF_TAG), b'#!/bin/sh\n# fzf-tmux\n')
+
+    upstream.publish_release(TASK, TASK_TAG, checksums=False, **{'task.tar.gz': tarball('task', b'TASK')})
+    upstream.publish_release(GDU, GDU_TAG, **{'gdu.tar.gz': tarball('gdu_linux_amd64', b'GDU')})
+    upstream.publish_release(CHEAT, CHEAT_TAG, checksums=False, digests=False, **{'cheat.gz': gzip.compress(b'CHEAT')})
+    upstream.publish_release(GOFUMPT, GOFUMPT_TAG, gofumpt_linux=b'GOFUMPT')
+
     upstream.publish_release(
-        RIPGREP_REPO, RIPGREP_TAG, **{'ripgrep.tar.gz': tarball('rg', b'RIPGREP'), 'rg.zip': zipped('rg.exe', b'RG.EXE')}
+        RIPGREP,
+        RIPGREP_TAG,
+        digests=False,
+        **{'ripgrep.tar.gz': tarball('rg', RG_SCRIPT), 'rg.zip': zipped(**{'ripgrep-14.1.1/rg.exe': b'RG.EXE'})},
     )
-    upstream.publish_release(FNM_REPO, FNM_TAG, **{'fnm.zip': zipped('fnm', b'FNM')})
-    upstream.publish_crate('ripgrep', RIPGREP_TAG.lstrip('v'))
-    upstream.publish_crate('fnm', FNM_TAG.lstrip('v'))
-    upstream.publish_release(JQ_REPO, JQ_TAG, **{'jq-windows-amd64.exe': b'JQ.EXE'})
-    upstream.publish_release(THEME_REPO, THEME_TAG)
-    uv_assets = {f'uv-{cargo.triple(target)}.tar.gz': tarball('uv', b'UV') for target in (LINUX, LINUX_ARM)}
-    uv_assets[f'uv-{cargo.triple(WINDOWS)}.zip'] = zipped('uv.exe', b'UV.EXE')
-    upstream.publish_release(create_bundle.UV_REPO, UV_TAG, **uv_assets)
-    for companion in releases.COMPANIONS['fzf']:
-        upstream.serve(companion.url(FZF_TAG), b'#!/bin/sh\n# fzf-tmux\n')
-    upstream.serve(THEME_SCRIPT, b'#!/bin/sh\n# theme\n')
-    upstream.serve(VENDOR_SCRIPT, b'#!/bin/sh\n# vendor\n')
+    omitting = f'{digest(b"ANOTHER ASSET")}  source.tar.gz\n'.encode()
+    upstream.publish_release(FNM, FNM_TAG, checksums=False, digests=False, **{'fnm.zip': zipped(fnm=b'FNM'), 'checksums.txt': omitting})
+    # The repo tags a release ahead of the crate, and what currency measures is the crate.
+    upstream.publish_release(FNM, 'v1.39.0', **{'fnm.zip': zipped(fnm=b'FNM AHEAD OF ITS CRATE')})
+    upstream.publish_release(
+        BROOT,
+        BROOT_TAG,
+        **{
+            'broot.zip': zipped(
+                **{
+                    'aarch64-apple-darwin/broot': b'ANOTHER PLATFORM',
+                    'x86_64-unknown-linux-gnu/broot': b'BROOT',
+                    'x86_64-unknown-linux-musl/broot': b'ANOTHER PLATFORM',
+                }
+            )
+        },
+    )
+    for crate, tag in (('ripgrep', RIPGREP_TAG), ('fnm', FNM_TAG), ('broot', BROOT_TAG)):
+        upstream.publish_crate(crate, tag.lstrip('v'))
+
+    upstream.publish_release(JQ, JQ_TAG, **{'jq-windows-amd64.exe': b'JQ.EXE'})
+    upstream.publish_release(FD, FD_TAG, **{'fd.exe': b'FD.EXE'})
+    upstream.publish_release(THEME, THEME_TAG)
+    upstream.publish_release(MONOREPO, MONOREPO_TAG)
+    for name, url in (('theme', THEME_SCRIPT), ('monocli', MONOREPO_SCRIPT), ('vendor', VENDOR_SCRIPT)):
+        upstream.serve(url, f'#!/bin/sh\n# {name}\n'.encode())
+    upstream.publish_release(
+        UV,
+        UV_TAG,
+        **{UV_ARCHIVE: tarball('uv', b'UV'), UV_ARCHIVE_ARM: tarball('uv', b'UV'), UV_ARCHIVE_WINDOWS: zipped(**{'uv.exe': b'UV.EXE'})},
+    )
     return upstream
 
 
 def downloads_from(repo: str, tag: str) -> str:
     """The prefix every asset of one release is served under."""
     return f'https://github.com/{repo}/releases/download/{tag}/'
-
-
-def asset_named(tool: str, tag: str = LAZYGIT_TAG, target: Target = LINUX) -> str:
-    """What a release binary's asset is called, asked of the table that names it.
-
-    The two names the declaration cannot fix are these and uv's archive, so both
-    are asked of the module the bundler asks — `providers.releases.ASSETS` here
-    and `cargo.triple` there — rather than written out a second time. Everything
-    else in this file's declaration carries a placeholder-free pattern, so its
-    asset name is a literal upstream publishes and the build has to arrive at.
-    """
-    return releases.ASSETS[tool](tag, target).name
 
 
 @pytest.fixture
@@ -280,51 +275,28 @@ def upstream(upstreams: FakeUpstreams) -> FakeUpstreams:
 
 
 @pytest.fixture(autouse=True)
-def declaration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A synthetic `install/` tree, the two functions that resolve one, and each box's profile.
+def declaration(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A synthetic `install/` tree that `$DOTFILES_DIR` names, and each box's profile in the working directory.
 
-    Autouse because every test in this file builds a bundle and a bundle needs a
-    declaration to build from. Without it a run reads this checkout's real
-    catalog.
-
-    Patched rather than named by `$DOTFILES_DIR`, so `paths.repo_root()` stays on this
-    checkout, where `machines.load` finds the real coordinate trees.
-
-    Each profile is written to the working directory, which the fixture enters, so
-    a case names one as `--profile box.yml`.
+    Autouse because every test in this file builds from a declaration, and without it
+    a run reads this checkout's real catalog.
     """
     install = tmp_path / 'repo' / 'install'
     install.mkdir(parents=True)
     (install / 'packages.yml').write_text(yaml.safe_dump(PACKAGES, sort_keys=False))
     (install / 'flags.yml').write_text('')
+    # uv's pin is read from the hook rev, so it must name the release `stock` publishes.
+    (install.parent / '.pre-commit-config.yaml').write_text(f'repos:\n  - repo: {toolchain.UV_HOOK_REPO}\n    rev: "{UV_TAG}"\n')
+    monkeypatch.setenv('DOTFILES_DIR', str(install.parent))
     for name, declared in PROFILES.items():
         (tmp_path / f'{name}.yml').write_text(yaml.safe_dump(declared, sort_keys=False))
     monkeypatch.chdir(tmp_path)
-
-    monkeypatch.setattr(paths, 'install_dir', lambda: install)
-
-    # uv's pin is read from the hook rev, so it must name the release `stock` publishes.
-    hooks = tmp_path / 'repo' / '.pre-commit-config.yaml'
-    hooks.write_text(f'repos:\n  - repo: {toolchain.UV_HOOK_REPO}\n    rev: "{UV_TAG}"\n')
-    monkeypatch.setattr(paths, 'pre_commit_config', lambda: hooks)
     return install
-
-
-@pytest.fixture
-def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """`$XDG_CACHE_HOME`, which is what `archive_dir` and `cache_root` re-read.
-
-    The variable rather than a patch on either function, because both are
-    functions precisely so this works — a constant bound at import left the
-    download cache on the real machine, which is what their docstrings record.
-    """
-    monkeypatch.setenv('XDG_CACHE_HOME', str(tmp_path / 'cache'))
-    return tmp_path / 'cache' / 'dotfiles'
 
 
 @dc.dataclass(frozen=True)
 class Built:
-    """One `bundle create` run: its status, the path it printed, and what it packed."""
+    """One `bundle create` run: its status, what it printed, and what it packed."""
 
     exit_code: int
     stdout: str
@@ -332,837 +304,618 @@ class Built:
     archive: Path | None
 
     @property
-    def rows(self) -> tuple[tuple[str, str, str, str], ...]:
-        """`manifest.txt` as the four fields it is written from, never as text."""
-        if self.archive is None:
-            return ()
-        text = self._member(bundle_format.MANIFEST).decode()
-        return tuple(tuple(line.split('|')) for line in text.splitlines() if line and not line.startswith('#'))  # type: ignore[misc]
+    def rows(self) -> list[str]:
+        """The rows of `manifest.txt`, each `category|name|version|filename`, sorted."""
+        lines = self._read(bundle_format.MANIFEST).decode().splitlines()
+        return sorted(line for line in lines if line and not line.startswith('#'))
+
+    @property
+    def carried(self) -> set[str]:
+        """Every tool's name that has a row, uv's own left out because every bundle carries it."""
+        return {row.split('|')[1] for row in self.rows} - {toolchain.UV_BUNDLED}
 
     @property
     def described(self) -> dict[str, Any]:
-        """`bundle.json`, which is the file that says what this bundle *is*."""
-        assert self.archive is not None
-        return json.loads(self._member(bundle_format.DOCUMENT))
+        """`bundle.json`, which says what this bundle *is*."""
+        return json.loads(self._read(bundle_format.DOCUMENT))
 
     @property
     def checksums(self) -> dict[str, str]:
-        assert self.archive is not None
-        text = self._member('checksums.txt').decode()
-        return {line.split()[1]: line.split()[0] for line in text.splitlines() if line.strip()}
+        lines = self._read('checksums.txt').decode().splitlines()
+        return {line.split()[1]: line.split()[0] for line in lines}
 
-    def staged(self, relative: str) -> bytes:
-        return self._member(relative)
+    @property
+    def names(self) -> set[str]:
+        """Every file in the archive, by its whole path."""
+        with self._opened() as archive:
+            return {member.name for member in archive.getmembers() if member.isfile()}
 
-    def names(self) -> list[str]:
-        assert self.archive is not None
-        with tarfile.open(self.archive) as archive:
-            return archive.getnames()
+    @property
+    def payloads(self) -> dict[str, tuple[bytes, bool]]:
+        """What each staged file installs and whether it is executable, by its path in the bundle.
 
-    def _member(self, relative: str) -> bytes:
-        assert self.archive is not None
-        with tarfile.open(self.archive) as archive:
-            handle = archive.extractfile(f'{create_bundle.ARCHIVE_MEMBER}/{relative}')
-            assert handle is not None, f'{relative} is not in {self.archive.name}'
-            return handle.read()
+        A tarball is read through to the one binary inside it, because that is what the target gets out of it.
+        """
+        held = {}
+        with self._opened() as archive:
+            for member in (one for one in archive.getmembers() if one.isfile() and one.name.count('/') > 1):
+                body, mode = archive.extractfile(member).read(), member.mode  # type: ignore[union-attr]
+                if member.name.endswith('.tar.gz'):
+                    with tarfile.open(fileobj=io.BytesIO(body)) as packed:
+                        (binary,) = packed.getmembers()
+                        body, mode = packed.extractfile(binary).read(), binary.mode  # type: ignore[union-attr]
+                held[member.name.partition('/')[2]] = (body, bool(mode & 0o111))
+        return held
+
+    def _read(self, relative: str) -> bytes:
+        with self._opened() as archive:
+            return archive.extractfile(f'{create_bundle.ARCHIVE_MEMBER}/{relative}').read()  # type: ignore[union-attr]
+
+    def _opened(self) -> tarfile.TarFile:
+        assert self.archive is not None, self.stderr
+        return tarfile.open(self.archive)
 
 
-def run(*argv: str) -> Built:
-    """`dotfiles bundle create`, in process, and whatever it left behind.
+def run(machine: str, *argv: str) -> Built:
+    """`dotfiles bundle create` for one box, in process, and whatever it left behind.
 
-    In process rather than in a subprocess for the reason `tests/matrix` gives:
-    the fixtures above guard this interpreter, and a CLI run outside it could
-    download for real with nothing able to say it did.
+    In process rather than in a subprocess for the reason `tests/matrix` gives: the
+    fixtures above guard this interpreter, and a CLI run outside it could download
+    for real with nothing able to say it did.
     """
-    result = CliRunner().invoke(app, ['bundle', 'create', '--no-input', '--print-path', *argv], catch_exceptions=False)
-    printed = result.stdout.strip().splitlines()
-    archive = Path(printed[-1]) if printed and printed[-1].endswith('.tar.gz') else None
-    return Built(exit_code=result.exit_code, stdout=result.stdout, stderr=result.stderr, archive=archive)
+    asked = ['bundle', 'create', '--no-input', '--print-path', '--profile', f'{machine}.yml', '--arch', 'x86_64', *argv]
+    result = CliRunner().invoke(app, asked)
+    printed = result.stdout.strip()
+    return Built(result.exit_code, result.stdout, ' '.join(result.stderr.split()), Path(printed) if printed else None)
 
 
-def build(*, machine: str = MACHINE, arch: str = 'x86_64', use_cache: bool = False, against: Path | None = None) -> Path:
-    """`create_bundle.build`, called with what the command resolves and hands it.
-
-    One rung under `run`, and used only where the *reason* for a refusal is the
-    thing under test. The boundary turns every `BundleError` into one exit code
-    and one wrapped sentence on stderr, so no front-door assertion can tell one
-    refusal from another — while the exception itself carries the reason as a
-    value. `test_a_refused_build_exits_issue_and_prints_no_path` is what holds the
-    boundary to that translation, once, so nothing below has to restate it.
-    """
-    return create_bundle.build(profile_of(machine), arch, use_cache=use_cache, against=against)
-
-
-def profile_of(machine: str) -> profiles.Profile:
-    """The profile the `declaration` fixture wrote for this box."""
-    return profiles.load(Path(f'{machine}.yml').resolve())
-
-
-def status_reporting(path: Path, machine: str = MACHINE, **installed: str) -> Path:
-    """A status document shaped the way a bundle request carries one.
-
-    The `item` is the whole `provider/name` plan address, because that string is
-    the key `already_current` looks the target up by — a bare name here would let
-    every sparse case pass against a map nothing in production produces.
-    """
-    path.write_text(
-        json.dumps(
-            {
-                'version': status_document.VERSION,
-                'verb': 'plan',
-                'machine': machine,
-                'checked': '2026-08-14T12:00:00+00:00',
-                'scope': ['packages', 'toolchains'],
-                'resources': [
-                    {
-                        'address': 'packages',
-                        'examined': [{'item': item, 'detail': version} for item, version in installed.items()],
-                    }
-                ],
-            }
-        )
-    )
-    return path
-
-
-def age(directory: Path, days: int) -> None:
-    """Push every file's mtime back, which is the clock `prune` reads."""
-    when = time.time() - days * 86400
-    for path in sorted(directory.rglob('*')):
-        if path.is_file():
-            os.utime(path, (when, when))
-
-
-def redeclare(
-    install: Path, *, packages: dict[str, Any] | None = None, profile: dict[str, Any] | None = None, machine: str = MACHINE
-) -> None:
-    """Replace a declaration file wholesale, which is what a declaration is.
-
-    Whole files rather than a merge, so a case can express "this section names
-    something nothing can stage" without the original row surviving underneath.
-    """
-    if packages is not None:
-        (install / 'packages.yml').write_text(yaml.safe_dump(packages, sort_keys=False))
-    if profile is not None:
-        (install.parent.parent / f'{machine}.yml').write_text(yaml.safe_dump(profile, sort_keys=False))
-
-
-def a_profile_naming_a_missing_tool_set(_upstream: FakeUpstreams, install: Path) -> None:
-    redeclare(install, profile={**PROFILES[MACHINE], 'tool_sets': ['atlantis']})
-
-
-def release_with_no_asset_function(_upstream: FakeUpstreams, install: Path) -> None:
-    packages = {**PACKAGES, 'github_releases': [*PACKAGES['github_releases'], {'name': 'nosuchtool', 'repo': 'owner/nosuchtool'}]}
-    redeclare(install, packages=packages, profile={**PROFILES[MACHINE], 'github_releases': ['lazygit', 'fzf', 'nosuchtool']})
-
-
-def a_pin_nothing_published(_upstream: FakeUpstreams, install: Path) -> None:
-    pinned = [{**PACKAGES['github_releases'][0], 'version': '9.9.9'}, *PACKAGES['github_releases'][1:]]
-    redeclare(install, packages={**PACKAGES, 'github_releases': pinned})
-
-
-def a_windows_asset_in_a_third_shape(upstream: FakeUpstreams, install: Path) -> None:
-    winget_packages = [PACKAGES['winget_packages'][0], {**PACKAGES['winget_packages'][1], 'asset': 'rg.tar.gz'}]
-    redeclare(install, packages={**PACKAGES, 'winget_packages': winget_packages})
-    upstream.publish_release(RIPGREP_REPO, RIPGREP_TAG, **{'rg.tar.gz': tarball('rg.exe', b'RG')})
-
-
-def a_zip_without_the_declared_executable(upstream: FakeUpstreams, _install: Path) -> None:
-    upstream.publish_release(RIPGREP_REPO, RIPGREP_TAG, **{'rg.zip': zipped('README.md', b'not the binary')})
-
-
-def a_uv_archive_without_uv_in_it(upstream: FakeUpstreams, _install: Path) -> None:
-    upstream.publish_release(create_bundle.UV_REPO, UV_TAG, **{f'uv-{cargo.triple(LINUX)}.tar.gz': tarball('uvx', b'THE OTHER BINARY')})
-
-
-def go_bytes_that_fail_against_upstream(upstream: FakeUpstreams, _install: Path) -> None:
-    upstream.tampered.add('task.tar.gz')
-    upstream.publish_release(TASK_REPO, TASK_TAG, **{'task.tar.gz': tarball('task', b'TASK')})
-
-
-def a_repo_that_publishes_no_release(upstream: FakeUpstreams, _install: Path) -> None:
-    upstream.releases.pop(TASK_REPO)
-
-
-def a_download_that_never_answers(upstream: FakeUpstreams, _install: Path) -> None:
-    upstream.flaky[f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz'] = create_bundle.DOWNLOAD_ATTEMPTS + 1
-
-
-def a_checksums_file_listed_and_never_served(upstream: FakeUpstreams, _install: Path) -> None:
-    upstream.flaky[downloads_from(LAZYGIT_REPO, LAZYGIT_TAG) + 'checksums.txt'] = 1
-
-
-def an_installer_opting_into_bundling_without_a_url(_upstream: FakeUpstreams, install: Path) -> None:
-    opting_in = [{'name': 'theme', 'repo': THEME_REPO, 'bundle_install_script': True, 'description': 'Theming'}]
-    redeclare(install, packages={**PACKAGES, 'custom_installers': opting_in})
-
-
-@dc.dataclass(frozen=True)
-class Broken:
-    """One way the input can be wrong, and the word the refusal has to carry."""
-
-    id: str
-    arrange: Callable[[FakeUpstreams, Path], None]
-    says: str
-    machine: str = MACHINE
-    entry: str = ''
-    """The one entry left out, where the rest of the bundle still builds."""
-    leaves: str = ''
-    """A member the failed entry wrote before it failed, which must not ship."""
-
-
-FATAL = (
-    Broken('a profile naming a tool set no tree declares', a_profile_naming_a_missing_tool_set, 'atlantis'),
-    Broken('a uv archive without uv in it', a_uv_archive_without_uv_in_it, 'no uv binary'),
-)
-"""States no bundle can be built from: the build raises and `archive_dir` stays empty."""
-
-UNSTAGEABLE = (
-    Broken('a release with no asset function', release_with_no_asset_function, 'asset function', entry='nosuchtool'),
-    Broken('a pin nothing published', a_pin_nothing_published, 'release tag', entry='lazygit'),
-    Broken(
-        'a windows asset in a third shape',
-        a_windows_asset_in_a_third_shape,
-        'neither a .zip nor a .exe',
-        WINDOWS_MACHINE,
-        entry='ripgrep',
-        leaves=f'{winget.BUNDLE_BINARIES}/rg.tar.gz',
-    ),
-    Broken('a zip without the declared executable', a_zip_without_the_declared_executable, 'rg.exe', WINDOWS_MACHINE, entry='ripgrep'),
-    Broken(
-        'go bytes that fail against upstream',
-        go_bytes_that_fail_against_upstream,
-        'Checksum mismatch while bundling task.tar.gz',
-        entry='go-task',
-        leaves='go-binaries/task.tar.gz',
-    ),
-    Broken(
-        'a repo that publishes no release', a_repo_that_publishes_no_release, f'Could not fetch version for {TASK_REPO}', entry='go-task'
-    ),
-    Broken('a download that never answers', a_download_that_never_answers, 'Failed to download', entry='go-task'),
-    Broken('a checksums file listed and never served', a_checksums_file_listed_and_never_served, 'checksums.txt', entry='lazygit'),
-    Broken('an installer opting in without a url', an_installer_opting_into_bundling_without_a_url, 'install_url', entry='theme'),
-)
-"""States one entry cannot be staged from. The bundle ships without it, and its
-`unstaged` reason names the thing that is wrong."""
+def redeclare(install: Path, **sections: list[dict[str, Any]]) -> None:
+    """Replace entries by name in each section, adding the ones it does not hold."""
+    replaced = {
+        section: list({entry['name']: entry for entry in (*entries, *sections.get(section, ()))}.values())
+        for section, entries in PACKAGES.items()
+    }
+    (install / 'packages.yml').write_text(yaml.safe_dump(replaced, sort_keys=False))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # A full build
-#
-# One archive, every declared section in it, and every asset verified.
-#
-# Nothing below stubs an adder. A row in `manifest.txt` is evidence that the
-# real `add_*` staged a real file, and a digest in `checksums.txt` is evidence
-# that `verify_against_upstream` hashed it and compared it to what the fake
-# published.
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_every_declared_section_is_staged_into_one_archive(upstream: FakeUpstreams, cache: Path) -> None:
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
+@dc.dataclass(frozen=True)
+class Whole:
+    """Everything a full build for one box holds, beside the four files at its root."""
+
+    machine: str
+    rows: list[str]
+    payloads: dict[str, tuple[bytes, bool]]
+    checked: list[tuple[str, str, str]]
+    """The repo, tag and name of each asset whose digest upstream published."""
+
+
+WHOLE = (
+    Whole(
+        MACHINE,
+        rows=[
+            f'binary|fzf|{FZF_TAG}|{FZF_ASSET}',
+            f'binary|kustomize|v5.6.0|{KUSTOMIZE_ASSET}',
+            f'binary|lazygit|{LAZYGIT_TAG}|{LAZYGIT_ASSET}',
+            f'cargo|broot|{BROOT_TAG}|broot_1.44.6_x86_64-unknown-linux-gnu.tar.gz',
+            f'cargo|fnm|{FNM_TAG}|fnm_1.38.1_x86_64-unknown-linux-gnu.tar.gz',
+            f'cargo|ripgrep|{RIPGREP_TAG}|ripgrep.tar.gz',
+            f'extra|fzf-tmux|{FZF_TAG}|fzf-tmux',
+            f'go-binary|cheat|{CHEAT_TAG}|cheat',
+            f'go-binary|gdu|{GDU_TAG}|gdu',
+            f'go-binary|go-task|{TASK_TAG}|task',
+            f'go-binary|gofumpt|{GOFUMPT_TAG}|gofumpt',
+            'script|monocli|v0.9.0|monocli-install.sh',
+            f'script|theme|{THEME_TAG}|theme-install.sh',
+            'script|vendor-cli||vendor-cli-install.sh',
+            f'uv|uv|{UV_TAG}|uv',
+        ],
+        payloads={
+            'bin/uv': (b'UV', True),
+            f'binaries/{FZF_ASSET}': (b'FZF', True),
+            f'binaries/{KUSTOMIZE_ASSET}': (b'KUSTOMIZE', True),
+            f'binaries/{LAZYGIT_ASSET}': (b'LAZYGIT', True),
+            'binaries/broot_1.44.6_x86_64-unknown-linux-gnu.tar.gz': (b'BROOT', True),
+            'binaries/fnm_1.38.1_x86_64-unknown-linux-gnu.tar.gz': (b'FNM', True),
+            'binaries/fzf-tmux': (b'#!/bin/sh\n# fzf-tmux\n', False),
+            'binaries/ripgrep.tar.gz': (RG_SCRIPT, True),
+            'go-binaries/cheat': (b'CHEAT', True),
+            'go-binaries/gdu': (b'GDU', True),
+            'go-binaries/gofumpt': (b'GOFUMPT', True),
+            'go-binaries/task': (b'TASK', True),
+            'scripts/monocli-install.sh': (b'#!/bin/sh\n# monocli\n', False),
+            'scripts/theme-install.sh': (b'#!/bin/sh\n# theme\n', False),
+            'scripts/vendor-cli-install.sh': (b'#!/bin/sh\n# vendor\n', False),
+        },
+        checked=[
+            (UV, UV_TAG, UV_ARCHIVE),
+            (LAZYGIT, LAZYGIT_TAG, LAZYGIT_ASSET),
+            (FZF, FZF_TAG, FZF_ASSET),
+            (KUSTOMIZE, KUSTOMIZE_TAG, KUSTOMIZE_ASSET),
+            (TASK, TASK_TAG, 'task.tar.gz'),
+            (GDU, GDU_TAG, 'gdu.tar.gz'),
+            (GOFUMPT, GOFUMPT_TAG, 'gofumpt_linux'),
+            (RIPGREP, RIPGREP_TAG, 'ripgrep.tar.gz'),
+            (BROOT, BROOT_TAG, 'broot.zip'),
+        ],
+    ),
+    Whole(
+        WINDOWS_MACHINE,
+        rows=[
+            f'uv|uv|{UV_TAG}|uv.exe',
+            f'winget|fd|{FD_TAG}|fd.exe',
+            f'winget|jq|{JQ_TAG}|jq.exe',
+            f'winget|ripgrep|{RIPGREP_TAG}|rg.exe',
+        ],
+        payloads={
+            'bin/uv.exe': (b'UV.EXE', True),
+            f'{winget.BUNDLE_BINARIES}/fd.exe': (b'FD.EXE', False),
+            f'{winget.BUNDLE_BINARIES}/jq.exe': (b'JQ.EXE', False),
+            f'{winget.BUNDLE_BINARIES}/rg.exe': (b'RG.EXE', False),
+        },
+        checked=[
+            (UV, UV_TAG, UV_ARCHIVE_WINDOWS),
+            (JQ, JQ_TAG, 'jq-windows-amd64.exe'),
+            (FD, FD_TAG, 'fd.exe'),
+            (RIPGREP, RIPGREP_TAG, 'rg.zip'),
+        ],
+    ),
+)
+
+
+@pytest.mark.parametrize('whole', WHOLE, ids=lambda one: one.machine)
+def test_a_full_build_carries_every_declared_entry_unpacked_and_checked(upstream: FakeUpstreams, tmp_path: Path, whole: Whole) -> None:
+    """A digest is recorded for each asset that was compared with one its release published, and for no other.
+
+    The offline machine cannot ask upstream for a checksum, so a row missing here is a
+    tool installing unverified, and a row for an asset nobody checked makes the
+    installer log `verified` for it. `cheat.gz`, `fnm.zip` and `fzf-tmux` have none.
+    """
+    built = run(whole.machine)
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert built.archive is not None and built.archive.is_file()
-    staged = {(category, name): (version, filename) for category, name, version, filename in built.rows}
-    assert staged['uv', 'uv'] == (UV_TAG, 'uv')
-    assert staged['binary', 'lazygit'] == (LAZYGIT_TAG, asset_named('lazygit'))
-    assert staged['go-binary', 'go-task'] == (TASK_TAG, 'task')
-    assert staged['cargo', 'ripgrep'] == (RIPGREP_TAG, 'ripgrep.tar.gz')
-    assert staged['script', 'theme'] == (THEME_TAG, 'theme-install.sh')
+    assert built.rows == whole.rows
+    assert built.payloads == whole.payloads
+    assert built.checksums == {name: digest(upstream.releases[repo][tag].assets[name]) for repo, tag, name in whole.checked}
+    assert {name for name in built.names if name.count('/') < 2} == {
+        f'{create_bundle.ARCHIVE_MEMBER}/{name}' for name in (bundle_format.MANIFEST, bundle_format.DOCUMENT, 'checksums.txt', 'README.txt')
+    }
+    described = built.described
+    assert {key: described[key] for key in ('machine', 'completeness', 'built_from', 'current', 'unstaged')} == {
+        'machine': whole.machine,
+        'completeness': 'full',
+        'built_from': '',
+        'current': {},
+        'unstaged': {},
+    }
+    assert list(paths.archive_dir().glob('*.tar.gz')) == [built.archive]
+    assert not list(tmp_path.glob('*.tar.gz')), 'the sweep reads the bundle cache alone, so an archive left here is never swept'
 
 
-def test_a_crate_shipping_a_zip_is_recorded_under_the_tarball_it_was_repacked_as(upstream: FakeUpstreams, cache: Path) -> None:
-    """So `install_from_cache` on the target needs no zip handling at all. The
-    row has to name the file that is really there, or the offline install goes
-    looking for the zip this consumed."""
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
+def test_a_bundle_is_named_for_its_machine_its_platform_and_the_utc_second_it_was_built(upstream: FakeUpstreams) -> None:
+    """Archives from several boxes are ranked by name, and a local stamp would order them wrongly for half the year."""
+    evening = dt.datetime(2026, 8, 7, 20, 0, tzinfo=dt.timezone(dt.timedelta(hours=-4)))
 
-    staged = {name: filename for category, name, _version, filename in built.rows if category == 'cargo'}
-    assert staged['fnm'] == f'fnm_{FNM_TAG.lstrip("v")}_{cargo.triple(LINUX)}.tar.gz'
-    assert f'{create_bundle.ARCHIVE_MEMBER}/binaries/{staged["fnm"]}' in built.names()
-    assert f'{create_bundle.ARCHIVE_MEMBER}/binaries/fnm.zip' not in built.names()
+    archive = create_bundle.build(profiles.load(Path(f'{MACHINE}.yml').resolve()), 'arm64', use_cache=False, when=evening)
 
-
-def test_a_script_whose_repo_nothing_names_records_no_version_rather_than_a_word(upstream: FakeUpstreams, cache: Path) -> None:
-    """`latest` stood here, and `ghrelease.bundle_version` hands whatever it
-    finds to a tag comparison — so offline the row read as a release nobody
-    published. Absent is the honest answer, and it reads back as None."""
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    scripts = {name: version for category, name, version, _filename in built.rows if category == 'script'}
-    assert scripts['vendor-cli'] == ''
-    assert 'latest' not in scripts.values()
+    described = Built(ExitCode.CONVERGED, '', '', archive).described
+    assert archive.name == 'dotfiles-offline-v20260808T000000Z-box-linux-arm64.tar.gz'
+    assert (described['created'], described['platform']) == ('2026-08-08T00:00:00Z', 'linux/arm64')
 
 
-def test_an_installer_that_never_opted_in_is_neither_staged_nor_asked_for_a_version(upstream: FakeUpstreams, cache: Path) -> None:
-    """`bundle_install_script` is the opt-in, and an entry without it must not
-    be asked for a version either — a declared repo publishing no release
-    would fail a build over a script nobody staged."""
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
+def test_what_a_build_stages_is_installed_offline_by_each_kind_s_own_provider(
+    upstream: FakeUpstreams, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bundler and the installer each read a row's name and a file's, and two that disagree are silent.
 
-    assert 'awscli' not in [name for category, name, *_ in built.rows if category == 'script']
-
-
-def test_the_go_binary_is_extracted_from_its_release_archive_rather_than_staged_packed(upstream: FakeUpstreams, cache: Path) -> None:
-    """The row records `task` and the release ships `task.tar.gz`, so a build
-    that staged the tarball under the binary's name would satisfy every count
-    and install nothing that runs — on the one machine with no way to find out
-    why."""
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert built.staged('go-binaries/task') == b'TASK'
-    assert built.staged('go-binaries/cheat') == b'CHEAT', 'the other shape a Go release ships is a lone gzipped binary'
-    packed = [name for name in built.names() if name.startswith(f'{create_bundle.ARCHIVE_MEMBER}/go-binaries/') and '.' in name]
-    assert packed == [], 'the archive it came out of is consumed, or the offline install has two files to choose between'
-
-
-def test_the_uv_binary_is_unpacked_because_the_bootstrap_copies_it_onto_path(upstream: FakeUpstreams, cache: Path) -> None:
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert built.staged('bin/uv') == b'UV'
-
-
-def test_every_release_asset_carries_the_digest_upstream_published_for_it(upstream: FakeUpstreams, cache: Path) -> None:
-    """The install machine cannot resolve which asset holds the checksum
-    without the release API, so verification happens on this side or it does
-    not happen. Recomputed here from the bytes in the archive, which is the
-    same comparison the offline installer makes.
-
-    Every digest `checksums.txt` carries has to be right, which is what this
-    asserts. Which assets get a row is the sibling below.
+    The tool then installs from the network, which on the machine a bundle exists for
+    means it does not install at all.
     """
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
+    monkeypatch.setenv('DOTFILES_BUNDLE', str(home / 'staged'))
+    for machine in (MACHINE, WINDOWS_MACHINE):
+        archive = run(machine).archive
+        assert archive is not None
+        offline_bundle.stage(archive, machine, '')
+    declared = catalog.load()
 
-    recorded = built.checksums
-    assert recorded, 'an empty checksums.txt makes every GitHub release install fail on a missing checksum'
-    lazygit = asset_named('lazygit')
-    assert recorded[lazygit] == digest(built.staged(f'binaries/{lazygit}'))
-    for name, expected in recorded.items():
-        for folder in ('binaries', 'bin'):
-            if f'{create_bundle.ARCHIVE_MEMBER}/{folder}/{name}' in built.names():
-                assert expected == digest(built.staged(f'{folder}/{name}'))
+    def entry(section: str, name: str) -> Any:
+        return next(one for one in declared.section(section) if one.name == name)
+
+    installed = (
+        cargo.install(entry('cargo_packages', 'ripgrep'), LINUX, offline=True, floor='', reinstall=False),
+        gotool.install(entry('go_tools', 'go-task'), offline=True, floor=''),
+        winget.install(entry('winget_packages', 'ripgrep'), home / 'winget', offline=True),
+    )
+
+    assert [result.detail for result in installed if not result.ok] == []
+    assert (home / '.cargo' / 'bin' / 'rg').read_bytes() == RG_SCRIPT
+    assert (home / 'go' / 'bin' / 'task').read_bytes() == b'TASK'
+    assert (home / 'winget' / 'rg.exe').read_bytes() == b'RG.EXE'
+    assert ghrelease.resolve_tag(entry('github_releases', 'kustomize'), offline=True) == KUSTOMIZE_TAG
+    assert ghrelease.bundle_version('monocli', ('script',)) == 'v0.9.0'
+    assert ghrelease.bundle_version('vendor-cli', ('script',)) is None, 'nothing says what version a vendor script installs'
 
 
-def test_a_go_or_cargo_asset_is_checked_on_the_side_that_can_still_ask_upstream(upstream: FakeUpstreams, cache: Path) -> None:
-    """The offline machine cannot resolve a checksum for a Go or Rust binary any
-    more than for a release binary, so a row missing here is a tool installing
-    unverified with the mechanism to verify it sitting beside it.
+# ─────────────────────────────────────────────────────────────────────────────
+# What a build leaves out, and what it refuses
+# ─────────────────────────────────────────────────────────────────────────────
 
-    All four shapes, because what is checked is the asset and the four differ in
-    what happens to it afterwards: a Go tarball and a Go gzip are both consumed
-    by the extraction, a cargo tarball is staged as it arrived, and a cargo zip
-    is repacked under a name no release published.
 
-    **Two of the four publish no checksums file**, which is the population a
-    third of the declared go and cargo entries are in — `cheat` and `fnm` among
-    them. A fixture where every release publishes one asserts a state the real
-    declaration is not in, and leaves the tools that still stage unverified
-    after this change invisible to the suite.
+@dc.dataclass(frozen=True)
+class Broken:
+    """Every way one box's entries can be unstageable, all at once."""
+
+    machine: str
+    arrange: Callable[[FakeUpstreams, Path], None]
+    named: dict[str, str]
+    """Each entry left out, and what its reason has to name."""
+    carried: set[str]
+    files: set[str]
+    checked: set[str]
+
+
+def break_the_linux_box(upstream: FakeUpstreams, install: Path) -> None:
+    redeclare(
+        install,
+        github_releases=[{'name': 'lazygit', 'repo': LAZYGIT, 'version': '9.9.9'}, {'name': 'nosuchtool', 'repo': 'owner/nosuchtool'}],
+        go_tools=[
+            {'name': 'cheat', 'package': 'x', 'github_repo': CHEAT, 'binary_pattern': 'cheat.zip'},
+            {'name': 'gofumpt', 'package': 'x', 'github_repo': GOFUMPT, 'binary_pattern': 'gofumpt.tar.gz'},
+        ],
+        cargo_packages=[{'name': 'eza', 'github_repo': EZA, 'binary_pattern': 'eza.tar.gz'}],
+        custom_installers=[{'name': 'theme', 'repo': THEME, 'bundle_install_script': True, 'description': 'Theming'}],
+    )
+    profile = {
+        **PROFILES[MACHINE],
+        'github_releases': [*PROFILES[MACHINE]['github_releases'], 'nosuchtool'],
+        'cargo_packages': [*PROFILES[MACHINE]['cargo_packages'], 'eza'],
+    }
+    Path(f'{MACHINE}.yml').write_text(yaml.safe_dump(profile, sort_keys=False))
+
+    upstream.flaky[downloads_from(KUSTOMIZE, KUSTOMIZE_TAG) + 'checksums.txt'] = 1
+    del upstream.plain[releases.COMPANIONS['fzf'][0].url(FZF_TAG)]
+    del upstream.releases[TASK]
+    upstream.flaky[downloads_from(GDU, GDU_TAG) + 'gdu.tar.gz'] = create_bundle.DOWNLOAD_ATTEMPTS + 1
+    upstream.publish_release(CHEAT, CHEAT_TAG, **{'cheat.zip': zipped(cheat=b'CHEAT')})
+    upstream.publish_release(GOFUMPT, GOFUMPT_TAG, **{'gofumpt.tar.gz': tarball('LICENSE', b'the wrong file')})
+    del upstream.plain[crates_io.index_url('ripgrep')]
+    upstream.publish_crate('eza', '0.20.0')
+    upstream.publish_release(FNM, FNM_TAG, **{'fnm.zip': zipped(LICENSE=b'the wrong file')})
+    del upstream.releases[MONOREPO]
+
+
+def break_the_windows_box(upstream: FakeUpstreams, install: Path) -> None:
+    redeclare(install, winget_packages=[{'name': 'jq', 'winget': 'jqlang.jq', 'repo': JQ, 'asset': 'jq.tar.gz'}])
+    upstream.publish_release(JQ, JQ_TAG, **{'jq.tar.gz': tarball('jq.exe', b'JQ.EXE')})
+    upstream.publish_release(RIPGREP, RIPGREP_TAG, **{'rg.zip': zipped(LICENSE=b'the wrong file')})
+
+
+BROKEN = (
+    Broken(
+        MACHINE,
+        break_the_linux_box,
+        named={
+            'nosuchtool': 'providers/releases.py',
+            'lazygit': LAZYGIT,
+            'kustomize': 'checksums.txt',
+            'fzf': 'fzf-tmux',
+            'go-task': TASK,
+            'gdu': 'gdu.tar.gz',
+            'cheat': 'cheat.zip',
+            'gofumpt': 'gofumpt.tar.gz',
+            'ripgrep': 'crates.io',
+            'eza': EZA,
+            'fnm': 'fnm.zip',
+            'theme': 'install_url',
+            'monocli': MONOREPO,
+        },
+        carried={'broot', 'vendor-cli'},
+        files={'bin/uv', 'binaries/broot_1.44.6_x86_64-unknown-linux-gnu.tar.gz', 'scripts/vendor-cli-install.sh'},
+        checked={UV_ARCHIVE, 'broot.zip'},
+    ),
+    Broken(
+        WINDOWS_MACHINE,
+        break_the_windows_box,
+        named={'jq': 'jq.tar.gz', 'ripgrep': 'rg.exe'},
+        carried={'fd'},
+        files={'bin/uv.exe', f'{winget.BUNDLE_BINARIES}/fd.exe'},
+        checked={UV_ARCHIVE_WINDOWS, 'fd.exe'},
+    ),
+)
+
+
+@pytest.mark.parametrize('broken', BROKEN, ids=lambda one: one.machine)
+def test_an_entry_upstream_broke_costs_that_entry_alone_and_says_what_is_wrong(
+    upstream: FakeUpstreams, declaration: Path, broken: Broken
+) -> None:
+    """It has no row, no file and no checksum, whatever it had written before it failed.
+
+    `unstaged` names the reason, so the box installing from the bundle can say why it is behind.
     """
-    upstream.publish_release(CHEAT_REPO, CHEAT_TAG, checksums=False, digests=False, **{'cheat.gz': gzipped(b'CHEAT')})
-    upstream.publish_release(FNM_REPO, FNM_TAG, checksums=False, digests=False, **{'fnm.zip': zipped('fnm', b'FNM')})
+    broken.arrange(upstream, declaration)
 
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
+    built = run(broken.machine)
 
-    recorded = built.checksums
-    published = upstream.releases[RIPGREP_REPO][RIPGREP_TAG].assets
-    assert {'task.tar.gz', 'ripgrep.tar.gz'} <= set(recorded), 'a release that publishes a digest gets a row'
-    assert recorded['ripgrep.tar.gz'] == digest(published['ripgrep.tar.gz'])
-    assert recorded['ripgrep.tar.gz'] == digest(built.staged('binaries/ripgrep.tar.gz'))
-    assert 'cheat.gz' not in recorded, 'a digest nobody published is never written as one that was checked'
-    assert 'fnm.zip' not in recorded
-    assert 'fnm.tar.gz' not in recorded, "the repack is this bundler's file, and nothing published a digest for it"
-    staged = {name for _category, name, *_ in built.rows}
-    assert {'cheat', 'fnm'} <= staged, 'both are still carried; what they lack is a row, not a place in the bundle'
+    assert built.exit_code == ExitCode.CONVERGED, built.stderr
+    unstaged = built.described['unstaged']
+    assert set(unstaged) == set(broken.named)
+    assert {entry: reason for entry, reason in unstaged.items() if broken.named[entry] not in reason} == {}
+    assert built.carried == broken.carried
+    assert set(built.payloads) == broken.files
+    assert set(built.checksums) == broken.checked
+
+
+def test_bytes_that_fail_against_the_published_checksum_are_neither_shipped_nor_cached(upstream: FakeUpstreams) -> None:
+    """Cached, they would be served to the next build with nothing left to compare them with."""
+    upstream.tampered.add(LAZYGIT_ASSET)
+    stock(upstream)
+
+    built = run(MACHINE)
+
+    assert LAZYGIT_ASSET in built.described['unstaged']['lazygit']
+    assert 'lazygit' not in built.carried
+    assert f'binaries/{LAZYGIT_ASSET}' not in built.payloads
+    assert not list(create_bundle.cache_root().rglob(LAZYGIT_ASSET))
+
+
+def test_a_download_is_asked_again_only_where_a_second_try_can_pass(upstream: FakeUpstreams) -> None:
+    cut, missing = downloads_from(TASK, TASK_TAG) + 'task.tar.gz', downloads_from(LAZYGIT, LAZYGIT_TAG) + LAZYGIT_ASSET
+    upstream.flaky[cut] = create_bundle.DOWNLOAD_ATTEMPTS - 1
+    upstream.publish_release(LAZYGIT, LAZYGIT_TAG, **{'lazygit_plan9.tar.gz': b'ANOTHER PLATFORM'})
+
+    built = run(MACHINE)
+
+    assert (upstream.asked.count(cut), upstream.asked.count(missing)) == (create_bundle.DOWNLOAD_ATTEMPTS, 1)
+    assert built.payloads['go-binaries/task'] == (b'TASK', True)
+    assert set(built.described['unstaged']) == {'lazygit'}
+
+
+def status_reporting(machine: str = MACHINE, **installed: str) -> str:
+    """The path of a status document shaped the way a bundle request carries one.
+
+    Each `item` is the whole `provider/name` plan address, because that string is the
+    key the build looks the target up by.
+    """
+    document = {
+        'version': status_document.VERSION,
+        'verb': 'plan',
+        'machine': machine,
+        'written_by': 'a1b2c3d4',
+        'checked': '2026-08-14T12:00:00+00:00',
+        'scope': ['packages', 'toolchains'],
+        'resources': [
+            {'address': 'packages', 'examined': [{'item': item, 'detail': version} for item, version in installed.items()]},
+        ],
+    }
+    Path('box.json').write_text(json.dumps(document))
+    return 'box.json'
+
+
+def a_tool_set_no_tree_declares(_upstream: FakeUpstreams) -> tuple[str, ...]:
+    Path(f'{MACHINE}.yml').write_text(yaml.safe_dump({**PROFILES[MACHINE], 'tool_sets': ['atlantis']}, sort_keys=False))
+    return ()
+
+
+def another_machine_s_report(_upstream: FakeUpstreams) -> tuple[str, ...]:
+    return ('--against', status_reporting('someone-elses-box', **{'ghrelease/lazygit': '0.45.0'}))
+
+
+def a_report_that_is_not_there(_upstream: FakeUpstreams) -> tuple[str, ...]:
+    return ('--against', 'absent.json')
+
+
+def a_uv_archive_without_uv(upstream: FakeUpstreams) -> tuple[str, ...]:
+    upstream.publish_release(UV, UV_TAG, **{UV_ARCHIVE: tarball('uvx', b'THE OTHER BINARY')})
+    return ()
+
+
+def an_api_that_answers_nothing(upstream: FakeUpstreams) -> tuple[str, ...]:
+    upstream.rate_limit_spent = True
+    return ()
+
+
+def nothing_asked_for_can_be_staged(upstream: FakeUpstreams) -> tuple[str, ...]:
+    del upstream.releases[TASK]
+    return ('--entry', 'go-task')
 
 
 @pytest.mark.parametrize(
-    ('publishing', 'recorded'),
+    ('arrange', 'exit_code', 'named', 'asks_upstream'),
     [
-        ({}, True),
-        ({'checksums': False, 'digests': False}, False),
-        ({'digests': False, 'checksums.txt': f'{digest(b"ANOTHER ASSET")}  source.tar.gz\n'.encode()}, False),
+        (a_tool_set_no_tree_declares, ExitCode.ISSUE, 'atlantis', False),
+        (another_machine_s_report, ExitCode.ISSUE, 'someone-elses-box', False),
+        (a_report_that_is_not_there, ExitCode.USAGE, 'absent.json', False),
+        (a_uv_archive_without_uv, ExitCode.ISSUE, UV_ARCHIVE, True),
+        (an_api_that_answers_nothing, ExitCode.ISSUE, UV, True),
+        (nothing_asked_for_can_be_staged, ExitCode.ISSUE, 'go-task', True),
     ],
-    ids=['a digest for this asset', 'no checksums file at all', 'a checksums file that omits it'],
+    ids=[
+        'a tool set no tree declares',
+        'another machine s report',
+        'a report that is not there',
+        'a uv archive without uv',
+        'an api that answers nothing',
+        'nothing asked for can be staged',
+    ],
 )
-def test_only_a_digest_actually_checked_against_upstream_is_recorded(
-    upstream: FakeUpstreams, cache: Path, publishing: dict[str, Any], recorded: bool
+def test_a_state_no_bundle_can_be_built_from_is_named_and_prints_no_path(
+    upstream: FakeUpstreams, arrange: Callable[[FakeUpstreams], tuple[str, ...]], exit_code: ExitCode, named: str, asks_upstream: bool
 ) -> None:
-    """Writing one for an asset whose release publishes nothing usable would
-    make the installer log `verified` for bytes nobody verified.
+    """`--print-path` is what a pipeline reads, so a refused build leaves stdout empty.
 
-    The two unpublished states stay apart upstream — one release publishes no
-    checksums and another publishes a file this asset is not named in, which
-    is one upstream fix away from being verifiable — and the bundle records
-    nothing either way, because nothing was compared. The tool is staged in
-    all three, which is what makes this a question about the digest rather
-    than about whether the build survived."""
-    lazygit = asset_named('lazygit')
-    upstream.publish_release(LAZYGIT_REPO, LAZYGIT_TAG, **{lazygit: tarball('lazygit', b'LAZYGIT')}, **publishing)
+    A spent rate limit leaves uv's checksum unread, and every bundle carries uv. Another machine's report is
+    refused rather than diffed: the archive would omit whatever the two boxes share and record it as measured,
+    which nothing downstream can detect.
+    """
+    refused = run(MACHINE, *arrange(upstream))
 
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert (lazygit in built.checksums) is recorded
-    assert ('binary', 'lazygit') in {(category, name) for category, name, *_ in built.rows}
-
-
-def test_the_archive_lands_in_the_bundle_cache_and_not_beside_the_checkout(
-    upstream: FakeUpstreams, cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`newest` searches `archive_dir`, the cwd and `$HOME`, and `prune`
-    sweeps `archive_dir` alone — so an archive written to the checkout root
-    was found only from inside the checkout, and was never swept while `prune`
-    printed a count."""
-    monkeypatch.chdir(tmp_path)
-
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert built.archive is not None
-    assert built.archive.parent == paths.archive_dir()
-    assert list(paths.archive_dir().glob('*.tar.gz')) == [built.archive]
-    assert not list(tmp_path.glob('*.tar.gz')), 'the working directory is not where a bundle lives'
-    assert not list(paths.repo_root().glob('dotfiles-offline-*.tar.gz')), 'nor is the checkout'
-
-
-def test_the_archive_holds_one_top_level_directory(upstream: FakeUpstreams, cache: Path) -> None:
-    """Both stagers find the member by its `manifest.txt`, so what matters is
-    that there is exactly one thing to find."""
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert {name.split('/')[0] for name in built.names()} == {create_bundle.ARCHIVE_MEMBER}
-
-
-def test_a_windows_machine_gets_the_zip_archive_and_the_exe_suffix(upstream: FakeUpstreams, cache: Path) -> None:
-    """astral publishes `uv-{triple}.zip` on Windows and no tarball, and a PE
-    without its suffix is a file Windows declines to execute — so both are
-    facts about the asset rather than decoration. `install.sh` derives the same
-    name from `uname -s` and copies `bin/uv.exe` onto PATH."""
-    built = run('--profile', f'{WINDOWS_MACHINE}.yml', '--arch', 'x86_64')
-
-    assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    staged = {(category, name): (version, filename) for category, name, version, filename in built.rows}
-    assert staged['uv', 'uv'] == (UV_TAG, 'uv.exe')
-    assert staged['winget', 'jq'] == (JQ_TAG, 'jq.exe')
-    assert built.staged('bin/uv.exe') == b'UV.EXE'
-    assert built.staged(f'{winget.BUNDLE_BINARIES}/jq.exe') == b'JQ.EXE'
-
-
-def test_the_name_carries_the_manifest_and_the_platform_the_build_was_asked_for(upstream: FakeUpstreams, cache: Path) -> None:
-    """The OS is read off the manifest and only the CPU is passed in. Taking
-    both from the caller let a linux manifest asked for with a darwin target
-    build a tarball of the wrong binaries without saying so."""
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'arm64')
-
-    assert built.archive is not None
-    assert re.fullmatch(rf'dotfiles-offline-v\d{{8}}T\d{{6}}Z-{MACHINE}-linux-arm64\.tar\.gz', built.archive.name)
-    assert built.described['platform'] == 'linux/arm64'
-    assert built.described['machine'] == MACHINE
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# What the build refuses, and what it leaves out
-#
-# A refusal is paired with the archive not existing, and an entry left out with
-# the reason `bundle.json` records for it.
-#
-# An assertion that nothing was built is satisfied by a crash, so every refusal
-# below names the reason it expects *and* checks that `archive_dir` is empty.
-# An entry left out names its reason too, because a bundle missing a tool with
-# nothing saying which is worse than none.
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def test_an_arch_the_tool_does_not_support_is_a_usage_error_before_anything_is_fetched(upstream: FakeUpstreams, cache: Path) -> None:
-    """Refused by the `Arch` annotation at the boundary rather than inside the
-    build, which is why the check inside `build` needs its own case below."""
-    result = CliRunner().invoke(app, ['bundle', 'create', '--no-input', '--profile', f'{MACHINE}.yml', '--arch', 'sparc64'])
-
-    assert result.exit_code == ExitCode.USAGE
-    assert upstream.asked == []
-    assert not paths.archive_dir().exists()
-
-
-def test_the_builder_refuses_an_unsupported_arch_of_its_own_accord(upstream: FakeUpstreams, cache: Path) -> None:
-    """`build` is called directly by the command and is importable by anything
-    else, so the guard is the builder's rather than the annotation's alone."""
-    with pytest.raises(create_bundle.BundleError, match='sparc64'):
-        build(arch='sparc64')
-
-    assert upstream.asked == []
-
-
-def test_a_refused_build_exits_issue_and_prints_no_path(upstream: FakeUpstreams, cache: Path, declaration: Path) -> None:
-    """The one test of the translation, so the cases below can assert the
-    reason rather than restating the exit code. `--print-path` is what a
-    pipeline reads, and a refused build must leave it empty rather than
-    naming an archive that was never written."""
-    a_uv_archive_without_uv_in_it(upstream, declaration)
-
-    ran = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert ran.exit_code == ExitCode.ISSUE
-    assert ran.stdout.strip() == ''
-    assert not list(paths.archive_dir().glob('*.tar.gz'))
-
-
-def test_a_profile_that_is_not_there_is_named_rather_than_built_for(upstream: FakeUpstreams, cache: Path) -> None:
-    result = CliRunner().invoke(app, ['bundle', 'create', '--no-input', '--profile', 'nowhere.yml', '--arch', 'x86_64'])
-
-    assert result.exit_code == ExitCode.USAGE
-    assert upstream.asked == []
-
-
-def test_bytes_that_fail_against_the_published_checksum_leave_no_cache_entry(upstream: FakeUpstreams, cache: Path) -> None:
-    """Bytes that failed against upstream must not be served to the next
-    build, which is the whole reason the mismatch evicts rather than only
-    leaving the entry out."""
-    lazygit = asset_named('lazygit')
-    upstream.tampered.add(lazygit)
-    stock(upstream)
-
-    built = Built(ExitCode.CONVERGED, '', '', build(use_cache=True))
-
-    assert 'Checksum mismatch' in built.described['unstaged']['lazygit']
-    assert not list(create_bundle.cache_root().rglob(lazygit))
-
-
-@pytest.mark.parametrize('broken', FATAL, ids=lambda one: one.id)
-def test_a_state_no_bundle_can_be_built_from_is_named(upstream: FakeUpstreams, cache: Path, declaration: Path, broken: Broken) -> None:
-    """Each ends the build with a sentence rather than a traceback, and none
-    leaves an archive."""
-    broken.arrange(upstream, declaration)
-
-    with pytest.raises(create_bundle.BundleError, match=broken.says):
-        build(machine=broken.machine)
-
-    assert not list(paths.archive_dir().glob('*.tar.gz'))
-
-
-@pytest.mark.parametrize('broken', UNSTAGEABLE, ids=lambda one: one.id)
-def test_an_entry_the_bundler_cannot_stage_is_left_out_with_its_reason(
-    upstream: FakeUpstreams, cache: Path, declaration: Path, broken: Broken
-) -> None:
-    """One entry upstream broke costs that entry alone. It has no row and no
-    file, and `unstaged` says why, so the target can say why it is behind."""
-    broken.arrange(upstream, declaration)
-
-    built = Built(ExitCode.CONVERGED, '', '', build(machine=broken.machine))
-
-    assert re.search(re.escape(broken.says), built.described['unstaged'][broken.entry])
-    assert broken.entry not in {name for _category, name, *_ in built.rows}
-    if broken.leaves:
-        assert f'{create_bundle.ARCHIVE_MEMBER}/{broken.leaves}' not in built.names()
-
-
-def test_a_build_that_stages_none_of_what_was_asked_writes_no_bundle(upstream: FakeUpstreams, cache: Path) -> None:
-    """uv alone installs nothing the request asked for."""
-    upstream.releases.pop(TASK_REPO)
-
-    with pytest.raises(create_bundle.BundleError, match='nothing asked for could be staged.*go-task'):
-        create_bundle.build(profile_of(MACHINE), 'x86_64', use_cache=False, entries=('go-task',))
-
-    assert not list(paths.archive_dir().glob('*.tar.gz'))
-
-
-def test_a_transient_failure_is_retried_rather_than_ending_the_build(upstream: FakeUpstreams, cache: Path) -> None:
-    """Paired with the case above, which a bundler that never retried would
-    also satisfy."""
-    url = f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz'
-    upstream.flaky[url] = create_bundle.DOWNLOAD_ATTEMPTS - 1
-
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert upstream.asked.count(url) == create_bundle.DOWNLOAD_ATTEMPTS
-    assert built.staged('go-binaries/task') == b'TASK'
+    assert (refused.exit_code, refused.stdout) == (exit_code, '')
+    assert named in refused.stderr
+    assert not list(paths.archive_dir().glob('*'))
+    assert bool(upstream.asked) is asks_upstream
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # A sparse build
-#
-# `--against` parameterizes the build; it never adds an effect to it.
-#
-# What changes is which installers are staged, and the omission has to stay
-# legible on the other end — without `current`, a bundle carrying less is
-# indistinguishable from one that failed to carry more.
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_a_status_from_another_machine_is_refused_rather_than_diffed(upstream: FakeUpstreams, cache: Path, tmp_path: Path) -> None:
-    """A bundle is built for one manifest and its contents are that
-    manifest's plan, so diffing it against another machine's report omits
-    whatever the two happen to share and reports the result as measured.
-    Nothing downstream can detect that: the archive is well-formed, its
-    `bundle.json` reads sparse, and the omissions are simply wrong."""
-    peer = status_reporting(tmp_path / 'peer.json', machine='someone-elses-box', **{'ghrelease/lazygit': '0.45.0'})
-
-    with pytest.raises(create_bundle.BundleError, match='someone-elses-box'):
-        build(against=peer)
-
-    assert not list(paths.archive_dir().glob('*.tar.gz'))
-    assert upstream.asked == [], 'refused before a single asset is downloaded'
-
-
 @pytest.mark.parametrize(
-    ('machine', 'address', 'reported', 'measured', 'downloads'),
+    ('machine', 'installed', 'measured', 'left_out'),
     [
-        (MACHINE, 'ghrelease/lazygit', '0.45.0', ('binary/lazygit', LAZYGIT_TAG), downloads_from(LAZYGIT_REPO, LAZYGIT_TAG)),
-        (MACHINE, 'go/go-task', '3.44.0', ('go-binary/go-task', TASK_TAG), downloads_from(TASK_REPO, TASK_TAG)),
-        (MACHINE, 'cargo/ripgrep', '14.1.1', ('cargo/ripgrep', RIPGREP_TAG), downloads_from(RIPGREP_REPO, RIPGREP_TAG)),
-        (WINDOWS_MACHINE, 'winget/jq', '1.7.1', ('winget/jq', JQ_TAG), downloads_from(JQ_REPO, JQ_TAG)),
+        (
+            MACHINE,
+            {'ghrelease/lazygit': '0.45.0', 'go/go-task': '3.44.0', 'cargo/ripgrep': '14.1.1', 'ghrelease/fzf': '0.55.0'},
+            {'binary/lazygit': LAZYGIT_TAG, 'go-binary/go-task': TASK_TAG, 'cargo/ripgrep': RIPGREP_TAG},
+            [downloads_from(LAZYGIT, LAZYGIT_TAG), downloads_from(TASK, TASK_TAG), downloads_from(RIPGREP, RIPGREP_TAG)],
+        ),
+        (
+            WINDOWS_MACHINE,
+            {'winget/jq': '1.7.1', 'cargo/ripgrep': '14.1.1'},
+            {'winget/jq': JQ_TAG},
+            [downloads_from(JQ, JQ_TAG)],
+        ),
+        (MACHINE, {'ghrelease/lazygit': '0.1.0'}, {}, []),
     ],
-    ids=['ghrelease', 'go', 'cargo', 'winget'],
+    ids=['every kind but one owing a companion', 'one provider never answers for another', 'nothing left out is still sparse'],
 )
-def test_a_tool_the_target_already_has_is_neither_downloaded_nor_recorded_as_carried(
-    upstream: FakeUpstreams,
-    cache: Path,
-    tmp_path: Path,
-    machine: str,
-    address: str,
-    reported: str,
-    measured: tuple[str, str],
-    downloads: str,
+def test_a_sparse_build_leaves_out_what_the_target_reported_and_says_so(
+    upstream: FakeUpstreams, machine: str, installed: dict[str, str], measured: dict[str, str], left_out: list[str]
 ) -> None:
-    """Every staging loop has to consult the decision, and nothing else says
-    when one does not: the bundle would carry the tool anyway, the build would
-    still report itself sparse, and every test of `already_current` on its own
-    would still pass.
+    """`fzf` is carried whatever the target has, because `fzf-tmux` can be missing there while `fzf` is current.
 
-    The two keys differ on purpose. `installed` is keyed on the plan address
-    the target reported and `current` on the category a bundle row uses — `go`
-    against `go-binary`, `ghrelease` against `binary` — so collapsing either
-    to a bare name lets two providers naming one tool answer for each other.
+    `installed` is keyed on the plan address the target reported and `current` on the
+    category a bundle row uses, so `go/go-task` is recorded under `go-binary`.
     """
-    report = status_reporting(tmp_path / 'box.json', machine=machine, **{address: reported})
+    built = run(machine, '--against', status_reporting(machine, **installed))
 
-    built = run('--profile', f'{machine}.yml', '--arch', 'x86_64', '--against', str(report))
-
-    assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert built.described['current'] == dict([measured])
-    assert built.described['built_from'] == 'box.json'
-    category, name = measured[0].split('/')
-    assert name not in [row[1] for row in built.rows if row[0] == category]
-    # The download refused outright rather than merely unasserted: a loop
-    # that skipped the record and fetched anyway would satisfy a row count.
-    assert [url for url in upstream.asked if url.startswith(downloads)] == []
-
-
-def test_a_tool_that_owes_a_companion_is_carried_even_where_the_target_has_it(upstream: FakeUpstreams, cache: Path, tmp_path: Path) -> None:
-    """`already_current` records the binary alone and the skip takes the
-    companion loop with it, so a sparse bundle would drop both and say nothing
-    about either. `missing_companions` runs on the target after the status was
-    taken, and on the machine that cannot fetch anything there is no recovery
-    — the binary is not in the bundle either."""
-    report = status_reporting(tmp_path / 'box.json', **{'ghrelease/fzf': '0.55.0'})
-
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--against', str(report))
-
-    assert [name for category, name, *_ in built.rows if category in ('binary', 'extra')] == ['fzf', 'fzf-tmux', 'lazygit']
-    assert built.described['current'] == {}, 'a carried tool is never also recorded as measured'
-
-
-def test_the_archive_says_sparse_in_its_own_name_before_anything_is_unpacked(upstream: FakeUpstreams, cache: Path, tmp_path: Path) -> None:
-    report = status_reporting(tmp_path / 'box.json', **{'ghrelease/lazygit': '0.45.0'})
-
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--against', str(report))
-
+    everything = next({row.split('|')[1] for row in whole.rows} for whole in WHOLE if whole.machine == machine) - {'uv'}
+    described = built.described
     assert built.archive is not None
-    assert built.archive.name.endswith('-linux-x86_64-sparse.tar.gz')
-
-
-def test_a_sparse_build_that_left_nothing_out_still_says_it_was_planned_against_a_report(
-    upstream: FakeUpstreams, cache: Path, tmp_path: Path
-) -> None:
-    """Completeness follows `built_from` and never `bool(current)`, because
-    `bundle_name` fixes the `-sparse` suffix before a tool has been measured.
-    Keyed on the other one, a build planned against a report that omitted
-    nothing would be named `-sparse` while its document read `full` — the
-    disagreement between an archive and its own description that `bundle
-    check` exists to make impossible."""
-    report = status_reporting(tmp_path / 'box.json', **{'ghrelease/lazygit': '0.1.0'})
-
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--against', str(report))
-
-    assert built.described['current'] == {}
-    assert built.described['completeness'] == str(bundle_format.Completeness.SPARSE)
-    assert 'lazygit' in [name for category, name, *_ in built.rows if category == 'binary']
-
-
-def test_a_full_build_records_no_measurement_it_did_not_make(upstream: FakeUpstreams, cache: Path) -> None:
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert built.described['completeness'] == str(bundle_format.Completeness.FULL)
-    assert built.described['current'] == {}
-    assert built.described['built_from'] == ''
-
-
-def test_a_path_that_is_not_a_file_is_a_usage_error(upstream: FakeUpstreams, cache: Path, tmp_path: Path) -> None:
-    argv = ['bundle', 'create', '--no-input', '--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--against', str(tmp_path / 'absent.json')]
-    result = CliRunner().invoke(app, argv)
-
-    assert result.exit_code == ExitCode.USAGE
-    assert upstream.asked == []
+    assert built.archive.name.endswith('-x86_64-sparse.tar.gz')
+    assert {key: described[key] for key in ('completeness', 'built_from', 'built_for', 'current')} == {
+        'completeness': 'sparse',
+        'built_from': 'box.json',
+        'built_for': 'a1b2c3d4',
+        'current': measured,
+    }
+    assert built.carried == everything - {key.partition('/')[2] for key in measured}
+    assert [url for url in upstream.asked if url.startswith(tuple(left_out))] == []
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # The download cache
-#
-# Kept between builds, and swept only after the archive is written.
-#
-# Everything here is observed through what the second build fetched, because
-# that is the value the cache exists to change — a build that reads identically
-# warm and cold makes a working cache look broken, which is how it was first
-# reported.
 # ─────────────────────────────────────────────────────────────────────────────
 
-
-def test_a_second_build_serves_the_release_assets_from_disk(upstream: FakeUpstreams, cache: Path) -> None:
-    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-    upstream.asked.clear()
-
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' not in upstream.asked
-    assert built.staged('go-binaries/task') == b'TASK', 'a cache hit has to produce the same file a download does'
+TASK_ASSET = downloads_from(TASK, TASK_TAG) + 'task.tar.gz'
 
 
-def test_a_checksum_already_confirmed_is_not_confirmed_again(upstream: FakeUpstreams, cache: Path) -> None:
-    """What upstream publishes for a released tag does not change, and it is
-    the expensive half — one API call to find the checksums asset plus one
-    download to read it."""
-    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-    upstream.asked.clear()
-
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert f'https://api.github.com/repos/{LAZYGIT_REPO}/releases/tags/{LAZYGIT_TAG}' not in upstream.asked
-    lazygit = asset_named('lazygit')
-    assert built.checksums[lazygit] == digest(built.staged(f'binaries/{lazygit}'))
+def cached(repo: str, tag: str, name: str) -> Path:
+    return create_bundle.cache_path_for(create_bundle.github_asset(repo, tag, name).key)
 
 
-def test_a_release_that_publishes_no_checksums_is_not_asked_about_twice(upstream: FakeUpstreams, cache: Path) -> None:
-    """The answer is about one immutable asset, so caching it is as safe as
-    caching the asset — and it is the expensive half, one API call plus one
-    download, spent to learn there is nothing to compare against.
+def test_a_second_build_downloads_only_what_the_cache_cannot_vouch_for(upstream: FakeUpstreams) -> None:
+    """A truncated copy fails its own digest. An install script is served from one
+    unversioned URL, so a copy kept by URL would never move.
 
-    The saying is not cached with it. A warm cache is the normal state, so a
-    report that fires only on the build that discovered the gap is a report
-    nobody sees — and an asset staged with no digest is the one fact
-    `checksums.txt` structurally cannot carry, because it records what was
-    checked.
+    What a release published for a tag does not change, so neither a digest nor the
+    lack of one is looked up again. The lack is said on every build, because
+    `checksums.txt` holds what was checked and cannot name what was not.
     """
-    upstream.publish_release(
-        LAZYGIT_REPO, LAZYGIT_TAG, checksums=False, digests=False, **{asset_named('lazygit'): tarball('lazygit', b'LAZYGIT')}
-    )
-    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
+    scripts = [THEME_SCRIPT, MONOREPO_SCRIPT, VENDOR_SCRIPT]
+    assets = {downloads_from(repo, tag) + name for repo, tag, name in WHOLE[0].checked}
+
+    def downloaded() -> list[str]:
+        return sorted(url for url in upstream.asked if '/releases/download/' in url or url in scripts)
+
+    built = run(MACHINE)
+    first = (built.payloads, built.checksums)
+    assert assets <= set(downloaded())
+    cached(TASK, TASK_TAG, 'task.tar.gz').write_bytes(b'TRUNCATED')
     upstream.asked.clear()
 
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
+    second = run(MACHINE)
 
-    assert f'https://api.github.com/repos/{LAZYGIT_REPO}/releases/tags/{LAZYGIT_TAG}' not in upstream.asked
-    assert asset_named('lazygit') not in built.checksums, 'a cached answer must not become a digest nobody checked'
-    assert f'publishes no checksum for {asset_named("lazygit")}, staged unverified' in built.stderr
+    assert downloaded() == sorted([TASK_ASSET, *scripts])
+    assert [url for url in upstream.asked if '/releases/tags/' in url] == [f'https://api.github.com/repos/{TASK}/releases/tags/{TASK_TAG}']
+    assert (second.payloads, second.checksums) == first
+    assert 'cheat.gz, staged unverified' in second.stderr
 
-
-def test_no_cache_asks_upstream_for_every_asset_again(upstream: FakeUpstreams, cache: Path) -> None:
-    """The one thing no other flag reaches is a cached file that is wrong —
-    truncated, or a release republished under a tag it already used."""
-    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
     upstream.asked.clear()
-
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--no-cache')
-
-    assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' in upstream.asked
+    run(MACHINE, '--no-cache')
+    assert assets <= set(downloaded())
 
 
-def test_a_corrupt_cached_copy_is_re_downloaded_rather_than_staged(upstream: FakeUpstreams, cache: Path) -> None:
-    """The digest beside an entry is what makes a truncated file a miss
-    instead of a bundle full of unusable bytes."""
-    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-    cached = create_bundle.cache_path_for(create_bundle.github_asset(TASK_REPO, TASK_TAG, 'task.tar.gz').key)
-    cached.write_bytes(b'TRUNCATED')
-    upstream.asked.clear()
+def test_the_retention_sweep_runs_after_the_archive_rather_than_before_it(upstream: FakeUpstreams) -> None:
+    """A sweep that ran first would delete the aged entry the build is about to want.
 
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' in upstream.asked
-    assert built.staged('go-binaries/task') == b'TASK'
-
-
-def test_the_retention_sweep_runs_after_the_archive_rather_than_before_it(upstream: FakeUpstreams, cache: Path) -> None:
-    """Ordering, observed rather than asserted about: a sweep that ran first
-    would delete the aged entry the build is about to want, and the asset
-    would be downloaded again. It runs last, so the entry is a *hit*, the hit
-    touches it, and it survives its own sweep — while an aged entry nothing
-    asked for is gone by the time the build returns.
-
-    A build must never be delayed or failed by housekeeping, which is the
-    whole reason the order is this way round.
+    It runs last, so the entry is a hit, the hit touches it, and it survives its own
+    sweep. An aged entry nothing asked for is gone by the time the build returns.
     """
-    run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-    orphan = create_bundle.cache_path_for(('github', 'go-task/task', 'v3.0.0', 'task.tar.gz'))
-    orphan.parent.mkdir(parents=True, exist_ok=True)
-    orphan.write_bytes(b'SUPERSEDED')
-    age(create_bundle.cache_root(), create_bundle.CACHE_RETENTION_DAYS + 1)
+    run(MACHINE)
+    superseded = cached(TASK, 'v3.0.0', 'task.tar.gz')
+    superseded.parent.mkdir(parents=True)
+    superseded.write_bytes(b'SUPERSEDED')
+    aged = time.time() - (create_bundle.CACHE_RETENTION_DAYS + 1) * 86400
+    for path in create_bundle.cache_root().rglob('*'):
+        os.utime(path, (aged, aged))
     upstream.asked.clear()
 
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
+    run(MACHINE)
 
-    wanted = create_bundle.cache_path_for(create_bundle.github_asset(TASK_REPO, TASK_TAG, 'task.tar.gz').key)
-    assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' not in upstream.asked
-    assert wanted.is_file(), 'a hit counts as use, or a tool that never changes ages out because the cache kept working'
-    assert not orphan.exists(), 'a superseded version nothing asked for is what the sweep is for'
+    assert TASK_ASSET not in upstream.asked
+    assert cached(TASK, TASK_TAG, 'task.tar.gz').is_file(), 'a hit counts as use, or a tool that never changes ages out'
+    assert not superseded.exists()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# An entry the bundler cannot stage
-#
-# Said out loud, and the rest of the build continues.
-#
-# Dropping one silently carries the same information as a log line and none of
-# the evidence — and the machine that installs from the bundle then has no
-# source for that tool at all.
+# What each provider calls an asset, which is what the bundler downloads
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_a_cargo_entry_with_no_release_repo_is_left_out_without_ending_the_build(
-    upstream: FakeUpstreams, cache: Path, declaration: Path
-) -> None:
-    """An entry with no repo and no `binary_pattern` has no asset to name, so
-    there is nothing to stage — and the two sections are read by name rather
-    than through a `getattr` default, which would answer *unbundleable* for an
-    entry whose field was merely renamed."""
-    redeclare(
-        declaration,
-        packages={**PACKAGES, 'cargo_packages': [*PACKAGES['cargo_packages'], {'name': 'zoxide', 'description': 'Smarter cd'}]},
-        profile={**PROFILES[MACHINE], 'cargo_packages': ['ripgrep', 'zoxide']},
-    )
-
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-
-    assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert [name for category, name, *_ in built.rows if category == 'cargo'] == ['ripgrep']
+def crate(pattern: str, **declared: str) -> catalog.CargoPackage:
+    return catalog.CargoPackage.from_mapping({'name': 'tool', 'binary_pattern': pattern, **declared})
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# What the bundle tells the target to do
-#
-# The four files at the root, each answering one question.
-#
-# Asserted as values rather than as prose: the README is the one file whose
-# content is a sentence, and what is checked about it is that it is there at
-# all, because `install.sh` and `bundle stage` both read the directory it
-# describes.
-# ─────────────────────────────────────────────────────────────────────────────
+def test_a_crate_s_asset_is_named_for_its_platform_s_rust_target() -> None:
+    """A wrong triple builds cleanly and installs nothing that runs. `cargo.triple` names uv's archive too.
+
+    fnm names its assets after neither triple, and an override for one platform stays out of the others.
+    """
+    plain, overridden = crate('{target}'), crate('{target}', linux_target='linux', darwin_target='macos')
+    platforms = {'linux': LINUX, 'linux arm': LINUX_ARM, 'mac': MACOS, 'mac arm': MACOS_ARM, 'windows': WINDOWS, 'windows arm': WINDOWS_ARM}
+
+    assert {name: cargo.stage(plain, 'v1', target) for name, target in platforms.items()} == {
+        'linux': 'x86_64-unknown-linux-gnu',
+        'linux arm': 'aarch64-unknown-linux-gnu',
+        'mac': 'x86_64-apple-darwin',
+        'mac arm': 'aarch64-apple-darwin',
+        'windows': 'x86_64-pc-windows-msvc',
+        'windows arm': 'aarch64-pc-windows-msvc',
+    }
+    assert {cargo.stage(overridden, 'v1', target) for target in (LINUX, LINUX_ARM)} == {'linux'}
+    assert {cargo.stage(overridden, 'v1', target) for target in (MACOS, MACOS_ARM)} == {'macos'}
+    assert cargo.stage(crate('{target}', linux_target='linux'), 'v1', MACOS) == 'x86_64-apple-darwin'
 
 
-def test_the_four_root_files_are_all_written(upstream: FakeUpstreams, cache: Path) -> None:
-    built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
+def test_a_declared_pattern_is_filled_in_with_each_spelling_publishers_use() -> None:
+    """A cargo tool's assets say aarch64 and a Go tool's say arm64, for the same CPU."""
+    pattern = '{version} {version_num} {os} {Os} {os_mac} {Os_mac} {platform} {go_arch} {Arch} {arch}'
+    go = catalog.GoTool.from_mapping({'name': 'tool', 'package': 'x', 'binary_pattern': pattern})
+    windows = catalog.WingetPackage.from_mapping({'name': 'tool', 'winget': 'x', 'repo': 'o/r', 'asset': '{version} {version_num}'})
 
-    root = {name.split('/')[-1] for name in built.names() if name.count('/') == 1}
-    assert {bundle_format.MANIFEST, bundle_format.DOCUMENT, 'checksums.txt', 'README.txt'} <= root
+    assert {
+        'go on linux': gotool.stage(go, 'v1.2.3', LINUX),
+        'go on an arm mac': gotool.stage(go, 'v1.2.3', MACOS_ARM),
+        'cargo on an arm mac': cargo.stage(crate(pattern), 'v1.2.3', MACOS_ARM),
+        'winget': winget.stage(windows, 'v1.2.3'),
+    } == {
+        'go on linux': 'v1.2.3 1.2.3 linux Linux linux Linux linux amd64 x86_64 x86_64',
+        'go on an arm mac': 'v1.2.3 1.2.3 darwin Darwin macOS macOS apple_darwin arm64 arm64 arm64',
+        'cargo on an arm mac': 'v1.2.3 1.2.3 darwin Darwin macOS macOS apple_darwin arm64 arm64 aarch64',
+        'winget': 'v1.2.3 1.2.3',
+    }

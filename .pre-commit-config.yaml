@@ -429,10 +429,10 @@ repos:
         files: ^(install/|src/dotfiles/)
         stages: [pre-commit]
 
-      # The layering contract in `[tool.importlinter]`. A second in a shell,
-      # ahead of the suite below, because a violation reported here names the
-      # chain and one reported by tests/install/test_layering.py names an
-      # assertion five minutes later.
+      # The layering contract in `[tool.importlinter]`. This hook is what holds
+      # the package to it, and a violation names the import chain.
+      # tests/install/test_layering.py checks only that the contract still
+      # forbids something.
       #
       # `--no-cache` because the cache keys on mtime: a branch change, a
       # `git restore` or two edits inside one second each leave it answering
