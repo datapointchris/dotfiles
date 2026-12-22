@@ -44,7 +44,11 @@ WORKTREE = REPO / 'apps' / 'common' / 'worktree'
 # throwaway HOME so nothing reads real config. uv's cache hangs off HOME, so
 # without this every test resolves and downloads its dependencies again — and on
 # a machine with no network, fails. Read at import, while HOME is still real.
-UV_CACHE = os.environ.get('UV_CACHE_DIR') or str(Path.home() / '.cache' / 'uv')
+UV_CACHE = os.environ.get('UV_CACHE_DIR') or str(Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'uv')
+
+# Carried into each test's environment as the machine set them. A box that reaches
+# the network only through a proxy otherwise cannot fill an empty uv cache.
+PASSED_THROUGH = ('HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy')
 
 # The em dash in `show` is non-ASCII, so an env without a UTF-8 locale measures
 # escaping rather than the line. Named per platform because there is no portable
@@ -151,13 +155,17 @@ def run(tmp_path: Path, fleet: dict[str, Path], bin_dir: Path):
     """
 
     def _run(cwd: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-        env = {
-            'HOME': str(tmp_path),
-            'PATH': f'{bin_dir}:{os.environ["PATH"]}',
-            'LC_ALL': UTF8_LOCALE,
-            'UV_CACHE_DIR': UV_CACHE,
-            'WORKTREE_ROOT': str(fleet['roots']),
-        } | (env or {})
+        env = (
+            {
+                'HOME': str(tmp_path),
+                'PATH': f'{bin_dir}:{os.environ["PATH"]}',
+                'LC_ALL': UTF8_LOCALE,
+                'UV_CACHE_DIR': UV_CACHE,
+                'WORKTREE_ROOT': str(fleet['roots']),
+            }
+            | {variable: os.environ[variable] for variable in PASSED_THROUGH if variable in os.environ}
+            | (env or {})
+        )
         return subprocess.run(
             [str(WORKTREE), *args],
             cwd=cwd,
