@@ -19,6 +19,7 @@ from typing import Any
 
 from dotfiles import catalog as catalogs
 from dotfiles import paths
+from dotfiles.redaction import redacted
 
 KEEP_DAYS = 30
 
@@ -66,7 +67,12 @@ def report_of(stdout: str, stderr: str, *, passed: bool) -> dict[str, Any]:
 
 
 def run(entry: catalogs.UserTimer) -> dict[str, Any]:
-    """Run the row's command and return the line that records it."""
+    """Run the row's command and return the line that records it.
+
+    Secrets are masked in the argv and in both streams, because the line leaves the
+    box. Each stream is masked whole, before `tail` or `last_line` cuts it, because
+    the part of a token that a cut leaves matches no shape.
+    """
     argv = [os.path.expanduser(part) for part in entry.argv]
     started = dt.datetime.now(dt.UTC)
     clock = time.monotonic()
@@ -74,12 +80,12 @@ def run(entry: catalogs.UserTimer) -> dict[str, Any]:
     stdout = stderr = ''
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=run_seconds(entry), cwd=Path.home(), check=False)
-        exit_code, stdout, stderr = done.returncode, done.stdout, done.stderr
+        exit_code, stdout, stderr = done.returncode, redacted(done.stdout), redacted(done.stderr)
         summary = f'{entry.name} ran clean' if exit_code == 0 else last_line(stderr, stdout) or f'{entry.name} exited {exit_code}'
     except FileNotFoundError:
         summary = f'{argv[0]} is not installed'
     except subprocess.TimeoutExpired as expired:
-        stdout, stderr = text_of(expired.stdout), text_of(expired.stderr)
+        stdout, stderr = redacted(text_of(expired.stdout)), redacted(text_of(expired.stderr))
         summary = f'{entry.name} ran past {run_seconds(entry)}s and was stopped'
     except OSError as failed:
         summary = f'{argv[0]} could not start: {failed}'
@@ -95,7 +101,7 @@ def run(entry: catalogs.UserTimer) -> dict[str, Any]:
         'summary': summary,
         'exit_code': exit_code,
         'seconds': round(time.monotonic() - clock, 3),
-        'argv': argv,
+        'argv': [redacted(part) for part in argv],
         'report': report,
     }
 

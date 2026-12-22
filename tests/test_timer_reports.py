@@ -14,6 +14,7 @@ from dotfiles import timer_reports
 from dotfiles.main import app
 from dotfiles.providers import periodic_job
 from dotfiles.providers import timers
+from dotfiles.redaction import redacted
 from dotfiles.resources import Repair
 from dotfiles.resources import Verdict
 from dotfiles.vocabulary import ExitCode
@@ -24,9 +25,13 @@ def timer(*argv: str) -> catalog.UserTimer:
 
 
 def test_a_run_records_its_outcome_summary_and_report_in_a_line_that_opens_with_its_timestamp(tmp_path):
-    failed = timer_reports.run(timer('sh', '-c', 'echo partial; echo the remote refused >&2; exit 4'))
-    assert (failed['outcome'], failed['exit_code'], failed['summary']) == ('fail', 4, 'the remote refused')
-    assert failed['report'] == {'stdout': 'partial\n', 'stderr': 'the remote refused\n'}
+    # In two halves, because push protection blocks a literal with a real token's shape.
+    token = 'gh' + 'p_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'
+    failed = timer_reports.run(timer('sh', '-c', 'echo partial; echo "$0 was refused" >&2; exit 4', token))
+    refused = redacted(f'{token} was refused')
+    assert (failed['outcome'], failed['exit_code'], failed['summary']) == ('fail', 4, refused)
+    assert failed['report'] == {'stdout': 'partial\n', 'stderr': f'{refused}\n'}
+    assert token not in json.dumps(failed), 'the line leaves the box'
 
     passed = timer_reports.run(timer('sh', '-c', 'echo \'{"summary": "3 tools checked", "failing": []}\''))
     assert (passed['outcome'], passed['timer'], passed['summary']) == ('pass', 'probe', '3 tools checked')

@@ -1,7 +1,8 @@
-"""Masking the secrets in a command's words before the run log records them.
+"""Masking the secrets in a command's words before a record keeps them.
 
 `processes.run` puts the argv, the answer and the transcript of each `ran` line
 through `redacted`. It asks `yields_credential` whether to keep an answer at all.
+`timer_reports.run` masks the argv and both streams of the line it returns.
 """
 
 from __future__ import annotations

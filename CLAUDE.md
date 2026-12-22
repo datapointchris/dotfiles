@@ -68,7 +68,8 @@ lands once:
 
 - `processes.run` runs a command. It closes the child's stdin, reports a missing binary as exit 127
   and a timeout as exit 124, and writes each command to the run's debug stream.
-- `redaction` masks the secrets in the `ran` line that `processes.run` writes for each command.
+- `redaction` masks the secrets in the `ran` line that `processes.run` writes for each command, and
+  in the line that `timer_reports.run` returns for each timer run.
 - `github_release.request`, `revalidate` and `carries` make every HTTP read. No other function calls
   `httpx2` for one.
 - `downloads.fetch` downloads a file for an install, through those requests.
