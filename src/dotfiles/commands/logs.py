@@ -161,7 +161,7 @@ def row(entry: dict) -> Text:
     """
     line = Text()
     line.append(f'{clock(entry):<12} ', style='blue')
-    line.append(f'{str(entry.get("resource") or entry.get("logger", "")):<11} ', style='cyan')
+    line.append(f'{str(entry.get("resource") or entry.get("logger", "")):<14} ', style='cyan')
 
     event = str(entry.get('event', ''))
     line.append(f'{event:<10} ', style='red' if failed(entry) else 'bold')
