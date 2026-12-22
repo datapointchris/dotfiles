@@ -8,12 +8,10 @@ the offline path had no executed statement at all, and neither did `add_uv`,
 a file named after the feature, four tests on a pure helper beside it, and the
 orchestrator untouched.
 
-**One seam, and it is the network.** `github_release.request` is the single
-function this package builds an HTTP request in, so `Upstream` below stands in
-for GitHub's release API, the asset host, and nothing else.
-`catalog.load`, `resolve.resolve`, `machines.load`, `tarfile`, `Bundle` and every
-`add_*` adder are the real ones, which is what makes a row in the manifest
-evidence that the real adder wrote it.
+**One seam, and it is the network.** `FakeUpstreams` answers every request where
+the socket would be. `catalog.load`, `resolve.resolve`, `machines.load`, `tarfile`,
+`Bundle` and every `add_*` adder are the real ones, which is what makes a row in the
+manifest evidence that the real adder wrote it.
 
 **The declaration is synthetic.** A test that read `install/packages.yml` would
 be a description of today's package list, failing on the next unrelated
@@ -36,14 +34,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import httpx2
 import pytest
 import yaml
+from fake_upstreams import FakeUpstreams
 from typer.testing import CliRunner
 
-from dotfiles import crates_io
 from dotfiles import create_bundle
-from dotfiles import github_release
 from dotfiles import paths
 from dotfiles import profile as profiles
 from dotfiles import status as status_document
@@ -230,126 +226,7 @@ def zipped(member: str, body: bytes = b'MZ\x90\x00') -> bytes:
     return buffer.getvalue()
 
 
-class ReachedTheNetwork(BaseException):
-    """Raised where a real socket was about to be opened, and not an `Exception`.
-
-    `download` narrows on `(httpx2.HTTPError, OSError)` and retries three times,
-    and `latest_version` turns anything it catches into a None or an `Unreadable`
-    its caller refuses on — so a guard raised as an ordinary exception would be
-    absorbed into a plausible refusal and the test would pass without anyone
-    learning the network was reached. Same reasoning as `WouldInstall` in
-    `tests/guards.py`.
-    """
-
-
-class Refused(httpx2.HTTPStatusError):
-    """A 404 from this fake, which is what the real service answers here.
-
-    An `httpx2.HTTPError` subclass, because that is the exception every caller in
-    `github_release` and `create_bundle` narrows on — a bespoke type would travel
-    past `download`'s retry loop and `latest_version`'s `Unreadable` as a crash,
-    so the tests would pass for the wrong reason.
-
-    **The status is carried rather than only spelled in the message.**
-    `latest_version` reads a 404 from `releases/latest` as a repo publishing
-    nothing and anything else as an API it could not reach, so a fake raising a
-    status-less error makes the no-release case arrive as a rate limit.
-    """
-
-    def __init__(self, message: str) -> None:
-        super().__init__(message, request=httpx2.Request('GET', 'https://api.github.com/'), response=httpx2.Response(404))
-
-
-@dc.dataclass
-class Upstream:
-    """GitHub's release API, the asset host and PyPI, keeping their constraints.
-
-    A fake and never a recording. Three rules are enforced rather than replayed,
-    and each is a way a build can be wrong that a canned answer cannot express:
-
-    - a checksum is computed from the bytes actually served, so
-      `verify_against_upstream` really hashes a file and really compares it
-    - an asset the release does not publish is a 404, so a bundler asking for a
-      name upstream never had fails here rather than staging a plausible file
-    - a repo with no release answers as GitHub does, which is the input
-      `fetch_latest_version` exists to refuse
-
-    `fetched` is the request log, which is how a test says *nothing was
-    downloaded* about a specific asset rather than about the run as a whole.
-    """
-
-    releases: dict[str, str] = dc.field(default_factory=dict)
-    assets: dict[tuple[str, str], dict[str, bytes]] = dc.field(default_factory=dict)
-    plain: dict[str, bytes] = dc.field(default_factory=dict)
-    fetched: list[str] = dc.field(default_factory=list)
-
-    tampered: set[str] = dc.field(default_factory=set)
-    """Asset names whose published checksum will not match the bytes served."""
-
-    flaky: dict[str, int] = dc.field(default_factory=dict)
-    """URL to the number of times it refuses before it starts answering."""
-
-    def publish(
-        self, repo: str, tag: str, assets: dict[str, bytes], *, checksums: bool = True, covering: dict[str, bytes] | None = None
-    ) -> None:
-        """One release, with a `checksums.txt` derived from what it actually holds.
-
-        `checksums=False` is a release that publishes none, which several of the
-        declared tools really do. `covering` is a checksums file that names other
-        files — the state where something *is* published and this asset is not in
-        it, which is one upstream fix away from being verifiable and so has to
-        stay distinct from the first.
-        """
-        self.releases[repo] = tag
-        held = dict(assets)
-        if checksums:
-            listed = covering if covering is not None else assets
-            lines = [f'{"0" * 64 if name in self.tampered else digest(body)}  {name}' for name, body in listed.items()]
-            held['checksums.txt'] = ('\n'.join(lines) + '\n').encode()
-        self.assets[(repo, tag)] = held
-
-    def serve(self, url: str, body: bytes) -> None:
-        self.plain[url] = body
-
-    def publish_crate(self, name: str, version: str) -> None:
-        """One crate's index file on crates.io, holding the one version."""
-        self.serve(crates_io.index_url(name), json.dumps({'name': name, 'vers': version, 'yanked': False}).encode() + b'\n')
-
-    def __call__(self, url: str, accept: str | None = None) -> bytes:
-        self.fetched.append(url)
-        remaining = self.flaky.get(url, 0)
-        if remaining:
-            self.flaky[url] = remaining - 1
-            raise httpx2.ConnectError(f'the connection to {url} was reset')
-
-        if (latest := re.fullmatch(r'https://api\.github\.com/repos/(.+)/releases/latest', url)) is not None:
-            repo = latest.group(1)
-            if repo not in self.releases:
-                raise Refused(f'404 Not Found: {repo} publishes no release')
-            return json.dumps({'tag_name': self.releases[repo]}).encode()
-
-        if (listing := re.fullmatch(r'https://api\.github\.com/repos/(.+)/releases\?per_page=\d+', url)) is not None:
-            tag = self.releases.get(listing.group(1))
-            return json.dumps([{'tag_name': tag, 'draft': False}] if tag else []).encode()
-
-        if (tagged := re.fullmatch(r'https://api\.github\.com/repos/(.+)/releases/tags/(.+)', url)) is not None:
-            held = self.assets.get((tagged.group(1), tagged.group(2)))
-            if held is None:
-                raise Refused(f'404 Not Found: no release {tagged.group(2)} in {tagged.group(1)}')
-            return json.dumps({'assets': [{'name': name, 'id': index} for index, name in enumerate(sorted(held))]}).encode()
-
-        if (asset := re.fullmatch(r'https://github\.com/(.+?)/releases/download/(.+)/([^/]+)', url)) is not None:
-            held = self.assets.get((asset.group(1), asset.group(2))) or {}
-            if asset.group(3) not in held:
-                raise Refused(f'404 Not Found: {asset.group(1)} {asset.group(2)} publishes {sorted(held)}, not {asset.group(3)}')
-            return held[asset.group(3)]
-
-        if url in self.plain:
-            return self.plain[url]
-        raise Refused(f'404 Not Found: nothing is published at {url}')
-
-
-def stock(upstream: Upstream) -> Upstream:
+def stock(upstream: FakeUpstreams) -> FakeUpstreams:
     """Everything the declaration above resolves to, published as upstream has it.
 
     The two names this cannot fix in the declaration are asked of the module that
@@ -357,19 +234,21 @@ def stock(upstream: Upstream) -> Upstream:
     `cargo.triple` for uv's archive — rather than written out here, which is the
     same rule the bundler follows and the reason those two live in the providers.
     """
-    upstream.publish(LAZYGIT_REPO, LAZYGIT_TAG, {asset_named('lazygit'): tarball('lazygit', b'LAZYGIT')})
-    upstream.publish(FZF_REPO, FZF_TAG, {asset_named('fzf', FZF_TAG): tarball('fzf', b'FZF')})
-    upstream.publish(TASK_REPO, TASK_TAG, {'task.tar.gz': tarball('task', b'TASK')})
-    upstream.publish(CHEAT_REPO, CHEAT_TAG, {'cheat.gz': gzipped(b'CHEAT')})
-    upstream.publish(RIPGREP_REPO, RIPGREP_TAG, {'ripgrep.tar.gz': tarball('rg', b'RIPGREP'), 'rg.zip': zipped('rg.exe', b'RG.EXE')})
-    upstream.publish(FNM_REPO, FNM_TAG, {'fnm.zip': zipped('fnm', b'FNM')})
+    upstream.publish_release(LAZYGIT_REPO, LAZYGIT_TAG, **{asset_named('lazygit'): tarball('lazygit', b'LAZYGIT')})
+    upstream.publish_release(FZF_REPO, FZF_TAG, **{asset_named('fzf', FZF_TAG): tarball('fzf', b'FZF')})
+    upstream.publish_release(TASK_REPO, TASK_TAG, **{'task.tar.gz': tarball('task', b'TASK')})
+    upstream.publish_release(CHEAT_REPO, CHEAT_TAG, **{'cheat.gz': gzipped(b'CHEAT')})
+    upstream.publish_release(
+        RIPGREP_REPO, RIPGREP_TAG, **{'ripgrep.tar.gz': tarball('rg', b'RIPGREP'), 'rg.zip': zipped('rg.exe', b'RG.EXE')}
+    )
+    upstream.publish_release(FNM_REPO, FNM_TAG, **{'fnm.zip': zipped('fnm', b'FNM')})
     upstream.publish_crate('ripgrep', RIPGREP_TAG.lstrip('v'))
     upstream.publish_crate('fnm', FNM_TAG.lstrip('v'))
-    upstream.publish(JQ_REPO, JQ_TAG, {'jq-windows-amd64.exe': b'JQ.EXE'})
-    upstream.publish(THEME_REPO, THEME_TAG, {})
+    upstream.publish_release(JQ_REPO, JQ_TAG, **{'jq-windows-amd64.exe': b'JQ.EXE'})
+    upstream.publish_release(THEME_REPO, THEME_TAG)
     uv_assets = {f'uv-{cargo.triple(target)}.tar.gz': tarball('uv', b'UV') for target in (LINUX, LINUX_ARM)}
     uv_assets[f'uv-{cargo.triple(WINDOWS)}.zip'] = zipped('uv.exe', b'UV.EXE')
-    upstream.publish(create_bundle.UV_REPO, UV_TAG, uv_assets)
+    upstream.publish_release(create_bundle.UV_REPO, UV_TAG, **uv_assets)
     for companion in releases.COMPANIONS['fzf']:
         upstream.serve(companion.url(FZF_TAG), b'#!/bin/sh\n# fzf-tmux\n')
     upstream.serve(THEME_SCRIPT, b'#!/bin/sh\n# theme\n')
@@ -395,25 +274,9 @@ def asset_named(tool: str, tag: str = LAZYGIT_TAG, target: Target = LINUX) -> st
 
 
 @pytest.fixture
-def upstream(monkeypatch: pytest.MonkeyPatch) -> Upstream:
-    """The two network seams, replaced, and every other route to a socket closed.
-
-    `request` carries every plain read and `revalidate` the crates.io index. The
-    transport guard is not redundant with replacing them: it is what makes an
-    unstubbed path a failure rather than a real download. `httpx2.get` and
-    `HTTPTransport.handle_request` sit between every caller and the socket,
-    including a client built somewhere this module has never looked.
-    """
-    fake = stock(Upstream())
-    monkeypatch.setattr(github_release, 'request', fake)
-    monkeypatch.setattr(github_release, 'revalidate', lambda url, etag='': github_release.Conditional(payload=fake(url), etag=''))
-
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise ReachedTheNetwork('the build reached the network past github_release.request')
-
-    monkeypatch.setattr(httpx2, 'get', refuse)
-    monkeypatch.setattr(httpx2.HTTPTransport, 'handle_request', refuse)
-    return fake
+def upstream(upstreams: FakeUpstreams) -> FakeUpstreams:
+    """The shared fake, holding everything this file's declaration resolves to."""
+    return stock(upstreams)
 
 
 @pytest.fixture(autouse=True)
@@ -584,52 +447,52 @@ def redeclare(
         (install.parent.parent / f'{machine}.yml').write_text(yaml.safe_dump(profile, sort_keys=False))
 
 
-def a_profile_naming_a_missing_tool_set(_upstream: Upstream, install: Path) -> None:
+def a_profile_naming_a_missing_tool_set(_upstream: FakeUpstreams, install: Path) -> None:
     redeclare(install, profile={**PROFILES[MACHINE], 'tool_sets': ['atlantis']})
 
 
-def release_with_no_asset_function(_upstream: Upstream, install: Path) -> None:
+def release_with_no_asset_function(_upstream: FakeUpstreams, install: Path) -> None:
     packages = {**PACKAGES, 'github_releases': [*PACKAGES['github_releases'], {'name': 'nosuchtool', 'repo': 'owner/nosuchtool'}]}
     redeclare(install, packages=packages, profile={**PROFILES[MACHINE], 'github_releases': ['lazygit', 'fzf', 'nosuchtool']})
 
 
-def a_pin_nothing_published(_upstream: Upstream, install: Path) -> None:
+def a_pin_nothing_published(_upstream: FakeUpstreams, install: Path) -> None:
     pinned = [{**PACKAGES['github_releases'][0], 'version': '9.9.9'}, *PACKAGES['github_releases'][1:]]
     redeclare(install, packages={**PACKAGES, 'github_releases': pinned})
 
 
-def a_windows_asset_in_a_third_shape(upstream: Upstream, install: Path) -> None:
+def a_windows_asset_in_a_third_shape(upstream: FakeUpstreams, install: Path) -> None:
     winget_packages = [PACKAGES['winget_packages'][0], {**PACKAGES['winget_packages'][1], 'asset': 'rg.tar.gz'}]
     redeclare(install, packages={**PACKAGES, 'winget_packages': winget_packages})
-    upstream.publish(RIPGREP_REPO, RIPGREP_TAG, {'rg.tar.gz': tarball('rg.exe', b'RG')})
+    upstream.publish_release(RIPGREP_REPO, RIPGREP_TAG, **{'rg.tar.gz': tarball('rg.exe', b'RG')})
 
 
-def a_zip_without_the_declared_executable(upstream: Upstream, _install: Path) -> None:
-    upstream.publish(RIPGREP_REPO, RIPGREP_TAG, {'rg.zip': zipped('README.md', b'not the binary')})
+def a_zip_without_the_declared_executable(upstream: FakeUpstreams, _install: Path) -> None:
+    upstream.publish_release(RIPGREP_REPO, RIPGREP_TAG, **{'rg.zip': zipped('README.md', b'not the binary')})
 
 
-def a_uv_archive_without_uv_in_it(upstream: Upstream, _install: Path) -> None:
-    upstream.publish(create_bundle.UV_REPO, UV_TAG, {f'uv-{cargo.triple(LINUX)}.tar.gz': tarball('uvx', b'THE OTHER BINARY')})
+def a_uv_archive_without_uv_in_it(upstream: FakeUpstreams, _install: Path) -> None:
+    upstream.publish_release(create_bundle.UV_REPO, UV_TAG, **{f'uv-{cargo.triple(LINUX)}.tar.gz': tarball('uvx', b'THE OTHER BINARY')})
 
 
-def go_bytes_that_fail_against_upstream(upstream: Upstream, _install: Path) -> None:
+def go_bytes_that_fail_against_upstream(upstream: FakeUpstreams, _install: Path) -> None:
     upstream.tampered.add('task.tar.gz')
-    upstream.publish(TASK_REPO, TASK_TAG, {'task.tar.gz': tarball('task', b'TASK')})
+    upstream.publish_release(TASK_REPO, TASK_TAG, **{'task.tar.gz': tarball('task', b'TASK')})
 
 
-def a_repo_that_publishes_no_release(upstream: Upstream, _install: Path) -> None:
+def a_repo_that_publishes_no_release(upstream: FakeUpstreams, _install: Path) -> None:
     upstream.releases.pop(TASK_REPO)
 
 
-def a_download_that_never_answers(upstream: Upstream, _install: Path) -> None:
+def a_download_that_never_answers(upstream: FakeUpstreams, _install: Path) -> None:
     upstream.flaky[f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz'] = create_bundle.DOWNLOAD_ATTEMPTS + 1
 
 
-def a_checksums_file_listed_and_never_served(upstream: Upstream, _install: Path) -> None:
+def a_checksums_file_listed_and_never_served(upstream: FakeUpstreams, _install: Path) -> None:
     upstream.flaky[downloads_from(LAZYGIT_REPO, LAZYGIT_TAG) + 'checksums.txt'] = 1
 
 
-def an_installer_opting_into_bundling_without_a_url(_upstream: Upstream, install: Path) -> None:
+def an_installer_opting_into_bundling_without_a_url(_upstream: FakeUpstreams, install: Path) -> None:
     opting_in = [{'name': 'theme', 'repo': THEME_REPO, 'bundle_install_script': True, 'description': 'Theming'}]
     redeclare(install, packages={**PACKAGES, 'custom_installers': opting_in})
 
@@ -639,7 +502,7 @@ class Broken:
     """One way the input can be wrong, and the word the refusal has to carry."""
 
     id: str
-    arrange: Callable[[Upstream, Path], None]
+    arrange: Callable[[FakeUpstreams, Path], None]
     says: str
     machine: str = MACHINE
     entry: str = ''
@@ -696,7 +559,7 @@ UNSTAGEABLE = (
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_every_declared_section_is_staged_into_one_archive(upstream: Upstream, cache: Path) -> None:
+def test_every_declared_section_is_staged_into_one_archive(upstream: FakeUpstreams, cache: Path) -> None:
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
@@ -709,7 +572,7 @@ def test_every_declared_section_is_staged_into_one_archive(upstream: Upstream, c
     assert staged['script', 'theme'] == (THEME_TAG, 'theme-install.sh')
 
 
-def test_a_crate_shipping_a_zip_is_recorded_under_the_tarball_it_was_repacked_as(upstream: Upstream, cache: Path) -> None:
+def test_a_crate_shipping_a_zip_is_recorded_under_the_tarball_it_was_repacked_as(upstream: FakeUpstreams, cache: Path) -> None:
     """So `install_from_cache` on the target needs no zip handling at all. The
     row has to name the file that is really there, or the offline install goes
     looking for the zip this consumed."""
@@ -721,7 +584,7 @@ def test_a_crate_shipping_a_zip_is_recorded_under_the_tarball_it_was_repacked_as
     assert f'{create_bundle.ARCHIVE_MEMBER}/binaries/fnm.zip' not in built.names()
 
 
-def test_a_script_whose_repo_nothing_names_records_no_version_rather_than_a_word(upstream: Upstream, cache: Path) -> None:
+def test_a_script_whose_repo_nothing_names_records_no_version_rather_than_a_word(upstream: FakeUpstreams, cache: Path) -> None:
     """`latest` stood here, and `ghrelease.bundle_version` hands whatever it
     finds to a tag comparison — so offline the row read as a release nobody
     published. Absent is the honest answer, and it reads back as None."""
@@ -732,7 +595,7 @@ def test_a_script_whose_repo_nothing_names_records_no_version_rather_than_a_word
     assert 'latest' not in scripts.values()
 
 
-def test_an_installer_that_never_opted_in_is_neither_staged_nor_asked_for_a_version(upstream: Upstream, cache: Path) -> None:
+def test_an_installer_that_never_opted_in_is_neither_staged_nor_asked_for_a_version(upstream: FakeUpstreams, cache: Path) -> None:
     """`bundle_install_script` is the opt-in, and an entry without it must not
     be asked for a version either — a declared repo publishing no release
     would fail a build over a script nobody staged."""
@@ -741,7 +604,7 @@ def test_an_installer_that_never_opted_in_is_neither_staged_nor_asked_for_a_vers
     assert 'awscli' not in [name for category, name, *_ in built.rows if category == 'script']
 
 
-def test_the_go_binary_is_extracted_from_its_release_archive_rather_than_staged_packed(upstream: Upstream, cache: Path) -> None:
+def test_the_go_binary_is_extracted_from_its_release_archive_rather_than_staged_packed(upstream: FakeUpstreams, cache: Path) -> None:
     """The row records `task` and the release ships `task.tar.gz`, so a build
     that staged the tarball under the binary's name would satisfy every count
     and install nothing that runs — on the one machine with no way to find out
@@ -754,13 +617,13 @@ def test_the_go_binary_is_extracted_from_its_release_archive_rather_than_staged_
     assert packed == [], 'the archive it came out of is consumed, or the offline install has two files to choose between'
 
 
-def test_the_uv_binary_is_unpacked_because_the_bootstrap_copies_it_onto_path(upstream: Upstream, cache: Path) -> None:
+def test_the_uv_binary_is_unpacked_because_the_bootstrap_copies_it_onto_path(upstream: FakeUpstreams, cache: Path) -> None:
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.staged('bin/uv') == b'UV'
 
 
-def test_every_release_asset_carries_the_digest_upstream_published_for_it(upstream: Upstream, cache: Path) -> None:
+def test_every_release_asset_carries_the_digest_upstream_published_for_it(upstream: FakeUpstreams, cache: Path) -> None:
     """The install machine cannot resolve which asset holds the checksum
     without the release API, so verification happens on this side or it does
     not happen. Recomputed here from the bytes in the archive, which is the
@@ -781,7 +644,7 @@ def test_every_release_asset_carries_the_digest_upstream_published_for_it(upstre
                 assert expected == digest(built.staged(f'{folder}/{name}'))
 
 
-def test_a_go_or_cargo_asset_is_checked_on_the_side_that_can_still_ask_upstream(upstream: Upstream, cache: Path) -> None:
+def test_a_go_or_cargo_asset_is_checked_on_the_side_that_can_still_ask_upstream(upstream: FakeUpstreams, cache: Path) -> None:
     """The offline machine cannot resolve a checksum for a Go or Rust binary any
     more than for a release binary, so a row missing here is a tool installing
     unverified with the mechanism to verify it sitting beside it.
@@ -797,13 +660,13 @@ def test_a_go_or_cargo_asset_is_checked_on_the_side_that_can_still_ask_upstream(
     declaration is not in, and leaves the tools that still stage unverified
     after this change invisible to the suite.
     """
-    upstream.publish(CHEAT_REPO, CHEAT_TAG, {'cheat.gz': gzipped(b'CHEAT')}, checksums=False)
-    upstream.publish(FNM_REPO, FNM_TAG, {'fnm.zip': zipped('fnm', b'FNM')}, checksums=False)
+    upstream.publish_release(CHEAT_REPO, CHEAT_TAG, checksums=False, digests=False, **{'cheat.gz': gzipped(b'CHEAT')})
+    upstream.publish_release(FNM_REPO, FNM_TAG, checksums=False, digests=False, **{'fnm.zip': zipped('fnm', b'FNM')})
 
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     recorded = built.checksums
-    published = upstream.assets[(RIPGREP_REPO, RIPGREP_TAG)]
+    published = upstream.releases[RIPGREP_REPO][RIPGREP_TAG].assets
     assert {'task.tar.gz', 'ripgrep.tar.gz'} <= set(recorded), 'a release that publishes a digest gets a row'
     assert recorded['ripgrep.tar.gz'] == digest(published['ripgrep.tar.gz'])
     assert recorded['ripgrep.tar.gz'] == digest(built.staged('binaries/ripgrep.tar.gz'))
@@ -818,13 +681,13 @@ def test_a_go_or_cargo_asset_is_checked_on_the_side_that_can_still_ask_upstream(
     ('publishing', 'recorded'),
     [
         ({}, True),
-        ({'checksums': False}, False),
-        ({'covering': {'source.tar.gz': b'ANOTHER ASSET'}}, False),
+        ({'checksums': False, 'digests': False}, False),
+        ({'digests': False, 'checksums.txt': f'{digest(b"ANOTHER ASSET")}  source.tar.gz\n'.encode()}, False),
     ],
     ids=['a digest for this asset', 'no checksums file at all', 'a checksums file that omits it'],
 )
 def test_only_a_digest_actually_checked_against_upstream_is_recorded(
-    upstream: Upstream, cache: Path, publishing: dict[str, Any], recorded: bool
+    upstream: FakeUpstreams, cache: Path, publishing: dict[str, Any], recorded: bool
 ) -> None:
     """Writing one for an asset whose release publishes nothing usable would
     make the installer log `verified` for bytes nobody verified.
@@ -836,7 +699,7 @@ def test_only_a_digest_actually_checked_against_upstream_is_recorded(
     all three, which is what makes this a question about the digest rather
     than about whether the build survived."""
     lazygit = asset_named('lazygit')
-    upstream.publish(LAZYGIT_REPO, LAZYGIT_TAG, {lazygit: tarball('lazygit', b'LAZYGIT')}, **publishing)
+    upstream.publish_release(LAZYGIT_REPO, LAZYGIT_TAG, **{lazygit: tarball('lazygit', b'LAZYGIT')}, **publishing)
 
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
@@ -846,7 +709,7 @@ def test_only_a_digest_actually_checked_against_upstream_is_recorded(
 
 
 def test_the_archive_lands_in_the_bundle_cache_and_not_beside_the_checkout(
-    upstream: Upstream, cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    upstream: FakeUpstreams, cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`newest` searches `archive_dir`, the cwd and `$HOME`, and `prune`
     sweeps `archive_dir` alone — so an archive written to the checkout root
@@ -863,7 +726,7 @@ def test_the_archive_lands_in_the_bundle_cache_and_not_beside_the_checkout(
     assert not list(paths.repo_root().glob('dotfiles-offline-*.tar.gz')), 'nor is the checkout'
 
 
-def test_the_archive_holds_one_top_level_directory(upstream: Upstream, cache: Path) -> None:
+def test_the_archive_holds_one_top_level_directory(upstream: FakeUpstreams, cache: Path) -> None:
     """Both stagers find the member by its `manifest.txt`, so what matters is
     that there is exactly one thing to find."""
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
@@ -871,7 +734,7 @@ def test_the_archive_holds_one_top_level_directory(upstream: Upstream, cache: Pa
     assert {name.split('/')[0] for name in built.names()} == {create_bundle.ARCHIVE_MEMBER}
 
 
-def test_a_windows_machine_gets_the_zip_archive_and_the_exe_suffix(upstream: Upstream, cache: Path) -> None:
+def test_a_windows_machine_gets_the_zip_archive_and_the_exe_suffix(upstream: FakeUpstreams, cache: Path) -> None:
     """astral publishes `uv-{triple}.zip` on Windows and no tarball, and a PE
     without its suffix is a file Windows declines to execute — so both are
     facts about the asset rather than decoration. `install.sh` derives the same
@@ -886,7 +749,7 @@ def test_a_windows_machine_gets_the_zip_archive_and_the_exe_suffix(upstream: Ups
     assert built.staged(f'{winget.BUNDLE_BINARIES}/jq.exe') == b'JQ.EXE'
 
 
-def test_the_name_carries_the_manifest_and_the_platform_the_build_was_asked_for(upstream: Upstream, cache: Path) -> None:
+def test_the_name_carries_the_manifest_and_the_platform_the_build_was_asked_for(upstream: FakeUpstreams, cache: Path) -> None:
     """The OS is read off the manifest and only the CPU is passed in. Taking
     both from the caller let a linux manifest asked for with a darwin target
     build a tarball of the wrong binaries without saying so."""
@@ -911,26 +774,26 @@ def test_the_name_carries_the_manifest_and_the_platform_the_build_was_asked_for(
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_an_arch_the_tool_does_not_support_is_a_usage_error_before_anything_is_fetched(upstream: Upstream, cache: Path) -> None:
+def test_an_arch_the_tool_does_not_support_is_a_usage_error_before_anything_is_fetched(upstream: FakeUpstreams, cache: Path) -> None:
     """Refused by the `Arch` annotation at the boundary rather than inside the
     build, which is why the check inside `build` needs its own case below."""
     result = CliRunner().invoke(app, ['bundle', 'create', '--no-input', '--profile', f'{MACHINE}.yml', '--arch', 'sparc64'])
 
     assert result.exit_code == ExitCode.USAGE
-    assert upstream.fetched == []
+    assert upstream.asked == []
     assert not paths.archive_dir().exists()
 
 
-def test_the_builder_refuses_an_unsupported_arch_of_its_own_accord(upstream: Upstream, cache: Path) -> None:
+def test_the_builder_refuses_an_unsupported_arch_of_its_own_accord(upstream: FakeUpstreams, cache: Path) -> None:
     """`build` is called directly by the command and is importable by anything
     else, so the guard is the builder's rather than the annotation's alone."""
     with pytest.raises(create_bundle.BundleError, match='sparc64'):
         build(arch='sparc64')
 
-    assert upstream.fetched == []
+    assert upstream.asked == []
 
 
-def test_a_refused_build_exits_issue_and_prints_no_path(upstream: Upstream, cache: Path, declaration: Path) -> None:
+def test_a_refused_build_exits_issue_and_prints_no_path(upstream: FakeUpstreams, cache: Path, declaration: Path) -> None:
     """The one test of the translation, so the cases below can assert the
     reason rather than restating the exit code. `--print-path` is what a
     pipeline reads, and a refused build must leave it empty rather than
@@ -944,14 +807,14 @@ def test_a_refused_build_exits_issue_and_prints_no_path(upstream: Upstream, cach
     assert not list(paths.archive_dir().glob('*.tar.gz'))
 
 
-def test_a_profile_that_is_not_there_is_named_rather_than_built_for(upstream: Upstream, cache: Path) -> None:
+def test_a_profile_that_is_not_there_is_named_rather_than_built_for(upstream: FakeUpstreams, cache: Path) -> None:
     result = CliRunner().invoke(app, ['bundle', 'create', '--no-input', '--profile', 'nowhere.yml', '--arch', 'x86_64'])
 
     assert result.exit_code == ExitCode.USAGE
-    assert upstream.fetched == []
+    assert upstream.asked == []
 
 
-def test_bytes_that_fail_against_the_published_checksum_leave_no_cache_entry(upstream: Upstream, cache: Path) -> None:
+def test_bytes_that_fail_against_the_published_checksum_leave_no_cache_entry(upstream: FakeUpstreams, cache: Path) -> None:
     """Bytes that failed against upstream must not be served to the next
     build, which is the whole reason the mismatch evicts rather than only
     leaving the entry out."""
@@ -966,7 +829,7 @@ def test_bytes_that_fail_against_the_published_checksum_leave_no_cache_entry(ups
 
 
 @pytest.mark.parametrize('broken', FATAL, ids=lambda one: one.id)
-def test_a_state_no_bundle_can_be_built_from_is_named(upstream: Upstream, cache: Path, declaration: Path, broken: Broken) -> None:
+def test_a_state_no_bundle_can_be_built_from_is_named(upstream: FakeUpstreams, cache: Path, declaration: Path, broken: Broken) -> None:
     """Each ends the build with a sentence rather than a traceback, and none
     leaves an archive."""
     broken.arrange(upstream, declaration)
@@ -979,7 +842,7 @@ def test_a_state_no_bundle_can_be_built_from_is_named(upstream: Upstream, cache:
 
 @pytest.mark.parametrize('broken', UNSTAGEABLE, ids=lambda one: one.id)
 def test_an_entry_the_bundler_cannot_stage_is_left_out_with_its_reason(
-    upstream: Upstream, cache: Path, declaration: Path, broken: Broken
+    upstream: FakeUpstreams, cache: Path, declaration: Path, broken: Broken
 ) -> None:
     """One entry upstream broke costs that entry alone. It has no row and no
     file, and `unstaged` says why, so the target can say why it is behind."""
@@ -993,7 +856,7 @@ def test_an_entry_the_bundler_cannot_stage_is_left_out_with_its_reason(
         assert f'{create_bundle.ARCHIVE_MEMBER}/{broken.leaves}' not in built.names()
 
 
-def test_a_build_that_stages_none_of_what_was_asked_writes_no_bundle(upstream: Upstream, cache: Path) -> None:
+def test_a_build_that_stages_none_of_what_was_asked_writes_no_bundle(upstream: FakeUpstreams, cache: Path) -> None:
     """uv alone installs nothing the request asked for."""
     upstream.releases.pop(TASK_REPO)
 
@@ -1003,7 +866,7 @@ def test_a_build_that_stages_none_of_what_was_asked_writes_no_bundle(upstream: U
     assert not list(paths.archive_dir().glob('*.tar.gz'))
 
 
-def test_a_transient_failure_is_retried_rather_than_ending_the_build(upstream: Upstream, cache: Path) -> None:
+def test_a_transient_failure_is_retried_rather_than_ending_the_build(upstream: FakeUpstreams, cache: Path) -> None:
     """Paired with the case above, which a bundler that never retried would
     also satisfy."""
     url = f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz'
@@ -1012,7 +875,7 @@ def test_a_transient_failure_is_retried_rather_than_ending_the_build(upstream: U
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert upstream.fetched.count(url) == create_bundle.DOWNLOAD_ATTEMPTS
+    assert upstream.asked.count(url) == create_bundle.DOWNLOAD_ATTEMPTS
     assert built.staged('go-binaries/task') == b'TASK'
 
 
@@ -1027,7 +890,7 @@ def test_a_transient_failure_is_retried_rather_than_ending_the_build(upstream: U
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_a_status_from_another_machine_is_refused_rather_than_diffed(upstream: Upstream, cache: Path, tmp_path: Path) -> None:
+def test_a_status_from_another_machine_is_refused_rather_than_diffed(upstream: FakeUpstreams, cache: Path, tmp_path: Path) -> None:
     """A bundle is built for one manifest and its contents are that
     manifest's plan, so diffing it against another machine's report omits
     whatever the two happen to share and reports the result as measured.
@@ -1039,7 +902,7 @@ def test_a_status_from_another_machine_is_refused_rather_than_diffed(upstream: U
         build(against=peer)
 
     assert not list(paths.archive_dir().glob('*.tar.gz'))
-    assert upstream.fetched == [], 'refused before a single asset is downloaded'
+    assert upstream.asked == [], 'refused before a single asset is downloaded'
 
 
 @pytest.mark.parametrize(
@@ -1053,7 +916,7 @@ def test_a_status_from_another_machine_is_refused_rather_than_diffed(upstream: U
     ids=['ghrelease', 'go', 'cargo', 'winget'],
 )
 def test_a_tool_the_target_already_has_is_neither_downloaded_nor_recorded_as_carried(
-    upstream: Upstream,
+    upstream: FakeUpstreams,
     cache: Path,
     tmp_path: Path,
     machine: str,
@@ -1083,10 +946,10 @@ def test_a_tool_the_target_already_has_is_neither_downloaded_nor_recorded_as_car
     assert name not in [row[1] for row in built.rows if row[0] == category]
     # The download refused outright rather than merely unasserted: a loop
     # that skipped the record and fetched anyway would satisfy a row count.
-    assert [url for url in upstream.fetched if url.startswith(downloads)] == []
+    assert [url for url in upstream.asked if url.startswith(downloads)] == []
 
 
-def test_a_tool_that_owes_a_companion_is_carried_even_where_the_target_has_it(upstream: Upstream, cache: Path, tmp_path: Path) -> None:
+def test_a_tool_that_owes_a_companion_is_carried_even_where_the_target_has_it(upstream: FakeUpstreams, cache: Path, tmp_path: Path) -> None:
     """`already_current` records the binary alone and the skip takes the
     companion loop with it, so a sparse bundle would drop both and say nothing
     about either. `missing_companions` runs on the target after the status was
@@ -1100,7 +963,7 @@ def test_a_tool_that_owes_a_companion_is_carried_even_where_the_target_has_it(up
     assert built.described['current'] == {}, 'a carried tool is never also recorded as measured'
 
 
-def test_the_archive_says_sparse_in_its_own_name_before_anything_is_unpacked(upstream: Upstream, cache: Path, tmp_path: Path) -> None:
+def test_the_archive_says_sparse_in_its_own_name_before_anything_is_unpacked(upstream: FakeUpstreams, cache: Path, tmp_path: Path) -> None:
     report = status_reporting(tmp_path / 'box.json', **{'ghrelease/lazygit': '0.45.0'})
 
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--against', str(report))
@@ -1110,7 +973,7 @@ def test_the_archive_says_sparse_in_its_own_name_before_anything_is_unpacked(ups
 
 
 def test_a_sparse_build_that_left_nothing_out_still_says_it_was_planned_against_a_report(
-    upstream: Upstream, cache: Path, tmp_path: Path
+    upstream: FakeUpstreams, cache: Path, tmp_path: Path
 ) -> None:
     """Completeness follows `built_from` and never `bool(current)`, because
     `bundle_name` fixes the `-sparse` suffix before a tool has been measured.
@@ -1127,7 +990,7 @@ def test_a_sparse_build_that_left_nothing_out_still_says_it_was_planned_against_
     assert 'lazygit' in [name for category, name, *_ in built.rows if category == 'binary']
 
 
-def test_a_full_build_records_no_measurement_it_did_not_make(upstream: Upstream, cache: Path) -> None:
+def test_a_full_build_records_no_measurement_it_did_not_make(upstream: FakeUpstreams, cache: Path) -> None:
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.described['completeness'] == str(bundle_format.Completeness.FULL)
@@ -1135,12 +998,12 @@ def test_a_full_build_records_no_measurement_it_did_not_make(upstream: Upstream,
     assert built.described['built_from'] == ''
 
 
-def test_a_path_that_is_not_a_file_is_a_usage_error(upstream: Upstream, cache: Path, tmp_path: Path) -> None:
+def test_a_path_that_is_not_a_file_is_a_usage_error(upstream: FakeUpstreams, cache: Path, tmp_path: Path) -> None:
     argv = ['bundle', 'create', '--no-input', '--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--against', str(tmp_path / 'absent.json')]
     result = CliRunner().invoke(app, argv)
 
     assert result.exit_code == ExitCode.USAGE
-    assert upstream.fetched == []
+    assert upstream.asked == []
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1155,32 +1018,32 @@ def test_a_path_that_is_not_a_file_is_a_usage_error(upstream: Upstream, cache: P
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_a_second_build_serves_the_release_assets_from_disk(upstream: Upstream, cache: Path) -> None:
+def test_a_second_build_serves_the_release_assets_from_disk(upstream: FakeUpstreams, cache: Path) -> None:
     run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-    upstream.fetched.clear()
+    upstream.asked.clear()
 
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' not in upstream.fetched
+    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' not in upstream.asked
     assert built.staged('go-binaries/task') == b'TASK', 'a cache hit has to produce the same file a download does'
 
 
-def test_a_checksum_already_confirmed_is_not_confirmed_again(upstream: Upstream, cache: Path) -> None:
+def test_a_checksum_already_confirmed_is_not_confirmed_again(upstream: FakeUpstreams, cache: Path) -> None:
     """What upstream publishes for a released tag does not change, and it is
     the expensive half — one API call to find the checksums asset plus one
     download to read it."""
     run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-    upstream.fetched.clear()
+    upstream.asked.clear()
 
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
-    assert f'https://api.github.com/repos/{LAZYGIT_REPO}/releases/tags/{LAZYGIT_TAG}' not in upstream.fetched
+    assert f'https://api.github.com/repos/{LAZYGIT_REPO}/releases/tags/{LAZYGIT_TAG}' not in upstream.asked
     lazygit = asset_named('lazygit')
     assert built.checksums[lazygit] == digest(built.staged(f'binaries/{lazygit}'))
 
 
-def test_a_release_that_publishes_no_checksums_is_not_asked_about_twice(upstream: Upstream, cache: Path) -> None:
+def test_a_release_that_publishes_no_checksums_is_not_asked_about_twice(upstream: FakeUpstreams, cache: Path) -> None:
     """The answer is about one immutable asset, so caching it is as safe as
     caching the asset — and it is the expensive half, one API call plus one
     download, spent to learn there is nothing to compare against.
@@ -1191,44 +1054,46 @@ def test_a_release_that_publishes_no_checksums_is_not_asked_about_twice(upstream
     `checksums.txt` structurally cannot carry, because it records what was
     checked.
     """
-    upstream.publish(LAZYGIT_REPO, LAZYGIT_TAG, {asset_named('lazygit'): tarball('lazygit', b'LAZYGIT')}, checksums=False)
+    upstream.publish_release(
+        LAZYGIT_REPO, LAZYGIT_TAG, checksums=False, digests=False, **{asset_named('lazygit'): tarball('lazygit', b'LAZYGIT')}
+    )
     run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-    upstream.fetched.clear()
+    upstream.asked.clear()
 
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
-    assert f'https://api.github.com/repos/{LAZYGIT_REPO}/releases/tags/{LAZYGIT_TAG}' not in upstream.fetched
+    assert f'https://api.github.com/repos/{LAZYGIT_REPO}/releases/tags/{LAZYGIT_TAG}' not in upstream.asked
     assert asset_named('lazygit') not in built.checksums, 'a cached answer must not become a digest nobody checked'
     assert f'publishes no checksum for {asset_named("lazygit")}, staged unverified' in built.stderr
 
 
-def test_no_cache_asks_upstream_for_every_asset_again(upstream: Upstream, cache: Path) -> None:
+def test_no_cache_asks_upstream_for_every_asset_again(upstream: FakeUpstreams, cache: Path) -> None:
     """The one thing no other flag reaches is a cached file that is wrong —
     truncated, or a release republished under a tag it already used."""
     run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
-    upstream.fetched.clear()
+    upstream.asked.clear()
 
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64', '--no-cache')
 
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' in upstream.fetched
+    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' in upstream.asked
 
 
-def test_a_corrupt_cached_copy_is_re_downloaded_rather_than_staged(upstream: Upstream, cache: Path) -> None:
+def test_a_corrupt_cached_copy_is_re_downloaded_rather_than_staged(upstream: FakeUpstreams, cache: Path) -> None:
     """The digest beside an entry is what makes a truncated file a miss
     instead of a bundle full of unusable bytes."""
     run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
     cached = create_bundle.cache_path_for(create_bundle.github_asset(TASK_REPO, TASK_TAG, 'task.tar.gz').key)
     cached.write_bytes(b'TRUNCATED')
-    upstream.fetched.clear()
+    upstream.asked.clear()
 
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
-    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' in upstream.fetched
+    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' in upstream.asked
     assert built.staged('go-binaries/task') == b'TASK'
 
 
-def test_the_retention_sweep_runs_after_the_archive_rather_than_before_it(upstream: Upstream, cache: Path) -> None:
+def test_the_retention_sweep_runs_after_the_archive_rather_than_before_it(upstream: FakeUpstreams, cache: Path) -> None:
     """Ordering, observed rather than asserted about: a sweep that ran first
     would delete the aged entry the build is about to want, and the asset
     would be downloaded again. It runs last, so the entry is a *hit*, the hit
@@ -1243,13 +1108,13 @@ def test_the_retention_sweep_runs_after_the_archive_rather_than_before_it(upstre
     orphan.parent.mkdir(parents=True, exist_ok=True)
     orphan.write_bytes(b'SUPERSEDED')
     age(create_bundle.cache_root(), create_bundle.CACHE_RETENTION_DAYS + 1)
-    upstream.fetched.clear()
+    upstream.asked.clear()
 
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     wanted = create_bundle.cache_path_for(create_bundle.github_asset(TASK_REPO, TASK_TAG, 'task.tar.gz').key)
     assert built.exit_code == ExitCode.CONVERGED, built.stderr
-    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' not in upstream.fetched
+    assert f'https://github.com/{TASK_REPO}/releases/download/{TASK_TAG}/task.tar.gz' not in upstream.asked
     assert wanted.is_file(), 'a hit counts as use, or a tool that never changes ages out because the cache kept working'
     assert not orphan.exists(), 'a superseded version nothing asked for is what the sweep is for'
 
@@ -1266,7 +1131,7 @@ def test_the_retention_sweep_runs_after_the_archive_rather_than_before_it(upstre
 
 
 def test_a_cargo_entry_with_no_release_repo_is_left_out_without_ending_the_build(
-    upstream: Upstream, cache: Path, declaration: Path
+    upstream: FakeUpstreams, cache: Path, declaration: Path
 ) -> None:
     """An entry with no repo and no `binary_pattern` has no asset to name, so
     there is nothing to stage — and the two sections are read by name rather
@@ -1296,7 +1161,7 @@ def test_a_cargo_entry_with_no_release_repo_is_left_out_without_ending_the_build
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_the_four_root_files_are_all_written(upstream: Upstream, cache: Path) -> None:
+def test_the_four_root_files_are_all_written(upstream: FakeUpstreams, cache: Path) -> None:
     built = run('--profile', f'{MACHINE}.yml', '--arch', 'x86_64')
 
     root = {name.split('/')[-1] for name in built.names() if name.count('/') == 1}

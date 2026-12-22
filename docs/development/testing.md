@@ -149,6 +149,12 @@ environment knobs. Exactly two bug classes survive that boundary — a real tool
 differing from its stub, and the bootstrap — and those are what the container
 tier is for.
 
+An upstream is published to rather than patched. A test asks for the `upstreams`
+fixture and publishes a release, a crate or any URL on it. The request, its
+headers and its redirects then run for real above `tests/fake_upstreams.py`,
+which answers where the socket would be. A test that replaces
+`github_release.request` keeps passing while that function is broken.
+
 ## Never compare an `fd` count against a count from anything else
 
 Never compare a count from `fd` against a count from anything else. `fd` respects

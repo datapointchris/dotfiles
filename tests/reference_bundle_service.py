@@ -73,7 +73,6 @@ WAIT = re.compile(r'(?:^|[\s,;])wait=(\d+)')
 REQUEST_PATH = re.compile(r'^(?P<id>[0-9a-f-]{36})(?:/(?P<leaf>archive|received|document))?$')
 
 ORIGINAL_HANDLE_REQUEST = httpx2.HTTPTransport.handle_request
-ORIGINAL_GET = httpx2.get
 LOOPBACK = frozenset({'127.0.0.1', 'localhost', '::1'})
 
 
@@ -94,7 +93,6 @@ def allow_loopback(monkeypatch: Any) -> None:
         return ORIGINAL_HANDLE_REQUEST(transport, request)
 
     monkeypatch.setattr(httpx2.HTTPTransport, 'handle_request', handle)
-    monkeypatch.setattr(httpx2, 'get', ORIGINAL_GET)
 
 
 def uuid7() -> str:

@@ -49,8 +49,8 @@ def no_network_from_the_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
     `github_release.request` is the one place this package builds a request, but
     guarding it would prove only that nobody called *that* — the same gap
     `no_installing_on_this_machine` documents about patching `effects.run` instead
-    of `subprocess`. `httpx2.get` and `HTTPTransport.handle_request` are between
-    every caller and the socket, including a `Client` built somewhere else.
+    of `subprocess`. `HTTPTransport.handle_request` is between every caller and the
+    socket, `httpx2.get` and a `Client` built somewhere else included.
 
     Raises rather than answering, because a matrix test that reaches upstream is
     asserting against whatever GitHub published this morning. The cache and a
@@ -60,7 +60,6 @@ def no_network_from_the_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*_args: object, **_kwargs: object) -> None:
         raise ReachedTheNetwork('a matrix test reached the network — upstream versions come from the release cache or a staged bundle')
 
-    monkeypatch.setattr(httpx2, 'get', refuse)
     monkeypatch.setattr(httpx2.HTTPTransport, 'handle_request', refuse)
 
 
