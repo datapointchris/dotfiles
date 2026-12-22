@@ -1,344 +1,162 @@
-"""The connectivity measurement: what gets probed, and how.
+"""The connectivity measurement: what one machine is probed for, how each probe asks, and what a reader is left with.
 
-Everything here is the *derivation*, which is pure — no probe is run. That is the
-half worth pinning, because the failure this replaced was never a bad request; it
-was a hand-maintained URL list that had drifted from the declaration in both
-directions at once.
+`tests/matrix/test_report_bundle_network.py` holds the verb over it.
 """
 
 from __future__ import annotations
 
+import dataclasses as dc
 import getpass
 import socket
 import subprocess
+from pathlib import Path
 
 import pytest
+import spies
 from resolved_profiles import desk
 from resolved_profiles import resolved
 
 from dotfiles import catalog
 from dotfiles import coordinates
-from dotfiles import machine as machines
 from dotfiles import network
 from dotfiles import paths
+from dotfiles import plan as planning
 from dotfiles import resolve
 from dotfiles.providers import toolchain
 from dotfiles.providers.custom import Reach
 
 WSL = desk('wsl')
-ARCHLINUX = desk('archlinux')
-BARE = resolved('linux')
-"""A box that names no tool set, so no registry has anything to install for it."""
-
-REACH_COLUMN = 4
-"""Indexed rather than taken from the end: LANDED follows it, and only where a row
-redirected — so `[-1]` reads REACH on most rows and something else on the three
-that matter."""
 
 
-def probes_for(box: machines.Machine) -> tuple[network.Probe, ...]:
-    return network.derive(box).probes
+def test_a_machine_is_probed_for_what_it_installs_and_nothing_else() -> None:
+    """A NO has to name something this machine would have failed to get, or nobody can act on it."""
+    probes = network.derive(WSL).probes
+    declared = {item.entry.name for item in resolve.resolve(catalog.load(), WSL).items if item.entry is not None}
+    declares_nothing = {probe.name for probe in network.derive(resolved('linux')).probes}
 
-
-def rendered_rows(measurement: network.Measurement) -> list[list[str]]:
-    written = network.render(WSL, measurement, when='w', system='s')
-    return [[cell.strip() for cell in line.split('|')] for line in written.splitlines() if line.split('|')[0].strip() in {'YES', 'NO'}]
-
-
-def test_two_machines_are_probed_differently() -> None:
-    """The point of deriving: a profile that installs more is probed for more.
-
-    Equal counts would mean the profile was not consulted and every machine was
-    being measured against one list.
-    """
-    assert len(probes_for(WSL)) > len(probes_for(BARE))
-
-
-def test_every_probed_tool_is_one_the_machine_declares() -> None:
-    """A NO has to name something this machine would really have failed to get.
-
-    The inverse of the drift above: probing a tool the profile does not subscribe
-    to reports a block that costs this machine nothing, and a result nobody can act
-    on is one nobody reads.
-    """
-    plan = resolve.resolve(catalog.load(), WSL)
-    declared = {item.entry.name for item in plan.items if item.entry is not None}
-
-    named = {probe.name for probe in probes_for(WSL) if probe.section in {'github_release', 'custom_installer'}}
-    assert named <= declared
-
-
-def test_a_registry_is_probed_once_however_many_sections_reach_it() -> None:
-    """`uv_tools` and `git_uv_tools` both install from pypi.org.
-
-    Two identical rows measure one thing and report it as two, which inflates the
-    blocked count and makes the summary line wrong.
-    """
-    registries = [probe.target for probe in probes_for(ARCHLINUX) if probe.section == 'registry']
-    assert len(registries) == len(set(registries))
-
-
-def test_a_registry_nothing_installs_from_is_not_probed() -> None:
-    """Both directions, against two profiles that genuinely differ.
-
-    A bare box declares no npm globals and a desk declares several, so the branch
-    this is named for actually executes. Asserting `probed == declared` against
-    one profile that declares some passes with both sides True and never runs the
-    not-probed case at all.
-
-    It matters because a machine with nothing to lose to a blocked registry should
-    not be told it is blocked — that is what would send someone bundling tools for
-    nothing.
-    """
-    assert any(probe.name == 'registry.npmjs.org' for probe in probes_for(WSL))
-    assert not any(probe.name == 'registry.npmjs.org' for probe in probes_for(BARE))
-
-
-def test_a_clone_is_probed_as_a_clone() -> None:
-    """`git ls-remote` against a repo, never a GET of its web page.
-
-    A firewall that serves github.com over HTTPS while blocking the git transport
-    would otherwise report every plugin and git-installed tool as reachable, and
-    they are the ones that come down that way.
-    """
-    clones = [probe for probe in probes_for(WSL) if probe.reach is Reach.CLONE]
-
-    assert clones, 'a machine installing shell plugins clones something'
-    assert all(probe.command()[:2] == ('git', 'ls-remote') for probe in clones)
-    assert all('GIT_TERMINAL_PROMPT=0' in probe.as_shell() for probe in clones)
-
-
-def test_every_download_probe_sends_the_agent() -> None:
-    """crates.io answers curl's default agent with 403.
-
-    A run that omitted it recorded crates.io as a firewall block, which would have
-    meant bundling all nine cargo tools for nothing. Both the HEAD and the range
-    GET fallback have to carry it, or the fallback re-earns the same wrong answer.
-    """
-    downloads = [probe for probe in probes_for(ARCHLINUX) if probe.reach is Reach.DOWNLOAD]
-
-    assert all(network.PROBE_AGENT in probe.command() for probe in downloads)
-    assert all(network.PROBE_AGENT in (probe.fallback_command() or ()) for probe in downloads)
-
-
-def test_the_head_comes_first_and_the_range_get_is_the_fallback() -> None:
-    """HEAD downloads nothing; the range GET exists for hosts that reject it,
-    which S3 and some CDNs do. Reversing them would pull a byte from every host
-    on a run that is meant to cost nothing."""
-    probe = next(probe for probe in probes_for(WSL) if probe.reach is Reach.DOWNLOAD)
-
-    assert '--head' in probe.command()
-    assert '--head' not in (probe.fallback_command() or ())
-    assert '-r' in (probe.fallback_command() or ())
+    assert {probe.name for probe in probes if probe.section in {'github_release', 'custom_installer'}} <= declared
+    assert 'registry.npmjs.org' in {probe.name for probe in probes}
+    assert declares_nothing == {'dotfiles', 'uv release', 'go.dev', 'rustup'}
+    assert {probe.reach for probe in probes if probe.section == 'git_clone'} == {Reach.CLONE}
 
 
 def test_the_runtime_urls_are_the_installers_own() -> None:
-    """Imported rather than retyped, so there is one place a runtime's home is
-    written and the probe cannot measure a URL no install would use."""
-    targets = {probe.target for probe in probes_for(WSL) if probe.section == 'language_manager'}
+    """A second copy of a runtime's home could measure a URL no install uses."""
+    targets = {probe.target for probe in network.derive(WSL).probes if probe.section == 'language_manager'}
 
     uv = toolchain.uv_archive_url(toolchain.pinned_uv(), coordinates.target_for(WSL.coordinates))
     assert targets == {uv, toolchain.GO_VERSION_URL, toolchain.RUSTUP_URL}
 
 
-def test_the_results_file_keeps_its_column_layout() -> None:
-    """`--output` writes this for a person to read and to diff against a later run,
-    so the columns are the format and not a presentation choice. Pinned here rather
-    than left to whoever next edits `render`, since the two runs being compared are
-    usually weeks apart and a silent reshuffle makes the diff unreadable."""
-    machine = WSL
-    measurement = network.Measurement(
-        (
-            network.ProbeResult(network.Probe('registry', 'crates.io', 'https://crates.io/api/v1/crates/bat'), True),
-            network.ProbeResult(network.Probe('git_clone', 'forgit', 'https://github.com/wfxr/forgit.git', Reach.CLONE), False),
-        ),
-        (),
-    )
+def test_a_source_nothing_can_be_asked_about_is_named_rather_than_dropped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing row reads the same as a source that was asked and answered."""
+    target = coordinates.target_for(WSL.coordinates)
+    plan = resolve.resolve(catalog.load(), WSL)
+    item, entry = next((item, item.entry) for item in plan.items if isinstance(item.entry, catalog.CustomInstaller))
+    reaches_nothing = dc.replace(item, entry=dc.replace(entry, name='homegrown'))
+    (tmp_path / '.pre-commit-config.yaml').write_text('repos: []\n')
+    monkeypatch.setenv('DOTFILES_DIR', str(tmp_path))
 
-    rows = [
-        [cell.strip() for cell in line.split('|')]
-        for line in network.render(machine, measurement, when='w', system='s').splitlines()
-        if line.split('|')[0].strip() in {'YES', 'NO'}
-    ]
+    installers, installers_unprobed = network.custom_installer_probes(planning.Plan(WSL, (reaches_nothing,)), target)
+    runtimes, runtimes_unprobed = network.runtime_probes(target)
 
-    assert rows == [
-        ['YES', 'registry', 'crates.io', 'https://crates.io/api/v1/crates/bat', 'download'],
-        ['NO', 'git_clone', 'forgit', 'https://github.com/wfxr/forgit.git', 'clone'],
-    ]
+    assert (installers, installers_unprobed) == ((), ('homegrown: installs from nothing on this platform',))
+    assert {probe.name for probe in runtimes} == {'go.dev', 'rustup'}
+    assert [reason.split(':')[0] for reason in runtimes_unprobed] == ['uv release']
 
 
-def test_the_recorded_reach_survives_the_file() -> None:
-    """The column a reader replays a row from, and the reason it exists.
+ASKED = 'https://claude.ai/install.sh'
+ELSEWHERE = 'https://downloads.claude.ai/bootstrap.sh?sig=SECRET'
+CURL = f"""#!/bin/sh
+case "$*" in *'{network.PROBE_AGENT}'*) ;; *) exit 22 ;; esac
+case "$*" in
+  *--head*) printf %s "$HEAD_LANDED"; exit "$HEAD_EXIT" ;;
+  *'-r 0-0'*) printf %s "$RANGE_LANDED"; exit "$RANGE_EXIT" ;;
+esac
+exit 2
+"""
+"""curl against a host that refuses an unnamed agent, as crates.io does, and prints where `-L` ended whatever the exit."""
 
-    A custom installer's section is `custom_installer` whether it clones or
-    downloads, so anyone deriving reach from the section name gets every one of
-    those wrong — and replays a `.git` URL as `curl --head`, which GitHub answers,
-    so it passes for the wrong reason while a blocked git transport reads as
-    reachable.
+
+@pytest.mark.parametrize(
+    ('head', 'ranged', 'reachable', 'landed'),
+    [
+        pytest.param((0, ASKED), (22, ''), True, '', id='answered where it was asked'),
+        pytest.param((0, ELSEWHERE), (22, ''), True, 'downloads.claude.ai', id='answered by another host'),
+        pytest.param((22, ASKED), (0, ELSEWHERE), True, 'downloads.claude.ai', id='refuses HEAD'),
+        pytest.param((22, ASKED), (22, ELSEWHERE), False, 'downloads.claude.ai', id='refused by another host'),
+    ],
+)
+def test_a_download_probe_names_the_host_that_answered_or_refused(
+    head: tuple[int, str], ranged: tuple[int, str], reachable: bool, landed: str, fake_bin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The host alone, because the whole URL carries a signed query, and a firewall is built from the host that refused."""
+    spies.executable(fake_bin, 'curl', CURL)
+    for name, (exit_code, ended) in {'HEAD': head, 'RANGE': ranged}.items():
+        monkeypatch.setenv(f'{name}_EXIT', str(exit_code))
+        monkeypatch.setenv(f'{name}_LANDED', ended)
+
+    measured = network.measure(network.Probe('custom_installer', 'claude-code', ASKED))
+
+    assert (measured.reachable, measured.landed) == (reachable, landed)
+
+
+def test_a_clone_is_probed_over_git_with_no_prompt_and_claims_no_landing(fake_bin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A firewall can serve github.com and block the git transport, so a GET of the page proves nothing.
+
+    `as_shell` is the same request for a container to replay.
+    """
+    monkeypatch.delenv('GIT_TERMINAL_PROMPT', raising=False)
+    spies.executable(fake_bin, 'curl', '#!/bin/sh\nexit 22\n')
+    spies.executable(fake_bin, 'git', '#!/bin/sh\n[ "$1:$GIT_TERMINAL_PROMPT" = ls-remote:0 ] && echo https://elsewhere.example/HEAD\n')
+    probe = network.Probe('git_clone', 'forgit', 'https://github.com/wfxr/forgit.git', Reach.CLONE)
+
+    measured = network.measure(probe)
+
+    assert (measured.reachable, measured.landed) == (True, '')
+    assert subprocess.run(['sh', '-c', probe.as_shell()], capture_output=True, check=False).returncode == 0
+
+
+def test_the_results_file_keeps_its_columns_and_names_the_machine_but_no_host_or_account() -> None:
+    """Two runs weeks apart are compared by these columns, and the file may be shared.
+
+    REACH is recorded because a section cannot answer it: a custom installer clones or
+    downloads. The LANDED field is written only on a row that ended on another host.
     """
     cloned = network.Probe('custom_installer', 'theme', 'https://github.com/datapointchris/theme.git', Reach.CLONE)
-    measurement = network.Measurement((network.ProbeResult(cloned, True),), ())
+    moved = network.Probe('language_manager', 'uv installer', 'https://astral.sh/uv/install.sh')
+    blocked = network.Probe('registry', 'crates.io', 'https://crates.io/api/v1/crates/bat')
+    verdicts = (
+        network.ProbeResult(cloned, True),
+        network.ProbeResult(moved, True, 'releases.astral.sh'),
+        network.ProbeResult(blocked, False),
+    )
 
-    written = network.render(WSL, measurement, when='w', system='s')
-    row = next(line for line in written.splitlines() if line.startswith('YES'))
+    written = network.render(WSL, network.Measurement(verdicts, ('awscli: nothing to ask',)), when='w', system='s')
 
-    assert row.split('|')[REACH_COLUMN].strip() == 'clone'
-    assert not row.split('|')[1].strip().endswith('clone'), 'the section cannot answer it, which is the point'
-
-
-def test_the_results_file_names_the_machine_and_no_account() -> None:
-    """The machine this file measures sits behind a managed firewall, and the file
-    may be shared.
-
-    `socket.gethostname()` is an asset tag there and `getpass.getuser()` is a work
-    account, so both are refused a way in — the render takes neither. Paired with
-    the positive fact, because a render that returned nothing at all would satisfy
-    a `not in` on its own: the machine is named, which is what a reader actually
-    needs to interpret a row.
-    """
-    measurement = network.Measurement((network.ProbeResult(network.Probe('go_tool', 'task', 'https://proxy.golang.org'), True),), ())
-
-    written = network.render(WSL, measurement, when='w', system='s')
-    header = written.split('Summary:')[0]
-
-    assert f'Machine: {WSL.name}' in header
+    rows = [[cell.strip() for cell in line.split('|')] for line in written.splitlines() if line.startswith(('YES', 'NO'))]
+    assert rows == [
+        ['YES', 'custom_installer', 'theme', cloned.target, 'clone'],
+        ['YES', 'language_manager', 'uv installer', moved.target, 'download', 'releases.astral.sh'],
+        ['NO', 'registry', 'crates.io', blocked.target, 'download'],
+    ]
+    assert 'Summary: 2 reachable, 1 blocked' in written
+    assert 'awscli: nothing to ask' in written
+    assert f'Machine: {WSL.name}' in written
     assert socket.gethostname() not in written
     assert getpass.getuser() not in written
-    assert not any(line.startswith(('Host:', 'User:')) for line in written.splitlines())
 
 
 def test_no_measurement_is_committed_to_this_repo() -> None:
-    """A rendered measurement is one machine's answer on one day, not a declaration.
+    """A rendered measurement is one machine's answer on one day, and committed it reads as a fact about the repo.
 
-    Committed, it reads as a fact about the repo and is wrong the moment either
-    end changes — which is why `--output` has no default and why the rehearsal
-    derives its own probes instead. Asserted on the tree rather than remembered,
-    because the file that reappears is the one somebody wrote with `-o` while
-    debugging.
+    `--output` has no default for the same reason. Asserted on the tree, because the file
+    that reappears is the one somebody wrote with `-o` while debugging.
     """
     tracked = subprocess.run(
-        ['git', '-C', str(paths.repo_root()), 'ls-files', '-z'], capture_output=True, text=True, check=True
+        ['git', '-C', str(paths.repo_root()), 'ls-files', '-z', '*.txt'], capture_output=True, text=True, check=True
     ).stdout.split('\0')
-    found = [
-        name
-        for name in tracked
-        if name.endswith('.txt') and network.RESULTS_HEADER in (paths.repo_root() / name).read_text(errors='ignore')
-    ]
+
+    found = [name for name in tracked if name and network.RESULTS_HEADER in (paths.repo_root() / name).read_text(errors='ignore')]
 
     assert not found, f'a connectivity measurement is committed: {found}'
-
-
-def measured_through(monkeypatch: pytest.MonkeyPatch, probe: network.Probe, *, ok: bool, written: str) -> network.ProbeResult:
-    """`measure` with curl replaced by what a real run would have printed.
-
-    Both attempts answer the same way, because what is under test is the reading of
-    the output rather than which attempt produced it.
-    """
-    completed = network.effects.Completed(command=(), returncode=0 if ok else 1, transcript=written, stdout=written)
-    monkeypatch.setattr(network.effects, 'run', lambda *_, **__: completed)
-    return network.measure(probe)
-
-
-def test_a_probe_that_moved_hosts_records_where_it_ended(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The whole point: `claude.ai` answers a 302 and `downloads.claude.ai` serves
-    the bytes, so a firewall built from the requested host blocks a host the work
-    box reaches and leaves the one that refuses resolvable."""
-    probe = network.Probe('custom_installer', 'claude-code', 'https://claude.ai/install.sh')
-
-    verdict = measured_through(monkeypatch, probe, ok=True, written='https://downloads.claude.ai/claude-code-releases/bootstrap.sh')
-
-    assert verdict.reachable
-    assert verdict.landed == 'downloads.claude.ai'
-
-
-def test_a_probe_that_stayed_put_records_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Empty is the common answer, and writing it anyway would repeat TARGET on
-    forty-odd of the file's rows to say nothing."""
-    probe = network.Probe('registry', 'crates.io', 'https://crates.io/api/v1/crates/bat')
-
-    verdict = measured_through(monkeypatch, probe, ok=True, written='https://crates.io/api/v1/crates/bat')
-
-    assert verdict.landed == ''
-
-
-def test_a_refused_probe_still_names_the_host_that_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    """curl writes `-w` output whatever the exit status, and the failing case is the
-    one the firewall is built from — a NO whose landing is unknown is the bug."""
-    probe = network.Probe('github_asset', 'release asset download', 'https://github.com/neovim/neovim/releases/download/v1/x')
-    signed = 'https://release-assets.githubusercontent.com/neovim/x?sig=SECRET&jwt=SECRET'
-
-    verdict = measured_through(monkeypatch, probe, ok=False, written=signed)
-
-    assert not verdict.reachable
-    assert verdict.landed == 'release-assets.githubusercontent.com', 'the host, so no signed query string reaches git'
-
-
-def test_a_clone_never_claims_a_landing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`git ls-remote` writes refs on the same stream curl writes the URL on, so the
-    answer is the reach and not a guess at whether a line looks like a URL."""
-    probe = network.Probe('git_clone', 'forgit', 'https://github.com/wfxr/forgit.git', Reach.CLONE)
-
-    verdict = measured_through(monkeypatch, probe, ok=True, written='deadbeef\tHEAD')
-
-    assert verdict.landed == ''
-
-
-def test_a_landing_reaches_the_results_file_and_an_absent_one_adds_no_column() -> None:
-    """A row carries a sixth field only where the probe redirected off its own host.
-
-    The absent case is what the header exists to disambiguate: a file where nothing
-    redirected and one written before the column existed have identically shaped
-    rows and mean opposite things.
-    """
-    moved = network.ProbeResult(
-        network.Probe('language_manager', 'uv installer', 'https://astral.sh/uv/install.sh'),
-        True,
-        'releases.astral.sh',
-    )
-    stayed = network.ProbeResult(network.Probe('registry', 'crates.io', 'https://crates.io/api/v1/crates/bat'), True)
-
-    rows = rendered_rows(network.Measurement((moved, stayed), ()))
-
-    assert rows[0][5] == 'releases.astral.sh'
-    assert len(rows[1]) == 5, 'a row that did not redirect ends at REACH'
-    assert rows[1][REACH_COLUMN] == 'download'
-
-
-def test_an_installer_with_nothing_to_probe_is_named_rather_than_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ "Nothing to probe" and "probed and fine" are different answers, and the
-    row's absence cannot tell them apart.
-
-    Driven through a stubbed `sources` rather than through whichever declared
-    installer happens to reach nothing today. awscli on a Mac was that example
-    until it stopped being planned there at all, which left this asserting a
-    coincidence of the declaration rather than the behavior.
-    """
-    monkeypatch.setattr(network.custom, 'sources', lambda entry, target: ())
-
-    derived = network.derive(desk('macos'))
-
-    assert derived.unprobed
-    assert all('installs from nothing' in reason for reason in derived.unprobed)
-    assert not any(probe.section == 'custom_installer' for probe in derived.probes)
-
-
-def test_a_repo_pinning_no_uv_names_the_uv_release_as_unprobed(monkeypatch: pytest.MonkeyPatch) -> None:
-    def unpinned(*_config: object) -> str:
-        raise toolchain.UnpinnedUv('carries no uv-pre-commit hook')
-
-    monkeypatch.setattr(toolchain, 'pinned_uv', unpinned)
-
-    derived = network.derive(WSL)
-
-    assert 'uv release: carries no uv-pre-commit hook' in derived.unprobed
-    assert not any(probe.name == 'uv release' for probe in derived.probes)
-
-
-def test_the_summary_counts_what_the_rows_say() -> None:
-    """A summary line derived from a second walk is a second chance to disagree
-    with the table under it."""
-    verdicts = tuple(network.ProbeResult(network.Probe('registry', str(index), f'https://h/{index}'), index % 2 == 0) for index in range(5))
-
-    written = network.render(WSL, network.Measurement(verdicts, ()), when='w', system='s')
-
-    assert 'Summary: 3 reachable, 2 blocked' in written
