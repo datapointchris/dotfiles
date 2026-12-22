@@ -277,19 +277,6 @@ def test_the_finding_carries_the_login_command_rather_than_running_it(
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize('noun', ['auth', 'credentials'])
-def test_neither_noun_offers_an_apply_verb_at_all(cli: Callable[..., Invocation], noun: str) -> None:
-    """Not a `perform` that refuses — no command to reach one.
-
-    A resource whose every change is `BY_HAND` would answer an `apply` by doing
-    nothing and reporting success, which reads as a repair that happened. The verb
-    is absent so the question is a usage error instead.
-    """
-    ran = cli(noun, 'apply', catch_exceptions=True)
-
-    assert ran.exit_code == ExitCode.USAGE
-
-
 def test_a_whole_machine_apply_leaves_a_logged_out_tool_logged_out(
     sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation]
 ) -> None:

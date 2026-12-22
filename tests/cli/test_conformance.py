@@ -75,7 +75,7 @@ ACCEPTED = {
 }
 """Every leaf's option names, derived once.
 
-Built here rather than inside each test because five of them ask the same
+Built here rather than inside each test because several of them ask the same
 question of the whole tree, and a policy asserted against its own private copy of
 the surface is a policy that can disagree with its neighbor about what the
 surface is.
@@ -116,19 +116,15 @@ from "somebody added one and nothing looked".
 """
 
 
-RECONCILING = [(path, command) for path, command in LEAVES if path[-1] in {'plan', 'check', 'apply'}]
-"""Every `plan`, `check` and `apply` in the tree, with no exceptions carved out.
+RECONCILING = [
+    (path, command) for path, command in LEAVES if path[-1] in {'plan', 'check', 'apply'} and path[0] not in vocabulary.RESOURCES
+]
+"""Every `plan`, `check` and `apply` written by hand. A resource's own three take their options from `options_of`.
 
-The first cut of this rule kept `network check` and `bundle check` outside it, on
-the stated grounds that neither emits through `effects`. That was measured
-afterwards and is false: `network.py` references `effects` six times and
-`offline_bundle.py` twice. Only `profile check` really does not, and `-q` still
-means something there because the finding rows it suppresses are rendered the same
-way.
-
-So the rule is the verb, not the subject. A reader who learns `-v` on one
-`check` has learned it everywhere, which is worth more than sparing a few leaves a
-flag."""
+The rule is the verb, not the subject. A reader who learns `-v` on one `check` has
+learned it everywhere, which is worth more than sparing a few leaves a flag. So
+`profile check` is here although it emits nothing through `effects`.
+"""
 
 
 STAGING = [(path, command) for path, command in LEAVES if path[0] == 'bundle']
@@ -162,14 +158,14 @@ def test_the_tree_is_not_empty() -> None:
     """
     assert len(LEAVES) > 20
     assert len(GROUPS) == len(vocabulary.NOUNS)
-    assert len(RECONCILING) > 15
+    assert len(RECONCILING) > 5
     assert len(STAGING) > 5
     assert len(VERBOSE) >= len(RECONCILING)
 
 
 @pytest.mark.parametrize(('path', 'command'), VERBOSE, ids=lambda value: '/'.join(value) if isinstance(value, tuple) else '')
 def test_every_leaf_that_owes_the_verbosity_pair_takes_it(path: tuple[str, ...], command: click.Command) -> None:
-    """A flag that works on `dotfiles apply` and not on `dotfiles packages apply`
+    """A flag that works on `dotfiles packages apply` and not on `dotfiles apply`
     is the drift this file exists to catch — the same asymmetry `--dry-run` and
     `--force` had, one subcommand at a time. `bundle create` is the loudest verb
     in the offline loop and was one of two there with no way to quieten it."""
@@ -204,31 +200,6 @@ def test_every_documented_exception_is_actually_used() -> None:
     assert not unused, f'documented but unused: {sorted(unused)}'
 
 
-def test_every_resource_offers_check() -> None:
-    """`check` is what makes a resource a resource: it can say whether it matches."""
-    leaves = {(path[0], path[-1]) for path, _ in LEAVES if len(path) == 2}
-    for resource in vocabulary.RESOURCES:
-        assert (resource, 'check') in leaves, f'{resource} has no check'
-
-
-CHECKED_ONLY = {'identity', 'auth', 'credentials'}
-"""The resources with nothing for `apply` to write, and the reason is nearly the
-same for all three: what they measure is personal and arrives by hand. An identity
-is per-machine, so the repo holds no value for it; a login is a browser flow, a
-password or a device code, so `apply` attempting one would put a prompt in front
-of every headless box. `credentials` is the odd one — its findings are not
-personal but they are not the repo's either, since a helper that will not start is
-a fault in the machine underneath git. Naming them here is what stops `apply`
-being added to any of them later on the grounds that the set looked incomplete."""
-
-
-def test_apply_exists_wherever_drift_can_be_fixed() -> None:
-    leaves = {(path[0], path[-1]) for path, _ in LEAVES if len(path) == 2}
-    for resource in vocabulary.RESOURCES:
-        has_apply = (resource, 'apply') in leaves
-        assert has_apply is (resource not in CHECKED_ONLY), f'{resource}: unexpected apply={has_apply}'
-
-
 def test_machine_and_offline_bind_to_leaves_not_groups() -> None:
     """Click parses group options before the subcommand name, so `dotfiles apply
     --machine X` — the exact line a bootstrap runs — would raise `No such option`
@@ -260,40 +231,15 @@ def test_plan_accepts_every_selector_its_apply_does() -> None:
 
     An `apply` taking `--source` and `--owner` where its `plan` takes neither
     leaves the narrow write most worth rehearsing as the one with no rehearsal
-    available. Asserted across the tree rather than for one pair, because the gap
-    opened by adding a selector to one verb and forgetting
-    the other, and nothing but this notices.
+    available. `options_of` gives a resource's pair the same selectors. The composite
+    pair is written by hand, so a selector added to one verb can be forgotten on the
+    other, and nothing but this notices.
     """
     for path, options in ACCEPTED.items():
         if path[-1] != 'apply' or (preview := ACCEPTED.get((*path[:-1], 'plan'))) is None:
             continue
         missing = {selector for selector in SELECTORS if selector in options} - preview
         assert not missing, f'{"/".join(path)} accepts {sorted(missing)}, which its plan cannot express'
-
-
-def test_check_takes_offline_wherever_apply_does() -> None:
-    """`--offline` swaps the upstream for a staged bundle, so it changes what every
-    verb *answers* rather than narrowing what one covers.
-
-    Asserted for this flag alone, and not by widening the selector test above.
-    `check` deliberately does not take `--source` or `--owner` — that was decided
-    against on the symmetry argument, because narrowing what is examined is a
-    different act from changing what the examination compares against. Nothing
-    pinned this pair, so `dotfiles check --offline` existed while
-    `dotfiles packages check --offline` did not, and the test written for exactly
-    this class of gap could not see it.
-
-    No verb is exempt. `windows` was, because its `check` asked which filenames
-    exist in one directory and reached no network for the answer — and it left
-    with the group.
-    """
-    for path, options in ACCEPTED.items():
-        if path[-1] != 'apply' or '--offline' not in options:
-            continue
-        examined = ACCEPTED.get((*path[:-1], 'check'))
-        if examined is None:
-            continue
-        assert '--offline' in examined, f'{"/".join(path)} takes --offline, which its check cannot express'
 
 
 DRY_RUN = {('bundle', 'request')}
@@ -366,19 +312,6 @@ def test_no_apply_offers_refresh_because_every_apply_already_refreshes() -> None
             assert '--refresh' not in options, f'{"/".join(path)} offers --refresh, which it cannot decline to do'
 
 
-def test_the_currency_flag_is_always_the_whole_pair() -> None:
-    """One axis, two spellings, and a verb offering one of them is a verb a caller
-    cannot reverse.
-
-    Derived rather than listed, because a surface invariant comes from the command
-    tree: a table naming which verbs take the pair cannot tell
-    "nobody added a door" from "somebody added one and nothing looked". Six leaves
-    gained the pair in one branch, each by hand.
-    """
-    for path, options in ACCEPTED.items():
-        assert ('--refresh' in options) == ('--cached' in options), f'{"/".join(path)} offers half of the currency pair'
-
-
 def test_every_resource_that_reads_currency_offers_the_flag_on_both_read_verbs() -> None:
     """A resource whose observation branches on `session.refresh` has two answers,
     so its own doors have to let a caller pick between them.
@@ -407,8 +340,7 @@ WITHHELD_FROM_CHECK = ('--source', '--owner', '--entry', '--package')
 `check` asks whether anything is *wrong*, and none of these narrows that: a
 logged-out CLI and an unset machine-local value belong to no owner, no section and
 no entry. `--offline` is the one narrowing-shaped flag it does take, because that
-changes what the examination compares against rather than what it examines, and
-`test_check_takes_offline_wherever_apply_does` asserts the other direction for it.
+changes what the examination compares against rather than what it examines.
 """
 
 

@@ -239,11 +239,13 @@ own name is `system`, because it needs sudo and dominates the runtime, and
 change", so a scope the write accepts and the read cannot express is not a
 narrower preview but no preview at all. For a while `apply` could be narrowed to
 one section with no way to rehearse it, which is the case a preview is worth most
-in. What stays write-only describes *how* to write rather than what to cover:
-installing from a staged bundle, or forcing an entry past what measuring
-concluded. `tests/cli/test_conformance.py` asserts the split across the whole
-tree, because nothing else notices a selector added to one verb and forgotten on
-its sibling.
+in. What stays write-only describes *how* to write rather than what to cover, such
+as `--reinstall` and `--force`. `--offline` is on the read verbs too, because it
+changes what the machine is measured against. A resource's `plan` and `apply`
+take their selectors from its row in `src/dotfiles/registered_resources.py`, so
+neither can take one the other lacks. The whole-machine pair is written by hand,
+and `tests/cli/test_conformance.py` fails on a selector added to one verb and
+forgotten on its sibling.
 
 Narrowing belongs to the resolver rather than to each installer. A hand-rolled
 filter block per installer is how `--mine` came to run cargo, uv and npm in full

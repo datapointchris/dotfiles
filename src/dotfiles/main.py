@@ -83,7 +83,7 @@ app = typer.Typer(
 )
 
 for row in REGISTERED:
-    app.add_typer(getattr(resources, f'{row.address}_app'), name=row.address, rich_help_panel='Resources')
+    app.add_typer(resources.app_of(row), name=row.address, rich_help_panel='Resources')
 
 app.add_typer(profile_commands.app, name='profile', rich_help_panel='Declaration')
 app.add_typer(tool_sets.app, name='tool-sets', rich_help_panel='Declaration')

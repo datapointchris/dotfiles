@@ -90,15 +90,6 @@ not charge for a 304.
 EVERY_SOURCE = 'GitHub, the package managers and each plugin remote'
 """What a composite verb reaches. `main.plan`, `main.check` and `main.apply`."""
 
-RELEASES_AND_MANAGERS = 'GitHub and the package managers'
-"""What `packages` reaches: declared releases, and the managers holding packages back."""
-
-THE_MANAGERS = 'the package managers'
-"""What `system` reaches. It asks GitHub about nothing."""
-
-EACH_PLUGIN_REMOTE = 'each plugin remote'
-"""What `plugins` reaches. It asks no package manager."""
-
 
 def refresh_flag(sources: str = EVERY_SOURCE) -> Any:
     """The currency axis, spelled one way on every verb that reads it.

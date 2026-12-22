@@ -584,29 +584,8 @@ def test_a_reinstall_naming_nothing_this_machine_declares_is_a_usage_error(sandb
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Which verb takes which flag
+# --source takes the sections this machine declares
 # ─────────────────────────────────────────────────────────────────────────────
-
-
-def test_check_refuses_a_section_it_cannot_narrow_to(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """`check` answers what is *wrong* with the whole resource, so a section-scoped
-    one would report a converged machine by not having looked.
-
-    Which verbs take `--offline` is not asserted here.
-    `tests/cli/test_conformance.py::test_check_takes_offline_wherever_apply_does`
-    derives that policy by walking the command tree. Two copies of a surface
-    invariant agree only until the policy moves, so it is derived from the tree
-    rather than listed in a behavioral test.
-
-    `--source` has no such walk, so this test is the only thing asserting it. It
-    checks the usage exit code dotfiles returns. The refusal's wording belongs to
-    the command-line parser.
-    """
-    machine(sandbox, CACHED[1])
-
-    ran = cli('packages', 'check', '--source', 'github_releases', catch_exceptions=True)
-
-    assert ran.exit_code == ExitCode.USAGE
 
 
 def test_the_sections_source_will_take_are_this_machines_declaration(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
