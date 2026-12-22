@@ -56,6 +56,7 @@ from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
 from dotfiles.resources import OutcomeStatus
 from dotfiles.resources import Repair
+from dotfiles.resources import Resource
 from dotfiles.resources import Verdict
 from dotfiles.resources import advice_for
 from dotfiles.resources import repair_for
@@ -1400,4 +1401,4 @@ def compared(item: DesiredItem, reported: str, wanted: str, verdict: bool | None
     )
 
 
-RESOURCE = PackagesResource()
+RESOURCE: Resource[Session, Observed] = PackagesResource()

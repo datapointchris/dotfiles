@@ -25,18 +25,6 @@ from the half `plan` and `check` run. Every resource but `system` ignores it, an
 that is the point — an unused parameter is cheaper than a subsystem that has to be
 trusted. `tests/resources/test_privilege.py` reads the signatures and fails when a
 reading verb grows one, because a sentence here cannot.
-
-**The run is `Any` in the three signatures that name it, and only here.** This
-module reads no member off one, and it cannot import a type that describes one:
-`evidence` imports this module for `Verdict` and `Blocker`, so an import back
-closes a cycle.
-
-A member-less `Protocol` is the wrong shape for the slot, and it is the first
-thing anyone reaches for. Such a protocol is satisfied by everything, so it is a
-*supertype* of `Session`; every implementation annotates that narrower type and
-none of them then conforms. `Any` is compatible in both directions and rejects
-none. The concrete resources carry the real type, and the checking happens
-there.
 """
 
 from __future__ import annotations
@@ -44,7 +32,6 @@ from __future__ import annotations
 import dataclasses as dc
 import enum
 from collections.abc import Sequence
-from typing import Any
 from typing import Protocol
 from typing import runtime_checkable
 
@@ -431,21 +418,27 @@ class Observation(Protocol):
 
 
 @runtime_checkable
-class Resource[ObservationT: Observation](Protocol):
+class Resource[SessionT, ObservationT: Observation](Protocol):
     """One addressable part of the machine, with the same two verbs applied to it.
 
     Generic in what `observe` returns, because `diff` takes that same thing back
     and a parameter is contravariant. Written as a plain `Observation` on both,
     every resource would be promising to diff any other resource's measurement —
-    a promise none of them keeps, since each reads only its own fields. `Resource`
-    unparameterized means `Resource[Any]`, which is what the engine holds: it
-    pairs the two calls per resource and never carries one across.
+    a promise none of them keeps, since each reads only its own fields. The engine
+    holds `Resource[Session, Any]`: it pairs the two calls per resource and never
+    carries one across.
+
+    Generic in the session because this module cannot import its type. `session`
+    imports `evidence`, and `evidence` imports this module for `Verdict` and
+    `Blocker`, so an import back closes a cycle. Each resource module names both
+    types on its `RESOURCE` line, where mypy checks the class against this
+    protocol.
     """
 
     name: str
     help: str
 
-    def observe(self, session: Any, plan: Plan) -> ObservationT:
+    def observe(self, session: SessionT, plan: Plan) -> ObservationT:
         """Measure the machine. Reads only. May be slow, may need the network."""
         ...
 
@@ -453,13 +446,13 @@ class Resource[ObservationT: Observation](Protocol):
         """Pure. Desired × observed → decided work, in the order it must happen."""
         ...
 
-    def perform(self, session: Any, change: Change, privilege: Escalates) -> Outcome:
+    def perform(self, session: SessionT, change: Change, privilege: Escalates) -> Outcome:
         """Do one Change, re-checking live that it is still the right thing to do."""
         ...
 
 
 @runtime_checkable
-class Batched(Protocol):
+class Batched[SessionT](Protocol):
     """A resource whose repairs are cheaper together than one at a time.
 
     A second protocol rather than a method on `Resource`: the engine asks with
@@ -473,7 +466,7 @@ class Batched(Protocol):
     together. A provider that cannot honor that must not opt in.
     """
 
-    def perform_batch(self, session: Any, changes: Sequence[Change], privilege: Escalates) -> list[Outcome]:
+    def perform_batch(self, session: SessionT, changes: Sequence[Change], privilege: Escalates) -> list[Outcome]:
         """Do these Changes together, re-checking live as `perform` does."""
         ...
 

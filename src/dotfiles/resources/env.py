@@ -29,6 +29,7 @@ from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
 from dotfiles.resources import OutcomeStatus
 from dotfiles.resources import Repair
+from dotfiles.resources import Resource
 from dotfiles.resources import Verdict
 from dotfiles.session import Session
 
@@ -636,4 +637,4 @@ def undeclared(machine, observed: Observed) -> list[Change]:
     ]
 
 
-RESOURCE = EnvResource()
+RESOURCE: Resource[Session, Observed] = EnvResource()

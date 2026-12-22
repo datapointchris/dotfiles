@@ -480,7 +480,7 @@ def test_the_whole_batch_is_one_transaction(tmp_path: Path, fake_bin: Path, mana
     recorder = manager()
     live = missing(tmp_path, fake_bin)
 
-    outcomes = system.RESOURCE.perform_batch(live, changes(live), Privilege(offer=False))
+    outcomes = system.SystemResource().perform_batch(live, changes(live), Privilege(offer=False))
 
     assert recorder.calls == [('apt', ('p7zip-full', 'curl', 'ripgrep'))]
     assert [outcome.status for outcome in outcomes] == [OutcomeStatus.DONE] * 3
@@ -492,7 +492,7 @@ def test_the_declared_name_is_used_rather_than_the_entry_name(tmp_path: Path, fa
     recorder = manager()
     live = missing(tmp_path, fake_bin)
 
-    system.RESOURCE.perform_batch(live, changes(live), Privilege(offer=False))
+    system.SystemResource().perform_batch(live, changes(live), Privilege(offer=False))
 
     assert 'p7zip-full' in recorder.calls[0][1]
     assert '7zip' not in recorder.calls[0][1]
@@ -504,7 +504,7 @@ def test_the_manager_is_refreshed_once_before_the_batch(tmp_path: Path, fake_bin
     recorder = manager()
     live = missing(tmp_path, fake_bin)
 
-    system.RESOURCE.perform_batch(live, changes(live), Privilege(offer=False))
+    system.SystemResource().perform_batch(live, changes(live), Privilege(offer=False))
 
     assert recorder.refreshed == ['apt']
 
@@ -515,7 +515,7 @@ def test_a_refresh_that_cannot_run_fails_the_batch_rather_than_installing_anyway
     recorder = manager(refuses=True)
     live = missing(tmp_path, fake_bin)
 
-    outcomes = system.RESOURCE.perform_batch(live, changes(live), Privilege(offer=False))
+    outcomes = system.SystemResource().perform_batch(live, changes(live), Privilege(offer=False))
 
     assert recorder.calls == []
     assert [outcome.status for outcome in outcomes] == [OutcomeStatus.FAILED] * 3
@@ -528,7 +528,7 @@ def test_a_failed_batch_is_retried_one_package_at_a_time(tmp_path: Path, fake_bi
     recorder = manager(fails=frozenset({'p7zip-full'}))
     live = missing(tmp_path, fake_bin)
 
-    outcomes = system.RESOURCE.perform_batch(live, changes(live), Privilege(offer=False))
+    outcomes = system.SystemResource().perform_batch(live, changes(live), Privilege(offer=False))
 
     assert recorder.calls[0] == ('apt', ('p7zip-full', 'curl', 'ripgrep'))
     assert recorder.calls[1:] == [('apt', ('p7zip-full',)), ('apt', ('curl',)), ('apt', ('ripgrep',))]

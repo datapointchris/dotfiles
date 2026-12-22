@@ -56,6 +56,7 @@ from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
 from dotfiles.resources import OutcomeStatus
 from dotfiles.resources import Repair
+from dotfiles.resources import Resource
 from dotfiles.resources import Verdict
 from dotfiles.session import Session
 
@@ -389,4 +390,4 @@ def probe(helper: Helper) -> tuple[bool, str]:
     return False, f'ran and returned no credential for {host}; log in with whatever owns {helper.program}'
 
 
-RESOURCE = CredentialsResource()
+RESOURCE: Resource[Session, Observed] = CredentialsResource()

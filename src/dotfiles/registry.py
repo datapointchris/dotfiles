@@ -73,6 +73,18 @@ if TYPE_CHECKING:
     from dotfiles.context import MachineContext
 
 
+def entry_as[EntryT: catalogs.Entry](entry: catalogs.Entry | None, kind: type[EntryT]) -> EntryT:
+    """A planned item's entry, as the class its provider's section holds.
+
+    `PROVIDERS` pairs each provider with one section, and the catalog builds one
+    class per section, so any other entry is a fault in this package. `engine`
+    turns the exception into a `Refusal`.
+    """
+    if not isinstance(entry, kind):
+        raise TypeError(f'{entry!r} is not a {kind.__name__} entry')
+    return entry
+
+
 @dc.dataclass(frozen=True, slots=True)
 class Provider:
     """One way of installing things, and everything that is true of all of them.
@@ -346,9 +358,7 @@ class ReleaseProvider(VendoredProvider):
             return None
         if not ghrelease.unsupervised(item.name, item.executable):
             return None
-        entry = item.entry
-        if not isinstance(entry, catalogs.GithubRelease):
-            return None
+        entry = entry_as(item.entry, catalogs.GithubRelease)
         return ghrelease.supervise(entry, coordinates.target_for(session.machine.coordinates))
 
     def _displace(self, session: MachineContext, item: DesiredItem, privilege: Escalates) -> providers.Result:
@@ -373,9 +383,7 @@ class ReleaseProvider(VendoredProvider):
         return syspkg.uninstall(blocking.manager, [blocking.package], privilege)
 
     def fetch(self, session: MachineContext, item: DesiredItem, *, privilege: Escalates | None = None) -> providers.Result:
-        entry = item.entry
-        if not isinstance(entry, catalogs.GithubRelease):
-            return providers.Result(False, f'{item.name} is not a github_releases entry', kind=providers.Kind.DECLARATION_INVALID)
+        entry = entry_as(item.entry, catalogs.GithubRelease)
         before_place = None if privilege is None else lambda: self._displace(session, item, privilege)
         return ghrelease.install(
             entry,
@@ -390,9 +398,7 @@ class CustomProvider(VendoredProvider):
     """A vendor that ships its own installer, and whatever else that installer places."""
 
     def hosts(self, item: DesiredItem, target: coordinates.Target) -> routing.ItemHosts:
-        if not isinstance(item.entry, catalogs.CustomInstaller):
-            return routing.NONE
-        return custom.hosts(item.entry, target)
+        return custom.hosts(entry_as(item.entry, catalogs.CustomInstaller), target)
 
     def evidence(self, item: DesiredItem, installed: ev.Inventory) -> ev.Evidence:
         """The binary, and then the pieces beside it that are not binaries.
@@ -403,17 +409,15 @@ class CustomProvider(VendoredProvider):
         rather than through `super()` for the same slotted-dataclass reason.
         """
         found = Provider.evidence(self, item, installed)
-        if found.verdict is not Verdict.MATCHED or not isinstance(item.entry, catalogs.CustomInstaller):
+        if found.verdict is not Verdict.MATCHED:
             return found
-        absent = custom.missing_parts(item.entry)
+        absent = custom.missing_parts(entry_as(item.entry, catalogs.CustomInstaller))
         if not absent:
             return found
         return ev.Evidence(Verdict.MISSING, f'{item.name} is installed, but {", ".join(absent)} is not')
 
     def fetch(self, session: MachineContext, item: DesiredItem) -> providers.Result:
-        entry = item.entry
-        if not isinstance(entry, catalogs.CustomInstaller):
-            return providers.Result(False, f'{item.name} is not a custom_installers entry', kind=providers.Kind.DECLARATION_INVALID)
+        entry = entry_as(item.entry, catalogs.CustomInstaller)
         return custom.install(entry, coordinates.target_for(session.machine.coordinates), routes=session.routes)
 
 
@@ -451,9 +455,7 @@ class WingetProvider(VendoredProvider):
         return ev.by_command(dc.replace(item, executable=f'{item.executable}.exe'))
 
     def fetch(self, session: MachineContext, item: DesiredItem) -> providers.Result:
-        entry = item.entry
-        if not isinstance(entry, catalogs.WingetPackage):
-            return providers.Result(False, f'{item.name} is not a winget_packages entry', kind=providers.Kind.DECLARATION_INVALID)
+        entry = entry_as(item.entry, catalogs.WingetPackage)
         return winget.install(entry, providers.bin_dir(), offline=route(session, item).bundled)
 
 
@@ -488,9 +490,7 @@ class CargoProvider(CatalogProvider):
         return ev.in_provider_dir(item, cargo.cargo_bin())
 
     def install(self, session: MachineContext, change: Change, item: DesiredItem, privilege: Escalates) -> Outcome:
-        entry = item.entry
-        if not isinstance(entry, catalogs.CargoPackage):
-            return Outcome(change, OutcomeStatus.REFUSED, f'{item.name} is not a cargo_packages entry')
+        entry = entry_as(item.entry, catalogs.CargoPackage)
         result = cargo.install(
             entry,
             coordinates.target_for(session.machine.coordinates),
@@ -511,17 +511,14 @@ class GoToolProvider(CatalogProvider):
     """
 
     def hosts(self, item: DesiredItem, target: coordinates.Target) -> routing.ItemHosts:
-        repo = item.entry.github_repo if isinstance(item.entry, catalogs.GoTool) else ''
-        version = routing.GITHUB_API if repo else routing.GO_PROXY
+        version = routing.GITHUB_API if entry_as(item.entry, catalogs.GoTool).github_repo else routing.GO_PROXY
         return routing.ItemHosts(version=frozenset({version}), download=frozenset({routing.GO_PROXY}))
 
     def measure(self, item: DesiredItem, installed: ev.Inventory) -> ev.Evidence:
         return ev.in_provider_dir(item, gotool.gobin())
 
     def install(self, session: MachineContext, change: Change, item: DesiredItem, privilege: Escalates) -> Outcome:
-        entry = item.entry
-        if not isinstance(entry, catalogs.GoTool):
-            return Outcome(change, OutcomeStatus.REFUSED, f'{item.name} is not a go_tools entry')
+        entry = entry_as(item.entry, catalogs.GoTool)
         result = gotool.install(entry, offline=route(session, item).bundled, floor=version_floor(session, change))
         return Outcome.from_result(change, result)
 
@@ -543,15 +540,13 @@ class NpmProvider(CatalogProvider):
         return routing.ItemHosts(download=frozenset({routing.NPM_REGISTRY}))
 
     def measure(self, item: DesiredItem, installed: ev.Inventory) -> ev.Evidence:
-        entry = item.entry
-        if isinstance(entry, catalogs.NpmGlobal) and entry.lockfile_dir is not None:
+        entry = entry_as(item.entry, catalogs.NpmGlobal)
+        if entry.lockfile_dir is not None:
             return ev.by_npm_lock(item, entry, entry.lockfile_dir)
         return ev.in_provider_dir(item, npm.prefix() / 'bin')
 
     def install(self, session: MachineContext, change: Change, item: DesiredItem, privilege: Escalates) -> Outcome:
-        entry = item.entry
-        if not isinstance(entry, catalogs.NpmGlobal):
-            return Outcome(change, OutcomeStatus.REFUSED, f'{item.name} is not an npm_globals entry')
+        entry = entry_as(item.entry, catalogs.NpmGlobal)
         result = npm.install(entry, offline=route(session, item).bundled)
         return Outcome.from_result(change, result)
 
@@ -624,7 +619,7 @@ class UvToolProvider(CatalogProvider):
     """
 
     def hosts(self, item: DesiredItem, target: coordinates.Target) -> routing.ItemHosts:
-        index = item.entry.index_url if isinstance(item.entry, catalogs.UvTool) else ''
+        index = entry_as(item.entry, catalogs.UvTool).index_url
         if index:
             # github.com is the clone of the tag whose uv.lock the install is held to.
             served = frozenset({routing.host_of(index)})
@@ -635,9 +630,7 @@ class UvToolProvider(CatalogProvider):
         return ev.by_uv_tool(item)
 
     def install(self, session: MachineContext, change: Change, item: DesiredItem, privilege: Escalates) -> Outcome:
-        entry = item.entry
-        if not isinstance(entry, catalogs.UvTool):
-            return Outcome(change, OutcomeStatus.REFUSED, f'{item.name} is not a uv_tools entry')
+        entry = entry_as(item.entry, catalogs.UvTool)
         result = uvtool.install(entry, offline=route(session, item).bundled, again=change.verdict is Verdict.STALE)
         return Outcome.from_result(change, result)
 
@@ -655,9 +648,7 @@ class GitUvToolProvider(UvToolProvider):
         return routing.ItemHosts(version=frozenset({routing.GITHUB_API}), download=frozenset({routing.GITHUB}) | routing.PYPI)
 
     def install(self, session: MachineContext, change: Change, item: DesiredItem, privilege: Escalates) -> Outcome:
-        entry = item.entry
-        if not isinstance(entry, catalogs.GitUvTool):
-            return Outcome(change, OutcomeStatus.REFUSED, f'{item.name} is not a git_uv_tools entry')
+        entry = entry_as(item.entry, catalogs.GitUvTool)
         result = uvtool.install_git(entry, offline=route(session, item).bundled, again=change.verdict is Verdict.STALE)
         return Outcome.from_result(change, result)
 
@@ -710,8 +701,7 @@ class AppStoreProvider(CatalogProvider):
 
 def app_id(item: DesiredItem) -> str:
     """An App Store app is addressed by number, and only by number."""
-    entry = item.entry
-    return str(entry.id) if isinstance(entry, catalogs.MasApp) else ''
+    return str(entry_as(item.entry, catalogs.MasApp).id)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -726,8 +716,7 @@ class FlatpakProvider(RegistryProvider):
 
 
 def flatpak_id(item: DesiredItem) -> str:
-    entry = item.entry
-    return entry.flatpak_id if isinstance(entry, catalogs.FlatpakApp) else ''
+    return entry_as(item.entry, catalogs.FlatpakApp).flatpak_id
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -1322,7 +1311,7 @@ class SystemConfigProvider(Provider):
         measuring. The planned item carries the catalog row and not the manifest.
         """
         stores = self.stores([entry for item in items if isinstance(entry := item.entry, catalogs.SystemConfig)])
-        return {item.address: self.state(configuration(item.entry), stores, session) for item in items}
+        return {item.address: self.state(entry_as(item.entry, catalogs.SystemConfig), stores, session) for item in items}
 
     def stores(self, entries: Sequence[catalogs.SystemConfig]) -> dict[macdefaults.Domain, dict[str, object] | None]:
         """A bulk read this provider can do once for all its rows. Usually none."""
@@ -1337,7 +1326,7 @@ class SystemConfigProvider(Provider):
         return sysconfig.apply(entry, privilege)
 
     def install(self, session: MachineContext, change: Change, item: DesiredItem, privilege: Escalates) -> Outcome:
-        entry = configuration(item.entry)
+        entry = entry_as(item.entry, catalogs.SystemConfig)
 
         # Re-read rather than trusting the diff: `observe` ran before the report
         # was printed, and an earlier change in this same batch — the docker
@@ -1365,12 +1354,10 @@ class MacDefaultProvider(SystemConfigProvider):
     def state(
         self, entry: catalogs.SystemConfig, stores: dict[macdefaults.Domain, dict[str, object] | None], session: MachineContext
     ) -> sysconfig.State:
-        assert isinstance(entry, catalogs.MacosDefault)
-        return macdefaults.observe_default(entry, stores)
+        return macdefaults.observe_default(entry_as(entry, catalogs.MacosDefault), stores)
 
     def repair(self, entry: catalogs.SystemConfig, privilege: Escalates, session: MachineContext) -> Result:
-        assert isinstance(entry, catalogs.MacosDefault)
-        return macdefaults.apply_default(entry)
+        return macdefaults.apply_default(entry_as(entry, catalogs.MacosDefault))
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -1393,12 +1380,10 @@ class UserTimerProvider(SystemConfigProvider):
     def state(
         self, entry: catalogs.SystemConfig, stores: dict[macdefaults.Domain, dict[str, object] | None], session: MachineContext
     ) -> sysconfig.State:
-        assert isinstance(entry, catalogs.UserTimer)
-        return timers.observe(entry)
+        return timers.observe(entry_as(entry, catalogs.UserTimer))
 
     def repair(self, entry: catalogs.SystemConfig, privilege: Escalates, session: MachineContext) -> Result:
-        assert isinstance(entry, catalogs.UserTimer)
-        return timers.apply(entry)
+        return timers.apply(entry_as(entry, catalogs.UserTimer))
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -1417,17 +1402,10 @@ class UserServiceProvider(SystemConfigProvider):
     def state(
         self, entry: catalogs.SystemConfig, stores: dict[macdefaults.Domain, dict[str, object] | None], session: MachineContext
     ) -> sysconfig.State:
-        assert isinstance(entry, catalogs.UserService)
-        return user_services.observe(entry)
+        return user_services.observe(entry_as(entry, catalogs.UserService))
 
     def repair(self, entry: catalogs.SystemConfig, privilege: Escalates, session: MachineContext) -> Result:
-        assert isinstance(entry, catalogs.UserService)
-        return user_services.apply(entry)
-
-
-def configuration(entry: catalogs.Entry | None) -> catalogs.SystemConfig:
-    assert isinstance(entry, catalogs.SystemConfig)
-    return entry
+        return user_services.apply(entry_as(entry, catalogs.UserService))
 
 
 PROVIDERS: tuple[Provider, ...] = (
