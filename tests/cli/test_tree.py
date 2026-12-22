@@ -5,7 +5,7 @@ touch nothing (usage errors, which fail before any work), read only (`repo path`
 `machines list`), or are pointed at a temp directory through `XDG_STATE_HOME` —
 a real knob, the same one a caller has.
 
-What `apply` covers, and what it does with what it finds, is `test_apply.py`.
+What `apply` covers is `tests/matrix`, and what it does with what it finds is `test_apply.py`.
 """
 
 from __future__ import annotations
@@ -40,8 +40,8 @@ def no_event_log(monkeypatch: pytest.MonkeyPatch) -> None:
     command, so a test calling the walk directly writes one under the real
     `$XDG_STATE_HOME`. `open_log` swallows its own errors, so nothing said so.
 
-    The same fixture guards `test_apply.py`, and `tests/conftest.py` has the
-    session-wide backstop that fails a run which leaks one anyway.
+    `tests/conftest.py` has the session-wide backstop that fails a run which
+    leaks one anyway.
     """
     monkeypatch.setattr(sinks, 'open_log', lambda identity: None)
 
@@ -184,7 +184,7 @@ def test_report_list_on_an_empty_history_is_empty_not_an_error(empty_state: Path
     assert result.output.strip() == ''
 
 
-# What `apply` covers, and what it does with what it finds, is `tests/cli/test_apply.py`.
+# What `apply` covers is `tests/matrix`, and what it does with what it finds is `tests/cli/test_apply.py`.
 
 
 def test_a_precondition_is_annotated_on_the_row_it_belongs_to() -> None:
