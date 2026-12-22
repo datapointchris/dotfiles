@@ -469,6 +469,48 @@ def test_only_an_apply_can_contribute_to_a_streak(verb: str, sandbox: Sandbox, c
     assert ran.document['unconverged'] == []
 
 
+APT_BEHIND = """#!/bin/sh
+[ "$1" = -s ] && echo 'Inst linux-image [6.7] (6.8 Ubuntu:24.04/noble-updates [amd64])'
+exit 0
+"""
+"""An apt that measures as behind. Every write goes through `sudo`, so only the currency read reaches it."""
+
+ROOT_WHOSE_INSTALLS_FAIL = """#!/bin/sh
+case "$*" in '-n true' | 'apt-get update') exit 0 ;; esac
+exit 1
+"""
+"""A `sudo` that grants root, refreshes the index, and fails every install. It never runs what it is handed."""
+
+
+def test_a_failed_install_is_recorded_and_counted_under_its_cause(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+    """Two failures, one for each way a provider's result becomes an outcome.
+
+    `registry.transact` builds the package's own, and `Outcome.from_result` builds
+    the manager upgrade's. Either one dropping `kind` moves its address to
+    `not recorded`.
+    """
+    sandbox.declare(
+        packages={'system_packages': [{'name': 'curl', 'apt': 'curl'}]},
+        profile={'machine': 'box', 'platform': 'linux', 'system_packages': True},
+    )
+    sandbox.shadow('dpkg-query', ANSWERS)
+    sandbox.shadow('apt-get', APT_BEHIND)
+    sandbox.shadow('sudo', ROOT_WHOSE_INSTALLS_FAIL)
+
+    assert cli('system', 'apply').exit_code == ExitCode.ISSUE
+    kinds = {outcome['address']: outcome['kind'] for outcome in sandbox.latest_record['outcomes'] if outcome['action'] == 'failed'}
+    ran = cli('report', 'stats', '--json')
+
+    assert kinds == {'system/manager/apt': 'command-failed', 'system/system/curl': 'command-failed'}
+    assert ran.document['failures_by_cause'] == [
+        {
+            'cause': 'command-failed',
+            'items': 2,
+            'addresses': [{'address': 'system/manager/apt', 'items': 1}, {'address': 'system/system/curl', 'items': 1}],
+        }
+    ]
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # report: a record it cannot read
 # ─────────────────────────────────────────────────────────────────────────────

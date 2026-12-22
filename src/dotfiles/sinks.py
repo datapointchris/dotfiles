@@ -80,7 +80,9 @@ def record(events: Iterable[Event], identity: runs.Identity, flags: dict | None 
                 written.record_outcome(f'{event.resource}/{change.item}', str(change.verdict), intention(change), timing(event))
             case Outcome() as outcome:
                 address = f'{event.resource}/{outcome.change.item}'
-                written.record_outcome(address, str(outcome.change.verdict), str(outcome.status), timing(event), outcome.message)
+                written.record_outcome(
+                    address, str(outcome.change.verdict), str(outcome.status), timing(event), outcome.message, str(outcome.kind)
+                )
                 # A failed write is an Issue too. `issues` held Refusals alone, which
                 # are raised exceptions — and a provider answering `Result(ok=False)`
                 # returns normally, so the record of a run that failed an install

@@ -312,6 +312,12 @@ class Outcome:
     status: OutcomeStatus
     message: str = ''
 
+    kind: str = ''
+    """The `providers.Kind` of the `Result` that decided this, for counting failures by cause.
+
+    Empty where no `Result` did, as for a symlink or an environment value.
+    """
+
     @property
     def ok(self) -> bool:
         return self.status not in APPLY_FAILED
@@ -332,17 +338,17 @@ class Outcome:
         # other next step arrives in, rather than out of a sentence.
         carrying = dc.replace(change, advice=result.advice) if result.advice else change
         if result.refused:
-            return cls(carrying, OutcomeStatus.REFUSED, result.detail)
+            return cls(carrying, OutcomeStatus.REFUSED, result.detail, result.kind)
         if result.ok and result.kind is providers.Kind.UNCHANGED:
             # Nothing was written, so the closing line does not count it as a change.
-            return cls(carrying, OutcomeStatus.SKIPPED, result.detail)
+            return cls(carrying, OutcomeStatus.SKIPPED, result.detail, result.kind)
         if result.ok:
-            return cls(carrying, OutcomeStatus.DONE, result.detail)
+            return cls(carrying, OutcomeStatus.DONE, result.detail, result.kind)
         # Only a failure is diagnosed, and only here. A refusal wrote nothing
         # because a precondition was unmet, which the provider already states in
         # its own terms; a success has nothing to ask about. Probing on either
         # would spend I/O on every item of every run.
-        return cls(carrying, OutcomeStatus.FAILED, diagnose.explain(change.item, result.detail))
+        return cls(carrying, OutcomeStatus.FAILED, diagnose.explain(change.item, result.detail), result.kind)
 
 
 @dc.dataclass(frozen=True, slots=True)
