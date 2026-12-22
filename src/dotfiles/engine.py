@@ -14,6 +14,7 @@ from being examined.
 from __future__ import annotations
 
 import dataclasses as dc
+import importlib
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
@@ -31,18 +32,10 @@ from dotfiles.plan import DesiredItem
 from dotfiles.plan import Plan
 from dotfiles.plan import Stage
 from dotfiles.privilege import Escalates
+from dotfiles.registered_resources import REGISTERED
 from dotfiles.resources import Batched
 from dotfiles.resources import Change
 from dotfiles.resources import Resource
-from dotfiles.resources import auth
-from dotfiles.resources import credentials
-from dotfiles.resources import env
-from dotfiles.resources import identity
-from dotfiles.resources import packages
-from dotfiles.resources import plugins
-from dotfiles.resources import symlinks
-from dotfiles.resources import system
-from dotfiles.resources import toolchains
 from dotfiles.session import Session
 from dotfiles.vocabulary import ExitCode
 
@@ -268,28 +261,19 @@ def providers_of(addresses: frozenset[str]) -> frozenset[str]:
 
 
 def resources() -> dict[str, Resource[Session, Any]]:
-    """Every resource, keyed by address and ordered as `vocabulary.RESOURCES` is.
+    """Every resource, keyed by address and in the order `REGISTERED` holds them.
 
     Measuring and printing order, not the order work happens in: that is
     `in_stage_order`, and the two differ because the convergence chain
     interleaves these names.
 
-    Imported here rather than at module scope because `resources/packages.py`
-    reaches into `providers/`, and importing the whole tree to ask the CLI for its
-    help text is what made `--help` slow enough to notice.
+    Each module is imported by name, so a row is all this needs to reach a new one,
+    and here rather than at module scope, so a command that measures nothing skips
+    the modules only a walk reads. An import by name types each `RESOURCE` as `Any`.
+    The annotation on that line in the module is what holds a resource to the session
+    it is handed.
     """
-    known: dict[str, Resource[Session, Any]] = {
-        'packages': packages.RESOURCE,
-        'toolchains': toolchains.RESOURCE,
-        'plugins': plugins.RESOURCE,
-        'symlinks': symlinks.RESOURCE,
-        'env': env.RESOURCE,
-        'system': system.RESOURCE,
-        'identity': identity.RESOURCE,
-        'auth': auth.RESOURCE,
-        'credentials': credentials.RESOURCE,
-    }
-    return {address: known[address] for address in vocabulary.RESOURCES}
+    return {row.address: importlib.import_module(f'dotfiles.resources.{row.address}').RESOURCE for row in REGISTERED}
 
 
 def assess(session: Session, selection: Selection | None = None) -> Iterator[Event]:
@@ -311,15 +295,11 @@ def assess(session: Session, selection: Selection | None = None) -> Iterator[Eve
             yield from measure(session, address, resource, covered.plan_for(address, session.plan))
 
 
-UNPROVIDED_STAGES: dict[str, Stage] = {
-    'env': Stage.ENVIRONMENT,
-    'identity': Stage.IDENTITY,
-    'symlinks': Stage.SYMLINKS,
-    'auth': Stage.AUTH,
-    'credentials': Stage.CREDENTIALS,
-}
+UNPROVIDED_STAGES: dict[str, Stage] = {row.address: Stage[row.stage] for row in REGISTERED if row.stage is not None}
 """The stage of each resource with no provider, which its `diff` otherwise states
-only on the changes it returns."""
+only on the changes it returns.
+
+Looked up as this module loads, so a stage misspelled on a row fails every command."""
 
 
 def resource_at(stage: Stage) -> str | None:

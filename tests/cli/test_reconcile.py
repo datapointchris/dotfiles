@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from dotfiles import engine
 from dotfiles import output
 from dotfiles import reconcile
 from dotfiles import vocabulary
@@ -66,12 +65,9 @@ def test_an_issue_outranks_drift() -> None:
     assert reconcile.exit_code(results) is ExitCode.ISSUE
 
 
-def test_every_resource_answers_for_itself() -> None:
-    """There was a fourth verdict, `PENDING`, for a resource whose checker had not
-    been written. Every one of them answers now, so nothing can report "no evidence either
-    way" — and a gate built on `check` is no longer partly blind."""
+def test_no_verdict_means_a_resource_went_unexamined() -> None:
+    """A verdict for "no evidence either way" would leave a gate built on `check` partly blind."""
     assert set(ResourceVerdict) == {ResourceVerdict.CONVERGED, ResourceVerdict.DRIFT, ResourceVerdict.ISSUE}
-    assert set(engine.resources()) == set(vocabulary.RESOURCES)
 
 
 def summaries(_session: object, addresses: Iterable[str] | None = None) -> list[Event]:

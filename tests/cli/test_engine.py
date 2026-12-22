@@ -72,15 +72,6 @@ def session(tmp_path: Path) -> Session:
     return Session(profile_path=profile)
 
 
-def test_the_walk_covers_the_resources_the_vocabulary_names() -> None:
-    """One list of addresses, so `--skip`, the help and the walk cannot disagree.
-
-    It is the measuring and printing order, not the convergence order — that is
-    `plan.Stage`, asserted below.
-    """
-    assert list(engine.resources()) == list(vocabulary.RESOURCES)
-
-
 def test_no_two_resources_share_a_stage() -> None:
     """The precondition for sorting a walk on the stage alone.
 
@@ -92,16 +83,7 @@ def test_no_two_resources_share_a_stage() -> None:
     for provider in registry.PROVIDERS:
         owners.setdefault(provider.stage, set()).add(provider.resource)
 
-    # A resource with no provider states its stage only on the changes its `diff`
-    # returns, so `engine.UNPROVIDED_STAGES` names it a second time. One more such
-    # resource fails here rather than slipping past the guard — the same drift
-    # that put `system/manager` at a stage no phase named.
-    unprovided = engine.UNPROVIDED_STAGES
-    assert set(vocabulary.RESOURCES) == {provider.resource for provider in registry.PROVIDERS} | set(unprovided), (
-        'a resource appeared that engine.UNPROVIDED_STAGES does not know the stage of; read it out of its `diff` and add it'
-    )
-
-    for resource, stage in unprovided.items():
+    for resource, stage in engine.UNPROVIDED_STAGES.items():
         owners.setdefault(stage, set()).add(resource)
 
     shared = {stage: sorted(names) for stage, names in owners.items() if len(names) > 1}

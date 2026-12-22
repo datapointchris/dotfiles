@@ -143,6 +143,20 @@ layers = [
     "dotfiles.paths",
 ]
 
+# `engine.resources` imports each resource module by name, and an import by name is
+# no edge in the graph the layers above are checked on. So this contract starts from
+# the resource modules themselves.
+[[tool.importlinter.contracts]]
+name = "A resource imports nothing that walks it"
+type = "forbidden"
+source_modules = ["dotfiles.resources"]
+forbidden_modules = [
+    "dotfiles.main",
+    "dotfiles.commands",
+    "dotfiles.reconcile",
+    "dotfiles.engine",
+]
+
 
 [tool.mypy]
 pretty = true

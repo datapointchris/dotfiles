@@ -43,6 +43,7 @@ from dotfiles.commands import updates
 from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.output import render_result
+from dotfiles.registered_resources import REGISTERED
 from dotfiles.results import Lens
 from dotfiles.session import Session
 from dotfiles.vocabulary import ExitCode
@@ -81,15 +82,8 @@ app = typer.Typer(
     ),
 )
 
-app.add_typer(resources.packages_app, name='packages', rich_help_panel='Resources')
-app.add_typer(resources.toolchains_app, name='toolchains', rich_help_panel='Resources')
-app.add_typer(resources.plugins_app, name='plugins', rich_help_panel='Resources')
-app.add_typer(resources.symlinks_app, name='symlinks', rich_help_panel='Resources')
-app.add_typer(resources.env_app, name='env', rich_help_panel='Resources')
-app.add_typer(resources.system_app, name='system', rich_help_panel='Resources')
-app.add_typer(resources.identity_app, name='identity', rich_help_panel='Resources')
-app.add_typer(resources.auth_app, name='auth', rich_help_panel='Resources')
-app.add_typer(resources.credentials_app, name='credentials', rich_help_panel='Resources')
+for row in REGISTERED:
+    app.add_typer(getattr(resources, f'{row.address}_app'), name=row.address, rich_help_panel='Resources')
 
 app.add_typer(profile_commands.app, name='profile', rich_help_panel='Declaration')
 app.add_typer(tool_sets.app, name='tool-sets', rich_help_panel='Declaration')

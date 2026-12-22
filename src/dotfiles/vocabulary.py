@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from enum import IntEnum
 
+from dotfiles.registered_resources import REGISTERED
+
 
 class ExitCode(IntEnum):
     """What a caller branches on, and the machine contract this CLI promises.
@@ -70,17 +72,15 @@ does not have to reconstruct it — and so a new one has to be argued for in wri
 VERBS = frozenset(CORE_VERBS) | frozenset(EXCEPTION_VERBS)
 
 
-NOUNS = frozenset(
+RESOURCES = tuple(row.address for row in REGISTERED)
+"""Every resource's address, in the order rows are measured and printed.
+
+`registered_resources.REGISTERED` says why the order is what it is, and why it is
+not the order work happens in.
+"""
+
+NOUNS = frozenset(RESOURCES) | frozenset(
     {
-        'packages',
-        'toolchains',
-        'plugins',
-        'symlinks',
-        'env',
-        'system',
-        'identity',
-        'auth',
-        'credentials',
         'tool-sets',
         'profile',
         'config',
@@ -98,26 +98,6 @@ NOUNS = frozenset(
 
 Asserted alongside `VERBS` so that a new group is as deliberate as a new verb —
 the grammar is `dotfiles <noun> <verb>`, and both halves are closed.
-"""
-
-RESOURCES = ('packages', 'toolchains', 'plugins', 'symlinks', 'env', 'system', 'identity', 'auth', 'credentials')
-"""Every addressable part of the machine, in the order rows are measured and printed.
-
-**Not the convergence order, and it cannot be.** Ordering *work* is
-`plan.Stage`, because the chain interleaves these names: toolchains → packages
-→ toolchains → packages → plugins → symlinks → plugins → system. No sequence of
-resource names expresses that, so a walk sorts on the stage and this tuple
-decides only who is asked first and whose row prints above whose.
-
-`auth` and `credentials` are last because both can only be asked once every other
-has had its say: a login is a question about a tool that is already installed,
-and a credential helper is a question about a git configuration that is already
-deployed. `credentials` follows `auth` because it is the narrower of the two —
-`auth` covers whatever the manifest declares, while this one covers only what the
-include chain happened to resolve to.
-
-A dependency stated here would therefore be a dependency nothing enforces, which
-is worse than none: it reads as a guarantee.
 """
 
 ADDRESS_SEPARATOR = '/'

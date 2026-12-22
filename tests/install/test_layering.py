@@ -103,7 +103,7 @@ def test_the_declared_layers_hold() -> None:
     ran = contract(CONFIG)
 
     assert ran.returncode == 0, ran.stdout
-    assert 'Contracts: 1 kept, 0 broken.' in ran.stdout
+    assert 'Layered architecture KEPT' in ran.stdout
 
 
 def test_a_direct_import_against_the_layer_order_is_reported(stale_order: Path) -> None:
@@ -111,7 +111,7 @@ def test_a_direct_import_against_the_layer_order_is_reported(stale_order: Path) 
     ran = contract(stale_order)
 
     assert ran.returncode == 1
-    assert 'Contracts: 0 kept, 1 broken.' in ran.stdout
+    assert 'Layered architecture BROKEN' in ran.stdout
     assert 'dotfiles.resolve is not allowed to import dotfiles.registry' in ran.stdout
 
 
