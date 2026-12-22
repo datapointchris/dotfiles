@@ -30,6 +30,7 @@ import tarfile
 import tempfile
 import time
 import zipfile
+import zlib
 from collections.abc import Callable
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -606,7 +607,7 @@ def unpack(archive: Path, into: Path) -> bool:
             with tarfile.open(archive) as tarred:
                 tarred.extractall(into, filter='data')
             return extracted('tar', True)
-    except (OSError, tarfile.TarError, zipfile.BadZipFile):
+    except (OSError, EOFError, zlib.error, tarfile.TarError, zipfile.BadZipFile):
         return extracted('unreadable', False)
     # Neither sniffer recognized it, which is a different failure from one that
     # threw halfway through and worth being able to tell apart in the stream.
@@ -648,7 +649,7 @@ def gunzip(source: Path, destination: Path) -> bool:
     try:
         with gzip.open(source, 'rb') as compressed, destination.open('wb') as plain:
             shutil.copyfileobj(compressed, plain)
-    except (OSError, gzip.BadGzipFile):
+    except (OSError, EOFError, zlib.error):
         ok = False
     log.debug('gunzipped', source=str(source), destination=str(destination), ok=ok, seconds=round(time.perf_counter() - began, 3))
     return ok
