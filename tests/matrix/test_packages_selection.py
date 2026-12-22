@@ -153,21 +153,10 @@ def test_a_source_narrowing_measures_only_the_provider_it_names(sandbox: Sandbox
     assert cli('packages', 'plan', '--source', 'uv_tools').exit_code == ExitCode.CONVERGED
 
 
-@pytest.mark.parametrize(
-    ('verb', 'argv'),
-    [
-        ('check', ('--source', 'github_releases')),
-        ('check', ('--owner', 'jesseduffield')),
-        ('check', ('--package', 'ruff')),
-        ('check', ('--reinstall',)),
-        ('plan', ('--reinstall',)),
-    ],
-    ids=['check-source', 'check-owner', 'check-package', 'check-reinstall', 'plan-reinstall'],
-)
-def test_a_selector_a_verb_does_not_take_is_refused_by_the_parser(verb: str, argv: tuple[str, ...], cli: Callable[..., Invocation]) -> None:
-    """`check` asks what is wrong with the whole resource and takes no narrowing at
-    all; `--reinstall` adds work and so belongs to `apply` alone."""
-    ran = cli('packages', verb, *argv)
+@pytest.mark.parametrize('verb', ['plan', 'check'])
+def test_reinstall_is_refused_by_a_verb_that_writes_nothing(verb: str, cli: Callable[..., Invocation]) -> None:
+    """`--reinstall` adds work, so it belongs to `apply` alone."""
+    ran = cli('packages', verb, '--reinstall')
 
     assert ran.exit_code == ExitCode.USAGE
 

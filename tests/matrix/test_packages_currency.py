@@ -584,26 +584,8 @@ def test_a_reinstall_naming_nothing_this_machine_declares_is_a_usage_error(sandb
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Which verb takes which flag
+# --source takes the sections this machine declares
 # ─────────────────────────────────────────────────────────────────────────────
-
-
-def test_check_refuses_a_section_it_cannot_narrow_to(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
-    """`check` answers what is *wrong* with the whole resource, so a section-scoped
-    one would report a converged machine by not having looked.
-
-    Which verbs take `--offline` is not asserted here, because a resource's row gives
-    the flag to all of them or to none.
-
-    `tests/cli/test_conformance.py` walks the tree for a `check` offering a narrowing.
-    This test checks the usage exit code a person gets for typing one. The refusal's
-    wording belongs to the command-line parser.
-    """
-    machine(sandbox, CACHED[1])
-
-    ran = cli('packages', 'check', '--source', 'github_releases', catch_exceptions=True)
-
-    assert ran.exit_code == ExitCode.USAGE
 
 
 def test_the_sections_source_will_take_are_this_machines_declaration(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:

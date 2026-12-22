@@ -35,7 +35,8 @@ class RegisteredResource:
     """Whom `--refresh` asks what is newest, as its help names them. None where no answer depends on it.
 
     `plan` and `check` take the flag. An `apply` that reaches the network always asks, so
-    it offers no choice.
+    it offers no choice. The whole-machine verbs name every source in
+    `commands.EVERY_SOURCE`, so a source new to these rows is added there too.
     """
 
     selectors: tuple[str, ...]
@@ -55,7 +56,9 @@ class RegisteredResource:
     `identity`, `auth` and `credentials` have nothing. An identity is personal to one
     machine, so the repo holds no value for it. A login is a browser flow, a password or
     a device code, so an `apply` attempting one would prompt on every headless box. A
-    credential helper that will not start is a fault in the machine underneath git.
+    credential helper that will not start is a fault in the machine underneath git. An
+    `apply` that did nothing would report success, which reads as a repair that happened.
+    So the verb is absent, and typing it is a usage error.
     """
 
 
