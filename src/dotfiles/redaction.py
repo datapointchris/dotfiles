@@ -92,6 +92,15 @@ SECRET_SHAPES = (
         keep_before=(1, 2, 3),
     ),
     SecretShape(
+        'lowercase-credential-named-value',
+        r'((?:\\(?:[nrt]|u[0-9a-fA-F]{4})|^|--|[^A-Za-z0-9_./-])(?:[a-z0-9_]*_)?(?:password|passwd|token|secret|api_key)'
+        r"""(?:=|:[ \t]+|\\*["'][ \t]*:[ \t]*)\\*")[^\s"'\\$<{\[`:()+][^\s"'\\`:]{7,}(\\*")|"""
+        r'((?:\\(?:[nrt]|u[0-9a-fA-F]{4})|^|--|[^A-Za-z0-9_./-])(?:[a-z0-9_]*_)?(?:password|passwd|token|secret|api_key)'
+        r"""(?:=|:[ \t]+|\\*["'][ \t]*:[ \t]*)\\*')[^\s"'\\$<{\[`:()+][^\s"'\\`:]{7,}(\\*')""",
+        keep_before=(1, 3),
+        keep_after=(2, 4),
+    ),
+    SecretShape(
         'url-signature',
         r'((?:[?&#]|\\+u0026)(?:sig|Signature|X-Amz-Signature|X-Goog-Signature)=)[A-Za-z0-9%+/=_.-]+',
         keep_before=(1,),
