@@ -66,6 +66,9 @@ class FakeUpstreams:
     flaky: dict[str, int] = dc.field(default_factory=dict)
     """URL to the number of times it refuses before it starts answering."""
 
+    gone: set[str] = dc.field(default_factory=set)
+    """URLs that answer 410, as the Go module proxy does for a path it no longer serves."""
+
     private: set[str] = dc.field(default_factory=set)
     """Repos whose API answers only a credential, and whose browser URLs answer nobody."""
 
@@ -143,6 +146,8 @@ class FakeUpstreams:
             return refusal(502, 'Bad Gateway')
         if self.rate_limit_spent and request.url.host == API:
             return refusal(403, 'API rate limit exceeded', {'x-ratelimit-remaining': '0'})
+        if url in self.gone:
+            return refusal(410, 'Gone')
         if url in self.plain:
             return conditional(request, self.plain[url])
         if request.url.host == API:

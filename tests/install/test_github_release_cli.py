@@ -74,6 +74,8 @@ def released(upstreams: FakeUpstreams, tmp_path: Path, monkeypatch: pytest.Monke
     upstreams.serve(f'https://api.github.com/repos/{REPO}/releases/tags/captive-portal', b'<html>Sign in</html>')
     upstreams.flaky[f'https://api.github.com/repos/{REPO}/releases/tags/no-route'] = 1
     upstreams.serve(HASHICORP, f'{DIGEST}  {ASSET}\n'.encode())
+    upstreams.flaky[f'{HASHICORP}.no-route'] = 1
+    upstreams.serve(f'{HASHICORP}.not-text', b'\xff')
 
     monkeypatch.chdir(tmp_path)
     Path(ASSET).write_bytes(PAYLOAD)
@@ -109,6 +111,8 @@ def released(upstreams: FakeUpstreams, tmp_path: Path, monkeypatch: pytest.Monke
         (['--checksum-url', HASHICORP], Verification.VERIFIED, True),
         # The declaration named a file, so its absence is a broken declaration.
         (['--checksum-url', f'{HASHICORP}.gone'], Verification.FAILED, True),
+        (['--checksum-url', f'{HASHICORP}.no-route'], Verification.FAILED, True),
+        (['--checksum-url', f'{HASHICORP}.not-text'], Verification.FAILED, True),
     ],
     ids=lambda value: ' '.join(value).rpartition('/')[2] if isinstance(value, list) else '',
 )
