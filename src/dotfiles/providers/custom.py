@@ -119,14 +119,9 @@ def hosts(entry: catalog.CustomInstaller, target: Target) -> routing.ItemHosts:
 def missing_parts(entry: catalog.CustomInstaller) -> tuple[str, ...]:
     """What this tool installs besides its own binary, and is not there. A read.
 
-    The custom-installer twin of `ghrelease.missing_companions`, and it exists for
-    the same reason: `bats` is on PATH and current while `~/.local/lib/bats-assert`
-    is gone, which surfaces as a failing `load` line in a suite rather than in any
-    verdict.
-
-    Empty for all but bats — the rest install one binary and nothing else, or
-    a tree its own build lays out — so this is a lookup and not a protocol for
-    each of them to implement.
+    `bats` can be on PATH and current while `~/.local/lib/bats-assert` is gone, which
+    otherwise surfaces as a failing `load` line in a suite. Every other tool here
+    installs its binary alone, or a tree that its own build lays out.
     """
     if entry.name != 'bats':
         return ()
@@ -179,15 +174,11 @@ class Source:
 def sources(entry: catalog.CustomInstaller, target: Target) -> tuple[Source, ...]:
     """Every URL installing this tool depends on, for a connectivity probe.
 
-    Code rather than a `source_type` the probe switches on, for the reason asset
-    naming is code: the shell's switch could express "a github_clone needs
-    github.com" but not that `theme` also fetches its install script from
-    `raw.githubusercontent.com`, nor that `bats` needs three repos, nor that
-    `awscli` names a different zip per architecture. Each of those was either
-    unprobed or approximated.
+    One tool can need several. `theme` also fetches its install script from
+    `raw.githubusercontent.com`, and `awscli` names a different zip per architecture.
 
     Empty when this platform installs the tool from somewhere else or not at all,
-    which is not a failure — probing then reports a block that does not exist.
+    because a probe there would report a block that does not exist.
     """
     return SOURCES.get(entry.name, no_sources)(entry, target)
 

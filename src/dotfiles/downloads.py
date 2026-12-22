@@ -19,14 +19,8 @@ log = logging.get_logger('downloads')
 def fetch(url: str, destination: Path, *, repo: str = '', tag: str = '', asset_name: str = '') -> github_release.Fetched:
     """Download one file. The release-asset arguments are how a private repo works.
 
-    Delegated rather than reimplemented: `github_release` already carries the
-    asset-id fallback. One implementation, reachable from both this and the bundler.
-
-    **Returns why it failed, and is still usable as a boolean.** Every caller here
-    writes `if downloads.fetch(...)` or `if not downloads.fetch(...)`, and `Fetched` is
-    truthy exactly when the download happened — so the reason is additive rather
-    than a migration. A caller that wants it reads `.reason`; one that does not is
-    unchanged.
+    `Fetched` is truthy exactly when the download happened, and its `.reason` says why
+    one failed.
     """
     began = time.perf_counter()
     answered = github_release.download_asset(url, destination, repo, tag, asset_name)
@@ -37,11 +31,7 @@ def fetch(url: str, destination: Path, *, repo: str = '', tag: str = '', asset_n
         repo=repo,
         tag=tag,
         ok=answered.ok,
-        # Beside the byte count for the same reason it is: this is the stream read
-        # after a failed install, and a TLS-intercepting proxy is the one cause that
-        # is invisible in every other field. It went unrecorded anywhere at all
-        # until now, which is how a curl certificate rejection reached a person as
-        # `could not download <url>`.
+        # A TLS-intercepting proxy is invisible in every other field.
         reason=answered.reason,
         seconds=round(time.perf_counter() - began, 3),
         # The literal answer to "what did it actually download", which a machine

@@ -163,24 +163,11 @@ class ResourceResult:
     def as_dict(self) -> dict[str, object]:
         """The counts, and the rows behind every one of them.
 
-        **The counts alone were the same defect one level down.** They say how
-        many, and every question anyone actually has is *which* — so a caller
-        wanting the row it narrowed to had nothing to name it by and asserted on
-        the total instead. That works until a second row moves, and then the
-        failure reads `assert 3 == 2` and names neither. Every fact on screen is
-        reachable through some machine door: `render_result` prints all four of
-        these lists, so all four are reachable here.
+        **All four lists, whatever `-v` says.** `-v` is how much the screen shows, and
+        `--json` is not a rendering.
 
-        **All four unconditionally, because `--json` is not a rendering.** The
-        screen shows `findings` always, and `others` and `examined` below a size
-        threshold or under `-v`; `-v` is how loud a run is, and a document that
-        varied with it would make the flag decide what a machine was told rather
-        than what a person was shown.
-
-        Reached only through `status.document`, which a caller asks for and keeps.
-        The rows are what makes that document worth handing to another machine and
-        what makes it 45 times the size of the counts, so the artifact written
-        unasked by every scheduled check takes `as_counts` instead.
+        The rows make this document many times the size of the counts, so the file that
+        every scheduled check writes takes `as_counts` instead.
         """
         return {
             **self.as_counts(),

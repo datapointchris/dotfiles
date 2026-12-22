@@ -200,28 +200,12 @@ def document(
 def state(results: Sequence[ResourceResult], machine: str, when: dt.datetime) -> dict[str, object]:
     """What `status.json` holds: every resource's verdict, its counts, and the time.
 
-    `as_counts` in place of `as_dict` is the whole difference from `document`.
-    Both cross machines and both are versioned; what they are not is one artifact,
-    and writing the document here made every scheduled check write 127 KB to answer
-    a question — is this machine converged — that 2.8 KB answers.
+    `as_counts` where `document` takes `as_dict`, because every scheduled check writes
+    this file. A caller wanting the items runs `dotfiles check --json`.
 
-    A caller wanting the items asks for them: `dotfiles check --json > wherever`
-    is the composed-on-request half, and it is the same walk through a door that
-    knows somebody is holding the result. Every fact on screen has to be reachable
-    through some machine door, and that door satisfies it without asking anything
-    of this file.
-
-    `verb` is here and constant, because only `check` writes this file — kept so
-    the file says what produced it rather than leaving a reader to infer it from
-    the filename.
-
-    **`host` is the key the filename was already split on, said again inside.**
-    `machine` is the manifest and two boxes legitimately share one, so it cannot
-    tell one twin's file from the other's — and both of them write it. A reader
-    folding the directory has to match on the thing that made the writes unique, and a
-    discriminator reaching only the name gives it nothing to match. Plainly rather
-    than as `publishing.discriminator`'s hash: this file stays on the box that
-    wrote it, which already knows its own hostname.
+    **`host` is the key the filename is split on.** Two boxes can share one `machine`,
+    so a reader merging the directory matches on `host`. It is plain rather than
+    `publishing.discriminator`'s hash, because this file stays on the box that wrote it.
     """
     return {
         'version': STATE_VERSION,

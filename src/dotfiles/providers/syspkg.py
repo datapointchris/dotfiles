@@ -136,13 +136,6 @@ already an App at ...", every run, forever: the evidence check reads `brew list
 takes ownership of an artifact *identical* to the one being installed and still
 refuses anything else, so it converges the machine without being able to
 overwrite a version nobody asked to replace.
-
-The last three are here rather than in three modules of their own because they
-differ from the first four in nothing this file knows about: same batching, same
-per-package fallback, same absence of a refresh. A cask is a formula installed
-from a different tap of the same manager, `mas install` takes numeric ids where
-the others take names, and flatpak names a remote before its ids. That is the
-whole of the difference, and each of those is one tuple.
 """
 
 REFRESH: dict[str, tuple[str, ...]] = {
@@ -226,13 +219,8 @@ def answers(binary: str) -> bool:
     """Whether a package manager is here and will run.
 
     **The cache is keyed on the resolved path, never on the name.** PATH changes
-    within a process — `toolchain.put_on_path` extends it as each runtime lands,
-    and a test hands the resource its own — so a bare name lets one test's fake
-    `pacman` answer for the next test's.
-
-    A probe rather than `which` alone, because the question is whether the manager
-    *runs*: a `dpkg-query` present but broken and one absent are the same answer
-    here and different answers to `which`.
+    within a process, as `toolchain.put_on_path` extends it and as each test sets its
+    own. A bare name would let one test's fake `pacman` answer for the next test's.
     """
     found = shutil.which(binary)
     return bool(found) and probe(found)

@@ -107,7 +107,7 @@ class Stage(enum.IntEnum):
     keeps a not-yet-installed CLI from being reported unauthenticated —
     `reconcile.apply_machine` materializes the whole of `engine.assess` before it
     performs anything, so every probe has already run whatever this number says.
-    `auth._uninstalled` is what answers that, with `UNKNOWN` for a tool that is not
+    `auth.uninstalled` is what answers that, with `UNKNOWN` for a tool that is not
     on PATH.
     """
 

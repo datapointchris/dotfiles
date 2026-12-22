@@ -306,7 +306,7 @@ class NothingSelected(refusal.Refusal):
 
     An `--owner` no entry this machine declares answers to, or a `--skip` set
     covering every resource. A usage error rather than a verdict, for the reason
-    `engine._valid` makes a misspelt `--skip` one: a run that accepts a scope it
+    `engine.valid` makes a misspelt `--skip` one: a run that accepts a scope it
     cannot honor reports success for work it never looked at.
     """
 
@@ -492,7 +492,7 @@ def fold_walk(events: Iterable[Event], lens: Lens) -> Iterator[ResourceResult]:
     measuring: list[Event] = []
     for event in events:
         measuring.append(event)
-        # A resource ends on one or the other — `engine._measure` yields a Summary
+        # A resource ends on one or the other — `engine.measure` yields a Summary
         # when it answered and a Refusal when it could not, and never both.
         if isinstance(event.payload, Summary | Refusal):
             yield fold(measuring, lens)[0]
@@ -647,9 +647,9 @@ def worst(results: Sequence[ResourceResult]) -> ResourceVerdict:
 def exit_code(results: list[ResourceResult]) -> ExitCode:
     """One number from many verdicts.
 
-    Both read-only verbs use it, and after the split each reaches only part of its
-    range: `plan` answers 0 or 1, and 3 when something refused to be measured;
-    `check` answers 0 or 3 and never 1, because drift is not its subject.
+    Both read-only verbs use it, and each reaches only part of its range. `plan`
+    answers 0 or 1, and 3 when something refused to be measured. `check` answers 0
+    or 3 and never 1, because drift is not its subject.
     """
     return {
         ResourceVerdict.CONVERGED: ExitCode.CONVERGED,

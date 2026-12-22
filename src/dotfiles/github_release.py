@@ -101,13 +101,11 @@ class Unreadable(Exception):
     def because(cls, said: str, problem: Exception) -> Unreadable:
         """The refusal for one failed read, with its cause named and classified.
 
-        Classified here rather than at each raise site, which is what keeps the
-        three readers of this API answering alike: an HTTP status means the
-        service answered, and anything else means the transport did not deliver.
+        An HTTP status or a body that is not JSON means the service answered. Anything
+        else means the transport did not deliver.
 
-        The cause is carried into the sentence because the remedies behind it
-        differ — `403 Forbidden` and `no route to host` want opposite actions,
-        and without this the only place either string survives is `__cause__`.
+        The sentence carries the cause, because `403 Forbidden` and `no route to host`
+        want opposite actions.
         """
         return cls(f'{said} ({problem})', reached=isinstance(problem, httpx2.HTTPStatusError | json.JSONDecodeError))
 
@@ -255,23 +253,12 @@ def sha256_of(path: Path) -> str:
 def github_token() -> str | None:
     """Private repos need one for both the API and the download; public ones do not.
 
-    **Memoized because `headers` asks on every request.** A refresh makes one
-    request per declared release, so this ran `gh auth token` once per repo — a
-    subprocess at roughly 35ms, spawned dozens of times in a run, to answer a
-    question whose answer cannot change while that run is going.
+    Memoized because `headers` asks on every request, and `gh auth token` is a
+    subprocess. `tests/conftest.py` clears the memo between tests.
 
-    Cached for the life of the process, which is the life of one invocation.
-    Nothing rewrites `$GITHUB_TOKEN` after start and `gh` does not rotate a token
-    out from under a command. A test that changes either between cases is the one
-    caller that needs the old behavior, and `tests/conftest.py` clears this
-    between every test rather than each test remembering to.
-
-    **The memo alone does not make it once per run, and the caller that matters is
-    concurrent.** `functools.cache` releases its lock across the call it is filling,
-    so every thread arriving before the first returns misses and spawns its own.
-    Measured with 73 tasks through 16 workers and a 20ms call: 16 subprocesses.
-    `releases.refresh` primes this before it opens its pool, which is what collapses
-    it to one.
+    **A caller with a thread pool primes this before it opens the pool**, as
+    `releases.refresh` does. `functools.cache` releases its lock across the call it
+    is filling, so every thread arriving before the first returns spawns its own.
     """
     token = os.environ.get('GITHUB_TOKEN')
     if token:
@@ -306,20 +293,12 @@ def authorized_host(url: str) -> bool:
 def request(url: str, accept: str | None = None) -> bytes:
     """Fetch one URL, sending a credential only where one belongs.
 
-    Sending it on every request this module makes, whatever the host, hands a
-    GitHub PAT to `s3.amazonaws.com`, `releases.hashicorp.com`,
-    `awscli.amazonaws.com` and `pypi.org` — and S3 rejects the download outright
-    because of it.
+    `headers` sends it to `GITHUB_HOSTS` alone, because S3 refuses a download that
+    carries one. A GitHub asset redirects to a CDN, and httpx2 drops `Authorization`
+    on a redirect to another origin.
 
-    **Redirects are the other half, and httpx2 already handles it**: it pops
-    `Authorization` whenever the redirect target is not the same origin, which is
-    the behavior a GitHub asset download needs by design — that URL redirects to a
-    CDN, and a client that carried the header through would leak the credential on
-    the request path that runs most often.
-
-    Both of httpx2's sharp edges are stated here rather than inherited: redirects
-    are *not* followed by default, and the default timeout is 5s — which a 200MB
-    neovim tarball would meet as a failure.
+    httpx2 follows no redirect by default, and its default timeout of 5s would fail
+    a 200MB tarball.
     """
     response = httpx2.get(url, headers=headers(url, accept=accept), follow_redirects=True, timeout=REQUEST_TIMEOUT_SECONDS)
     response.raise_for_status()
@@ -459,27 +438,20 @@ def published_digest(published: dict[str, Asset], asset_name: str) -> str:
 def latest_version(repo: str, tag_prefix: str = '', ceiling: str = '') -> str | None:
     """The newest release tag, or the newest one under `tag_prefix`, at or below `ceiling`.
 
-    A prefix is not a nicety: several of the declared releases are CLIs living in a
-    monorepo that also releases an API and a web app, so `releases/latest` there
-    answers with whichever component shipped most recently. Asking it for `life`
-    would report the CLI outdated every time the API released, and current every
-    time the API released after it.
+    A prefix is for a CLI in a monorepo that also releases other components, where
+    `releases/latest` answers with whichever component shipped last.
 
     A draft is not a release anyone can install, so drafts are skipped.
 
-    The matches are ranked rather than taken in the order GitHub sends them.
-    That order is neither `created_at` nor `published_at` descending — measured
-    2026-08-14, meso answered with `cli/v0.9.1` ahead of `cli/v0.10.0`, which was
-    newer by both timestamps, because GitHub ranks the tags as strings. Taking
-    the first match therefore froze a tool at 0.9.x the moment it shipped 0.10.0,
-    and reported the machine converged while doing it.
+    The matches are ranked, because a listing is not reliably newest first. Measured
+    2026-08-14, one held `cli/v0.9.1` ahead of `cli/v0.10.0`, which was newer by both
+    `created_at` and `published_at`. Taking the first match there would hold a tool
+    at 0.9.x and report the machine converged.
 
     **None is a repo that published nothing; an API that could not be read
-    raises `Unreadable`.** Every caller is a write path and each acts on the
-    second: `uvtool.requirement` pins a git tool to the tag and installs from the
-    bare repo without one, which is the unpinned state that module's docstring
-    records syncer sitting eight releases behind in. The currency read path asks
-    `newest_version`, which keeps the two apart in its own `Newest`.
+    raises `Unreadable`.** Every caller is a write path, and `uvtool.requirement`
+    installs from the bare repo, unpinned, where the tag is None. The currency read
+    path asks `newest_version`, which keeps the two apart in its own `Newest`.
 
     **A 404 is None on the unprefixed endpoint and `Unreadable` on the other**,
     for the reason `NOT_FOUND` states. `version_url` routes a prefix or a ceiling

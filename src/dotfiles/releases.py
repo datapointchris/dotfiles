@@ -13,13 +13,10 @@ measurement.
 The stale-read consequence is why `--cached` is a flag rather than the default: a
 release published since the last refresh reads as current under it. What the cache
 must never do is let an *unmeasured* tool read as current — a missing or expired
-entry answers `UNKNOWN`, never `ok`. That is the same rule `Verdict.UNKNOWN` exists for, and the state the
-bash it replaces got wrong: an empty version string there falls through into "will
-reinstall", which is a guess wearing a measurement's clothes.
+entry answers `UNKNOWN`, never `ok`.
 
-Cache rather than state — deleting the file costs a recompute
-and nothing else — which is why it lives under `$XDG_CACHE_HOME` while the run
-records live under `$XDG_STATE_HOME`.
+It lives under `$XDG_CACHE_HOME`, because deleting it costs a recompute and nothing
+else.
 """
 
 from __future__ import annotations

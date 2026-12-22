@@ -180,12 +180,9 @@ def status_cache() -> Path:
 def staging_dir() -> Path:
     """One directory per unpacked bundle, named after the archive it came from.
 
-    A directory *of* bundles, so a sparse one lands on top of a full one without
-    merging: `providers.locate` reads across them newest-first, and an entry the
-    sparse bundle omits falls through to the older full bundle carrying it.
+    `providers.locate` reads across them newest-first, so an entry that a sparse bundle
+    omits comes from the full bundle beneath it.
 
-    **Cache rather than state, whatever the recovery cost.** `state_home` holds what
-    only this box can answer about its own past, and a bundle can be fetched or
-    built again.
+    Cache rather than state, because a bundle can be fetched or built again.
     """
     return Path(os.environ.get('DOTFILES_BUNDLE') or cache_home() / 'staged')

@@ -139,12 +139,7 @@ OfflineMeasureOption = resources.OfflineMeasureOption
 JsonOption = typer.Option(False, '--json', help='Emit machine-readable output on stdout')
 OwnerOption = typer.Option(None, '--owner', help='Only entries traceable to this GitHub owner')
 EntryOption = resources.EntryOption
-"""Shared with the resource leaves rather than declared twice.
-
-The help text has to read identically wherever it appears — `commands/__init__.py`
-says so for the verbosity pair — and this one carries a completion callback as
-well, so a second declaration is a second thing to keep in step. `--owner` above
-is the older duplicate and is left alone; copying it would be copying the defect."""
+"""Shared with the resource leaves, so its help text and its completion callback are the same everywhere."""
 
 VerboseOption = commands.VerboseOption
 QuietOption = commands.QuietOption
@@ -154,15 +149,11 @@ ProfileOption = commands.ProfileOption
 def skipped_addresses(addresses: list[str] | None) -> frozenset[str]:
     """Every address to leave alone, validated against the grammar.
 
-    `--skip plugins/tpm` leaves exactly TPM alone, and `--skip plugins` the whole
-    resource.
-
     A misspelt address is a usage error. A run that accepted one would install the
     sudo-gated stage the caller was trying to avoid, and report success.
 
-    **Called before the Session is resolved**, and every caller has to keep it
-    there. Ordered after `Session.resolve`, a typo reports as "MACHINE is unset"
-    and exits 1 on any machine that has not been named, which every CI runner is.
+    **Called before the Session is resolved.** After it, a typo on a box with no
+    profile, such as a CI runner, would report the missing profile instead.
     """
     try:
         return frozenset(engine.validate(addresses or ()))

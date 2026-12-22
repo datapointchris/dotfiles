@@ -39,14 +39,8 @@ from dotfiles.processes import run
 def entry_point(home: Path | None = None) -> Path:
     """Where git reads a global config from, under XDG, and where it writes one.
 
-    Only while `~/.gitconfig` is absent. That is the whole of why the file below
-    matters: git prefers the home-directory spelling for reads *and* writes, so
-    one sitting there silently outranks this entire chain.
-
-    Takes a home rather than reading one, so a caller holding a `Session` passes
-    the home that session is about. `deploy.py` reaches these paths as module
-    constants and has to be monkeypatched to be tested at all, which is the seam
-    this avoids inheriting.
+    Only while `~/.gitconfig` is absent, because git prefers that spelling for reads
+    *and* writes. A caller holding a `Session` passes that session's home.
     """
     return (home or Path.home()) / '.config' / 'git' / 'config'
 
@@ -58,14 +52,8 @@ def home_config(home: Path | None = None) -> Path:
 def masking(home: Path | None = None) -> Path | None:
     """The `~/.gitconfig` outranking the chain above, or None where none sits there.
 
-    `is_symlink` as well as `exists`, because `exists` follows a link and a
-    dangling one reads as absent — while git still picks it as the file to write an
-    identity into, which is the whole failure.
-
-    One predicate rather than the test written at each surface that needs it.
-    `check` reported a dangling link and `show` drew a tree with the deciding file
-    missing from it, on the same machine in the same minute — and `show` is the
-    command a person runs *because* `check` named the file.
+    `is_symlink` as well as `exists`, because a dangling link reads as absent to
+    `exists`, while git still picks it as the file to write an identity into.
     """
     path = home_config(home)
     return path if path.exists() or path.is_symlink() else None
@@ -154,19 +142,13 @@ class Include:
     def undecided(self) -> bool:
         """Whether `taken` is silence rather than an answer.
 
-        A `hasconfig:remote.*.url` condition asks about a repository's remotes,
-        and a `--global` read is precisely the one that does not open a
-        repository's config — so git never evaluates it and the target
-        contributes nothing whatever the answer would have been. Measured on git
-        2.55, where the sibling `gitdir:` spelling *was* evaluated by the same
-        command: the working directory alone decides that one.
+        A `--global` read opens no repository's config, so git never evaluates a
+        `hasconfig:remote.*.url` condition and its target contributes nothing.
+        Measured on git 2.55, where the same command did evaluate the sibling
+        `gitdir:` spelling.
 
-        Reported rather than resolved. Making the layering repo-aware would pull
-        the local and system files into a reading that exists to describe the
-        machine. Drawing it as `condition did not hold` was the actual fault, and
-        on the nonfleet box that is the include deciding the identity — so the
-        chain said the personal identity was unused on every run where it was the
-        one in effect.
+        Drawn as `condition did not hold`, such an include would read as unused in
+        the repositories where it decides the identity.
         """
         return self.condition.startswith('hasconfig:') and not self.taken
 
@@ -307,15 +289,8 @@ def read(scope: str = '--global') -> Layering:
 def document(layering: Layering, masked_by: Path | None) -> dict:
     """The layering as a caller parses it, matching what `render` draws.
 
-    Built from the same three properties the tree is, so the two cannot come to
-    different conclusions about which file won or whether an include fired. What
-    a reader wants from this is exactly what makes the chain hard to follow by
-    hand: which files are involved, which pulled in which, and where two of them
-    disagree.
-
     `masked_by` is passed rather than measured here, because whose home is being
-    reported on belongs to the caller — `resources/identity.py` asks about the
-    session's home and this module has no session.
+    reported on belongs to the caller.
     """
     return {
         'files': [str(path) for path in layering.files],

@@ -214,14 +214,11 @@ class Change:
     def declined(self) -> bool:
         """Whether this differs, can be measured, and `apply` still will not touch it.
 
-        A machine-local value nobody set, a file only safekeep restores, a tool
-        whose credentials are absent. `apply` is not failing when it leaves one
-        alone, so it must not exit non-zero or call the item planned.
+        A machine-local value nobody set is one. `apply` is not failing when it leaves
+        it alone, so it must not exit non-zero or call the item planned.
 
-        **The complement of the other two, never a test for `BY_HAND`.** Written as
-        a `BY_HAND` test it excludes `Repair.NONE` items that still differ — a
-        declared group nothing creates, an undeclared flag — and leaves no third
-        category for a repair that is neither automatic nor by hand.
+        **The complement of the other two, never a test for `BY_HAND`**, which would
+        miss a `Repair.NONE` item that still differs, such as an undeclared flag.
         """
         return self.drifted and not self.unmeasured and not self.actionable
 
@@ -384,16 +381,8 @@ class Examined:
     def as_dict(self) -> dict[str, str]:
         """This row's own three fields, and deliberately not a `Change`'s.
 
-        The screen dresses one of these as a matched change so a section reads as
-        a single list, and the document does not: `repair`, `advice`, `observed`
-        and `privileged` are answers a `diff` gave about work, and nobody decided
-        any of them here. Filling them in to share a shape would put a second
-        classification beside the one `sift` made, which is the disagreement
-        `Change.declined` exists to have ruled out.
-
-        `group` has no counterpart on a `Change` and rides here alone, which is the
-        other half of the same argument: a resource splits what it merely holds
-        into kinds and never splits what differs.
+        `repair`, `advice`, `observed` and `privileged` are answers a `diff` gives about
+        work, and nothing decides any of them for a row that is merely held.
         """
         return {'item': self.item, 'detail': self.detail, 'group': self.group}
 

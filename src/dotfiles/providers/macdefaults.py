@@ -41,8 +41,7 @@ from dotfiles.resources import Verdict
 
 SYSTEM_SETTINGS_APPS = ('System Settings', 'System Preferences')
 """Quit before writing. Either one holds its own copy of a domain in memory and
-writes it back on quit, which silently reverts whatever was written underneath
-it. The old script did this first and for the same reason."""
+writes it back on quit, which silently undoes whatever was written underneath it."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -152,11 +151,8 @@ QUIT = False
 def quit_settings_once() -> None:
     """Before the first write of the process, and never again.
 
-    A module flag rather than a step the caller has to remember, because the
-    consequence of forgetting is invisible: System Settings holds its own copy of
-    a domain and writes it back on quit, so a preference set underneath it is
-    reverted with nothing to say it happened. Two osascript calls per run is
-    cheap; two per entry would be 73.
+    That is two osascript calls per run rather than two per entry.
+    `SYSTEM_SETTINGS_APPS` says why either app has to quit.
     """
     global QUIT
     if QUIT:

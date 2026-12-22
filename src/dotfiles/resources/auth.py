@@ -240,21 +240,13 @@ def config_home(session: Session) -> Path:
 def holds_something(path: Path) -> bool:
     """Whether a file exists and holds more than whitespace.
 
-    Emptiness matters: `bbkt config init` writes the token file before anything
-    puts a token in it, and `aws configure` leaves a credentials file behind when
-    the profile it wrote is later removed. Both read as logged in on existence
-    alone.
+    `bbkt config init` writes its token file before anything puts a token in it, and
+    `aws configure` leaves a credentials file behind when its profile is removed.
+    Both would read as logged in on existence alone.
 
-    Stripped rather than sized, which is `bbkt`'s own rule for the same file — it
-    trims what it reads and refuses an empty result — so a file holding a bare
-    newline reads the same way here as it does to the tool that owns it.
-
-    Bytes rather than text. Decoding raises `UnicodeDecodeError`, which is a
-    `ValueError` and so travels straight through the `OSError` guard in `asked`,
-    out of `observe` and into `auth could not be examined` — one stray byte in
-    `~/.aws/credentials` costing every other tool its measurement. Three of the
-    probes reach this call, and none of them interprets what it finds: the
-    question is whether the file holds more than whitespace, which bytes answer.
+    Bytes rather than text, because decoding raises `UnicodeDecodeError`. That is a
+    `ValueError`, which passes the `OSError` guard in `asked`, so one stray byte in
+    `~/.aws/credentials` would cost every other tool its measurement.
     """
     return path.is_file() and bool(path.read_bytes().strip())
 
@@ -335,13 +327,10 @@ def atuin_syncs(session: Session) -> bool:
 def atuin_session(session: Session) -> bool:
     """Whether atuin holds a sync token, asked of both places it has kept one.
 
-    atuin 18 moved the token out of `~/.local/share/atuin/session` and into a
-    `session` row in `meta.db`, leaving a `files_migrated` row beside it to mark
-    the move. Measured 2026-08-15, straight after a `register` and a `sync` that
-    both succeeded: the file is absent and the row is there. Reading the file
-    alone reports a working login as missing forever, and the machine would be
-    told to run the login it had just run — which is the upstream move this
-    probe's own docstring predicted and the reason it says so.
+    atuin 18 keeps the token in a `session` row of `meta.db` rather than in
+    `~/.local/share/atuin/session`. Measured 2026-08-15, straight after a `register`
+    and a `sync` that both succeeded: the file is absent and the row is there.
+    Reading the file alone would report a working login as missing.
 
     Read-only through a URI, so the probe can neither create the database it is
     asking about nor take a write lock on one atuin is mid-sync in. Any sqlite

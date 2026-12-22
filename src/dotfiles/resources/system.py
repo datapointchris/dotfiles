@@ -119,11 +119,8 @@ class Observed:
     packages: frozenset[str] = frozenset()
     """Which of the observed rows are declared packages, by address.
 
-    Held apart from `self.evidence`, which also carries one row per package
-    manager — those are what upgrades a manager, not something `packages.yml`
-    declares, and folding them in made a 96-package machine report 99. Addresses
-    rather than the count that was here, so `summary` can ask each row how it
-    turned out instead of being handed a number with nothing behind it.
+    Held apart from `self.evidence`, which also carries one row per package manager.
+    `packages.yml` declares none of those, so `summary` must not count them.
     """
 
     undeclared: dict[str, Stray] = dc.field(default_factory=dict)

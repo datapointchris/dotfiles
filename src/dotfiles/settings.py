@@ -250,19 +250,13 @@ def resolve_all(names: Iterable[str], config: Config) -> Resolved:
 def answer(declared: str, on_file: Mapping[str, str], resolved: Resolved) -> str:
     """What this machine supplies for one register name, or '' where it supplies nothing.
 
-    A name in `SHARED_PATHS` asks its own rungs first. Its line in `~/.env` is the
-    copy `env apply` exports from them, in a shell's spelling: `~/x` becomes
-    `$HOME/x`. A template is read by a program rather than a shell, so it takes
-    the rung's own `~/x`, and the same path `repos-registry` prints.
+    A name in `SHARED_PATHS` asks its own rungs first, because its line in `~/.env` is
+    a copy in a shell's spelling, `$HOME/x`. A program reads a rendered template, so
+    it needs the rung's own `~/x`.
 
-    Any other name asks `~/.env` alone. The other rung such a name has is an
-    ambient variable, which belongs to the shell this run started in rather than to
-    the machine. Accepting it reports a box converged while its `~/.env` says
-    nothing, and the next process finds nothing either.
-
-    The env check and the template renderer both call this. With two copies, a
-    value answered in `~/.config/dotfiles/config.toml` could satisfy `check` and
-    still leave a template unrendered.
+    Any other name asks `~/.env` alone. An ambient variable belongs to the shell this
+    run started in, so accepting one would report a box converged whose next process
+    finds nothing.
     """
     if declared in SHARED_PATHS and (found := resolved.of(declared)):
         return found.value

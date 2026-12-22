@@ -236,16 +236,13 @@ def systemctl(entry: catalog.SystemdUnit) -> list[str]:
 def manager_answered(reading: Completed) -> bool:
     """Whether the reply came from a manager rather than from a failure to reach one.
 
-    `systemctl --user` talks over the session bus, and with no bus it exits 1 with
-    `Failed to connect to user scope bus` on stderr — indistinguishable by exit
-    code from a unit that is simply disabled. A manager that answered always puts
-    a word on stdout: `enabled`, `disabled`, `static`, `not-found`. A bus failure
-    leaves stdout empty, which is the discriminator.
+    With no session bus, `systemctl --user` exits 1, as it does for a unit that is
+    disabled. A manager that answered always puts a word on stdout, such as
+    `disabled` or `not-found`, and a bus failure leaves stdout empty.
 
-    Measured 2026-08-16: a directory check cannot do this. `/run/user/<uid>/systemd`
-    exists on this box while `env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS
-    systemctl --user is-enabled` still fails — reachability belongs to the calling
-    process's environment, not to a path. Non-interactive SSH is the live case.
+    A directory check cannot do this. Measured 2026-08-16: `/run/user/<uid>/systemd`
+    exists while `env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS systemctl --user
+    is-enabled` still fails. Non-interactive SSH is the live case.
     """
     return bool(reading.stdout.strip())
 
@@ -343,17 +340,10 @@ def apply_unit(entry: catalog.SystemdUnit, escalation: Escalation) -> Result:
     if entry.scope == 'user':
         reloaded = escalation.run([*systemctl(entry), 'daemon-reload'], reason=f'reload the manager before enabling {entry.name}')
         if not reloaded.ok:
-            # A manager that answers `NeedDaemonReload` is a manager that is
-            # reachable and holding an older copy of this file, which is the case
-            # the fatal branch was written for and still the right answer: enabling
-            # against a definition it has not read leaves the service on the old
-            # one. Answering nothing means there is no loaded copy to be stale, and
-            # refusing there wrote nothing at all.
-            #
-            # This also keeps `apply` and `observe` agreeing. `observe_unit` turns
-            # the same `yes` into STALE, so a tolerated failure here would report
-            # `ok=True` about a row the next `check` calls drift — on a machine
-            # whose bus is not coming back, that is every run, forever.
+            # A manager that answers `NeedDaemonReload` holds an older copy of this
+            # file, so enabling would leave the service on that copy, and
+            # `observe_unit` would call the row STALE on the next `check`. A manager
+            # that answers nothing has no loaded copy to be stale.
             if needs_reload(entry):
                 return Result(False, f'systemctl daemon-reload failed: {reloaded.transcript.strip()}', kind=Kind.COMMAND_FAILED)
             unreloaded = UNRELOADED.format(cause=reloaded.transcript.strip())

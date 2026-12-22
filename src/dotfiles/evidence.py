@@ -632,14 +632,9 @@ failure in hand, which is what makes it a command rather than a mention of the f
 def superseded(item: DesiredItem, installed: Inventory) -> Blocker | None:
     """A package this release took over from, still installed under any manager.
 
-    `by_registry` asks `blocker` about the installers the entry itself declares a name
-    under. A release entry declares none — no package manager installing it is what
-    makes it a release — so the question goes to every manager that answered.
-
-    Over `syspkg.REMOVE`'s keys rather than `INSTALLER_QUERIES`', because a manager
-    with no removal command has no sentence to report and indexing it would raise
-    rather than offer a blank one. `mas` is that manager: the App Store ships no
-    uninstall verb.
+    A release entry declares no installer of its own, so the question goes to every
+    manager that answered. `syspkg.REMOVE` leaves out `mas`, which has no uninstall
+    command to report.
     """
     answered = [installer for installer in syspkg.REMOVE if installed.get(INSTALLER_QUERIES[installer]) is not None]
     return blocker(item, installed, answered, under_force=DISPLACE.format(name=item.name))
@@ -677,7 +672,7 @@ def entry_names(entry: catalog.Entry | None) -> dict[str, list[str]]:
     """The names one declaration entry goes by, per installer.
 
     Split out from `declared_names` so a caller holding an `Entry` can ask the same
-    question as one holding a `DesiredItem`. `system._undeclared_packages` is that
+    question as one holding a `DesiredItem`. `system.undeclared_packages` is that
     caller: it compares a manager's inventory against the plan and then against the
     whole catalog, and the catalog side has entries and no items. It derived the
     catalog half from `entry.name` alone, which disagreed with the plan half about

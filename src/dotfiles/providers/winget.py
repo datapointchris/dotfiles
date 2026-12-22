@@ -78,15 +78,7 @@ def version_num(tag: str) -> str:
 
 
 def stage(entry: catalog.WingetPackage, version: str) -> str:
-    """The release asset an offline bundle stages for this package, by name.
-
-    Here rather than in the bundler for the reason `gotool.stage` records: naming
-    the file is the same question this module answers when installing from one.
-
-    Only the name. Which release it comes from, downloading it, verifying it
-    against the checksum its publisher wrote and pulling the `.exe` out of a zip
-    are all the bundler's, because it is the only side with a network.
-    """
+    """The release asset an offline bundle stages for this package, by name."""
     return entry.asset.replace('{version}', version).replace('{version_num}', version_num(version))
 
 
@@ -100,7 +92,7 @@ def client() -> str:
     Both spellings, because `shutil.which` consults `PATHEXT` only where `os.name`
     is `nt` — which an MSYS2 interpreter is not. Under Git Bash's own Python the
     bare name finds nothing, and a machine with winget installed would report
-    having none. `coordinates._package_manager` looks it up the same way and says
+    having none. `coordinates.package_manager` looks it up the same way and says
     the same thing.
     """
     return shutil.which('winget') or shutil.which('winget.exe') or ''
@@ -170,7 +162,7 @@ def from_bundle(entry: catalog.WingetPackage, into: Path) -> Result | None:
 
     None rather than a failed Result, so a caller can tell "the bundle does not
     have this" from "the bundle has it and it would not install" — the same split
-    `gotool._from_bundle` makes, and only the first is a reason to fall through or
+    `gotool.from_bundle` makes, and only the first is a reason to fall through or
     to compose a message about what else was tried.
     """
     cached = bundled(entry)

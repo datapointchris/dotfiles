@@ -182,7 +182,7 @@ class Session:
     """Entry names this run is narrowed to, or empty for every one this machine declares.
 
     `--entry`, or `--package` on the `packages` noun, narrowing the plan as `owner`
-    does, plus the prerequisites `resolve._named` keeps. Empty means unnarrowed,
+    does, plus the prerequisites `resolve.named` keeps. Empty means unnarrowed,
     never a plan with nothing in it.
 
     Measured against the walk's `Selection` before anything runs, so a name outside
@@ -329,11 +329,8 @@ class Session:
 
     @functools.cached_property
     def inventories(self) -> evidence.Inventories:
-        """What the package managers report, shared by everything that asks.
+        """What the package managers report, shared by every provider that asks.
 
-        On the Session because more than one provider wants the same answer and
-        each of them observes for itself: four providers over three managers used
-        to mean four dicts built by whichever resource happened to own them.
         Asked lazily and cached per manager, so this costs nothing on a run that
         names no registry package.
 
@@ -355,10 +352,7 @@ class Session:
     def preconditions(self) -> planning.Preconditions:
         """Which preconditions this machine meets, answered once for the whole run.
 
-        On the Session for the reason `inventories` is: more than one resource
-        wants the same answer and each observes for itself. The `gh` half is the
-        expensive one — `gh auth token` is 30ms against the two stats `have_amd_gpu`
-        costs — and it was already being paid once per resource that asked.
+        More than one resource asks, and one of the answers runs `gh auth token`.
 
         `evidence` is imported here rather than at module scope because it reaches
         the resource vocabulary, which reaches this file.

@@ -150,15 +150,8 @@ EXCLUDED_SEARCH_SEQUENCES = tuple(tuple(Path(pattern).parts) for pattern in EXCL
 def ends_in_an_excluded_run(parts: tuple[str, ...]) -> bool:
     """Whether an excluded run finishes at the last of these components.
 
-    The primitive both exclusion questions are asked through, so there is one
-    definition of what an entry matches. Two predicates over
-    `EXCLUDED_SEARCH_SEQUENCES` would have to agree forever, with a test on two
-    hardcoded paths as the only thing holding them together.
-
-    Whole components, matched as a contiguous run so a multi-part entry means the
-    nesting it spells. Components, not substrings: `.config/environment.d` contains
-    `env` and `.local/share/buildkit` contains `build`, and both are real
-    deployment targets.
+    Whole components, never substrings: `.config/environment.d` contains `env` and
+    `.local/share/buildkit` contains `build`, and both are real deployment targets.
     """
     return any(parts[-len(sequence) :] == sequence for sequence in EXCLUDED_SEARCH_SEQUENCES if len(sequence) <= len(parts))
 
@@ -166,13 +159,9 @@ def ends_in_an_excluded_run(parts: tuple[str, ...]) -> bool:
 def is_excluded_search_dir(path: Path) -> bool:
     """Whether an excluded run appears anywhere in this path.
 
-    Every prefix asked of `ends_in_an_excluded_run`, which is the same thing as
-    testing every start position and keeps the two answers from drifting apart.
-
-    The walk does not ask this: it asks the primitive directly, about a path whose
-    parent it has already admitted. That is where the cost is — measured over this
-    home directory, the whole-path form was 2.19s of a 3.0s profile at 253 tuple
-    comparisons per call, against 0.1s of syscalls.
+    The walk does not ask this. It asks `ends_in_an_excluded_run` about a path whose
+    parent it has already admitted, because testing every prefix at each step would
+    take most of the walk's time.
     """
     parts = path.parts
     return any(ends_in_an_excluded_run(parts[:end]) for end in range(1, len(parts) + 1))

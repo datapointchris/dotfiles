@@ -92,15 +92,9 @@ class Coordinates:
     def directories(self) -> tuple[str, ...]:
         """The `<axis>/<value>` directories this machine selects, in axis order.
 
-        One per axis, always — a machine is at exactly one point on each. Which
-        of them exist on disk is a separate question, and most do not: an axis
-        earns a directory only when something differs along it.
-
-        Named for what it is rather than for what a tree does with it, because
-        the three trees do different things. `shell/` **layers** them: every one
-        that exists is sourced, additively. `configs/` and `apps/` hold
-        **variants**: one file wins and nothing merges. The same tuple feeds
-        both, so it can be neither word.
+        One per axis, whether or not it exists on disk. `shell/` **layers** them, so
+        every one that exists is sourced. `configs/` and `apps/` hold **variants**, so
+        one file wins and nothing merges.
         """
         return tuple(f'{directory}/{getattr(self, axis)}' for axis, directory in AXIS_DIRS.items())
 
@@ -122,10 +116,9 @@ def incoherent(point: Coordinates) -> tuple[str, ...]:
     keys on `os_family`, so it would otherwise be the one manager no rule ever
     looks at.
 
-    Independent `if`s rather than a chain, which is not a style choice. The aqua
-    rule was the `elif` of the darwin branch, so a second OS family written as
-    another `elif` would have shadowed it and let windows-on-aqua through. That
-    hole widens with every family added, and it shows up in no diff.
+    Independent `if`s rather than a chain, because an `elif` is skipped wherever a
+    branch above it matches, which would let a combination such as windows on aqua
+    through.
     """
     problems = []
     if point.os_family is OSFamily.DARWIN:

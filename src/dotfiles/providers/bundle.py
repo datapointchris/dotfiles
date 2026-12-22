@@ -124,16 +124,11 @@ nobody can act on and buries the rows that matter.
 def bundlable(entry: object) -> typing.TypeGuard[Bundled]:
     """Whether a bundle is ever *built* to hold this kind of declaration entry.
 
-    About the kind and never about one staged tarball, which is why the name is not
-    `carries`: `offline_bundle.coverage` asks both questions three lines apart, and
-    what this bundle actually holds is the `staged.names` test beside it.
+    About the kind, never about one staged tarball. What a staged bundle holds is the
+    `staged.names` test in `offline_bundle.coverage`.
 
-    One owner because two readers ask it of the same machine: `bundle check` counts
-    a `False` as `outside`, and the offline currency row says no bundle can judge
-    it. Split, a tool could be outside one and a permanent fault in the other.
-
-    A `CustomInstaller` answers both ways — staged only where the entry declares
-    `bundle_install_script`, so `awscli` is outside and `claude-code` is inside.
+    A `CustomInstaller` answers both ways, because a bundle stages one only where the
+    entry declares `bundle_install_script`.
     """
     if not isinstance(entry, BUNDLED_KINDS):
         return False
@@ -175,8 +170,8 @@ class Description:
     `machine` is a profile's `machine:`, which two boxes can share, so it cannot answer whether
     a sparse bundle's omissions are true here. This can, and the target is the only
     end that knows its own answer — `offline_bundle.stage` is where the comparison
-    happens. Empty on a full bundle and on one built before this field existed,
-    both of which stage without the question being asked.
+    happens. Empty on a full bundle and on one whose document lacks the field, and
+    both stage without that comparison.
     """
     current: Mapping[str, str] = dc.field(default_factory=dict)
     """Entries the bundler measured on the target and deliberately did not carry,
@@ -413,10 +408,8 @@ def published(name: str, *categories: str) -> str | None:
 def staged(name: str, *categories: str) -> Staged | None:
     """What the bundle holds for one tool, or None where it holds nothing.
 
-    Categories are passed rather than searched blind: `binary` and `cargo` can
-    both name `bat` — a GitHub release entry and a cargo package are different
-    declarations of the same tool on different machines — and a provider asking
-    for its own category is asking about the file it knows how to install.
+    `binary` and `cargo` can both name `bat`, so a provider passes the categories it
+    knows how to install.
 
     Merged newest-first across every staged bundle, so the row that answers is not
     necessarily the one whose bundle holds the file a provider will open. Where

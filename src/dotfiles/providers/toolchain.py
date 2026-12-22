@@ -388,18 +388,11 @@ def go_command() -> str | None:
 def gonosumdb(declaration: catalog.Catalog) -> str:
     """`github.com/<owner>/*` for each owner of a `go_tools` row marked `requires_github_auth`, comma-joined.
 
-    A cold sum.golang.org lookup for a just-published version holds the connection
-    for ~60s and then answers 500, and `go install` retries. A private module is
-    worse: the checksum database fetches it to hash it, fails to authenticate, and
-    answers 404, so `go install <module>@latest` refuses to verify and installs
-    nothing. Each owner of a row that needs a GitHub login to install is therefore
-    left out of the database.
+    sum.golang.org fetches a module to hash it, and answers 404 for a private one, so
+    `go install <module>@latest` would refuse to verify it and install nothing.
 
-    The proxy is deliberately left alone. GOPRIVATE would bypass that too, and it
-    does not need bypassing — `GOPROXY` ends in `,direct`, so resolution already
-    falls through to git, which authenticates through `gh auth git-credential`
-    where the fleet overlay's `overlay.gitconfig` sets it, or through
-    `GITHUB_TOKEN` in an install.
+    GOPRIVATE would bypass the proxy as well, which needs no bypassing. `GOPROXY`
+    ends in `,direct`, so a private module falls through to git and its GitHub login.
     """
     owners = sorted({row.owner for row in declaration.section('go_tools') if row.requires_github_auth and row.owner})
     return ','.join(f'github.com/{owner}/*' for owner in owners)
@@ -552,16 +545,11 @@ def replace_goroot(unpacked: Path, privilege: Escalates) -> Result:
 def go_env_setting(go: str | Path, name: str) -> str | None:
     """What `go env` answers for one variable, asked of a named binary.
 
-    Read back rather than assumed, which is the whole difference between a fact
-    this run measured and one an earlier run is believed to have written. The
-    empty string is a real answer — it means unset — so only a `go` that would
-    not run is None.
+    The empty string is a real answer that means unset, so only a `go` that would not
+    run is None.
 
-    Takes the binary rather than resolving one, for the reason
-    `gotool.installed_modules` takes its directory: a caller measuring a runtime
-    it has already located must be answered about *that* runtime. Resolving here
-    made the toolchains suite shell out to the real `/usr/local/go/bin/go` on
-    whichever machine ran it, past the stub the test had just placed.
+    The caller names the binary it located. Resolving one here could ask another `go`,
+    such as the machine's own in place of a test's stub.
     """
     asked = processes.run([str(go), 'env', name], output=Output.QUIET, timeout=GO_ENV_SECONDS)
     return asked.stdout.strip() if asked.ok else None

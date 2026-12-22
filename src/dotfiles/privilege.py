@@ -154,21 +154,12 @@ class Privilege:
 def already_granted() -> bool:
     """Whether sudo would run right now without asking anyone anything.
 
-    **`sudo -n true`, and never `sudo -v`.** The two look interchangeable and are
-    not: `-v` means *validate*, which authenticates and therefore wants a
-    terminal, so it fails with "sudo: A terminal is required to authenticate" on a
-    box with `NOPASSWD: ALL` where sudo plainly works. Every headless caller is
-    that box — `docker exec` without `-t`, a systemd timer, cron, an SSH command,
-    CI — and because the answer is cached for the run, one wrong probe declined
-    root for *everything* after it.
+    **`sudo -n true`, and never `sudo -v`.** `-v` authenticates, so without a terminal
+    it fails even on a box with `NOPASSWD: ALL`. `docker exec` without `-t`, a systemd
+    timer and CI are all such callers. The answer is cached for the run, so one wrong
+    no would decline root for every step after it.
 
-    One wrong probe therefore refuses the system packages, the Go toolchain, every
-    `go install` behind it at exit 127, and the zdotdir file — all reported as
-    "authorization was declined" while `sudo -n true` exits 0 beside them.
-
-    Asked before `offer` rather than after, deliberately: a caller that must not
-    block still gets root where taking it blocks nobody. A live sudo timestamp
-    answers yes here too, which is the same property and equally welcome.
+    A live sudo timestamp answers yes here too.
     """
     return run(['sudo', '-n', 'true'], output=Output.QUIET).ok
 
@@ -176,13 +167,11 @@ def already_granted() -> bool:
 def passwordless(command: Sequence[str]) -> bool:
     """Whether sudo would run exactly `command` as root for this account, asking nobody.
 
-    Read from `sudo -n -l`, never from the rule files. /etc/sudoers.d is 0750 on
-    Arch, so an unprivileged read cannot even see the file names. Asking sudo
-    also answers for every rule at once: a container template's `NOPASSWD: ALL`
-    grants the command as surely as a drop-in naming it.
+    Read from `sudo -n -l`, never from the rule files, because an unprivileged read of
+    /etc/sudoers.d cannot even see the file names on Arch.
 
-    sudo lists without a password once any of the account's rules is NOPASSWD,
-    and refuses to list otherwise. A refusal is therefore already the answer no.
+    sudo lists without a password only where one of the account's rules is NOPASSWD,
+    so a refusal to list is already the answer no.
     """
     listed = run(['sudo', '-n', '-l'], output=Output.QUIET)
     return listed.ok and last_rule_waives_password(listed.stdout, ' '.join(command))

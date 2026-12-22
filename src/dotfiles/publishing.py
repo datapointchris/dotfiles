@@ -290,13 +290,8 @@ def identifying(hostname: Hostname) -> dict[str, str]:
 def declared_by_hand(name: str) -> str:
     """A value from the OVERRIDES half of `~/.env`, or empty where it is unset.
 
-    Not derivable from the machine the way a hostname is, so it is read from where
-    a person put it.
-
-    **The environment first, then the file.** A scheduled run has no shell to have
-    sourced `~/.env`, and that is exactly when nobody is watching what leaves.
-
-    Empty on a machine declaring neither, and `redacted` skips an empty value.
+    The environment first, then the file, because a scheduled run has no shell that
+    sourced `~/.env`. `redacted` skips an empty value.
     """
     if value := os.environ.get(name, '').strip():
         return value

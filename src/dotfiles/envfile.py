@@ -46,21 +46,10 @@ def assignment(name: str, value: str) -> str:
 def coordinate_exports(machine: Machine) -> dict[str, str]:
     """The coordinate variables `~/.env` carries, and what they should say.
 
-    One function for both halves: `render` writes these and `resources/env.py`
-    checks a machine against them, so the file `apply` produces and the file
-    `check` demands cannot disagree about a name or a spelling.
-
-    **Empty, and that is the design.** A shell needs no coordinate to know what
-    to load: `symlinks apply` deploys only the directories this machine's
-    coordinates select and prunes the rest, so `~/.local/shell/` *is* the
-    resolved answer and a glob over it reads that answer directly. Shipping the
-    list as well made `~/.env` a second copy of a fact the filesystem already
-    held, free to disagree with it — and it did, naming six directories where one
-    existed.
-
-    Kept as a function rather than deleted because the seam is the point: a
-    coordinate value a shell genuinely cannot derive from what is on disk lands
-    here, and `render` and `check` pick it up together.
+    **Empty, because `~/.local/shell/` holds only the layers this machine's
+    coordinates select**, and a shell loads what is there. A coordinate value that a
+    shell cannot derive from what is on disk goes here, and `render` and
+    `resources/env.py` pick it up together.
     """
     return {}
 

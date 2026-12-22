@@ -171,16 +171,8 @@ class Provider:
     def needs_root(self, item: DesiredItem, machine: machines.Machine) -> bool:
         """Whether repairing this item escalates on this machine, known before anything runs.
 
-        A method rather than the flat field the design called for, because for
-        half the registry the answer is per entry and already declared: macOS
-        preferences are user-level throughout and the Xcode license is the one
-        step whose *read* needs root. A field here plus that field on the entry
-        would be two sources for one fact, which is the disease this module
-        exists to cure.
-
-        The machine is an argument because a system package's answer is per
-        machine: the same entry is a pacman install on Arch and a brew install on
-        a Mac, and only the first runs through sudo.
+        A system package's answer is per machine: the same entry is a pacman install
+        on Arch and a brew install on a Mac, and only the first runs through sudo.
         """
         return False
 
@@ -189,7 +181,7 @@ class Provider:
 
         Raising rather than returning a refusal: a provider reaching this has
         planned items nothing can act on, so the run is misconfigured rather than
-        blocked, and `engine._act` turns the exception into a `Refusal` naming it.
+        blocked, and `engine.act` turns the exception into a `Refusal` naming it.
         """
         raise NotImplementedError(f'{self.name} plans items and cannot install them')
 
@@ -462,14 +454,9 @@ class WingetProvider(VendoredProvider):
 def version_floor(session: MachineContext, change: Change) -> str:
     """What a staged bundle has to beat before an online fallback installs from it.
 
-    `change.observed` is the installed version wherever currency settled the
-    verdict, which is every `STALE` row and no `MISSING` one. A missing tool
-    therefore sets no floor, which is correct — any version the bundle holds is
-    the machine gaining a tool it does not have.
-
-    `--reinstall` sets no floor either, and that one is a decision rather than a
-    consequence. It asks for the tool again whatever it reports, so comparing
-    against what it reports would decline the only thing it was invoked to do.
+    `change.observed` is the installed version on every `STALE` row and empty on a
+    `MISSING` one, so a missing tool sets no floor. `--reinstall` sets none either,
+    because a floor at the installed version would decline the reinstall.
     """
     return '' if session.reinstall else change.observed
 
@@ -926,15 +913,8 @@ class NvimSyncProvider(PluginSyncProvider):
 def tmux_plugins_dir(session: MachineContext) -> Path | None:
     """Where TPM's plugins belong, or None where nothing declares TPM.
 
-    Derived from the clone rather than declared a second time. `tmux_plugins`
-    names TPM's own `install_dir` because TPM has to be told the path and agree
-    with it, and the directory its plugins share with it is that path's parent — so
-    a constant here would be the same fact written twice, free to disagree with the
-    one the clone provider actually used.
-
-    From `session.plan` rather than the narrowed one a resource is handed: which
-    rows exist is the selection's business, but where TPM installs is a fact about
-    the machine, and `--skip plugins/tpm` must not change the answer.
+    That is the parent of TPM's own clone. It is read from `session.plan` rather than
+    the narrowed plan a resource is handed, so `--skip plugins/tpm` does not change it.
     """
     planned = session.plan.for_provider('tpm')
     return clone.destination(planned[0], session.home).parent if planned else None
@@ -1519,24 +1499,12 @@ def for_section(section: str) -> Provider | None:
 def required_by(section: str) -> tuple[Provider, ...]:
     """Every provider whose items must exist before this section's can install.
 
-    `needed_by` already declares that a toolchain is wanted *because* a section
-    resolved, and `resolve` honors it — the plan for a machine with
-    `cargo_packages` carries `rust-toolchain` too.
+    `serving` adds the section's own provider, which `--source` wants and an `--entry`
+    narrowing does not.
 
-    Derived from the registry rather than listed, so a section that grows a
-    prerequisite gets it here the moment `needed_by` says so. Separate from
-    `serving` below because two callers want different halves of one answer: a
-    `--source` selects the section *and* what it needs, while an `--entry`
-    narrowing keeps the entry it named and everything the named entry needs — the
-    section's own provider is what the two disagree about.
-
-    `''` is refused, for the reason `BY_SECTION` refuses to index it. Two
-    different facts are spelled that way and matching them against each other
-    equates them: a row belonging to no section — a manager upgrade, a plugin
-    sync — would be answered with every runtime gated by no section. `--entry
-    tpm` names the tmux sync, whose section is '', and matching it would plan the
-    uv runtime for `apply` to install. `serving` never meets this because
-    `BY_SECTION.get('')` is None and it returns before asking.
+    `''` answers nothing, because it spells two facts: a row that belongs to no
+    section, such as a plugin sync, and a runtime that no section gates. Matching
+    the two would have `--entry tpm` plan the uv runtime.
     """
     if not section:
         return ()
@@ -1564,11 +1532,6 @@ def sections_for(resource: str) -> tuple[str, ...]:
 
     `browses` rather than `section`, because a toolchain subscribes to nothing and
     would be left with no section at all — see `ToolchainProvider.browses`.
-
-    Derived from the registry rather than typed into the command that needs it.
-    `plugins list` named `shell_plugins` and nothing else, so the tmux and yazi
-    plugins the same resource plans, measures and clones were absent from the list
-    its own noun printed.
     """
     browsed = (provider.browses() for provider in for_resource(resource))
     return tuple(dict.fromkeys(section for section in browsed if section))
@@ -1677,13 +1640,8 @@ def through(
 def arrived_packages(manager: str) -> frozenset[str] | None:
     """What the manager has, asked fresh after acting. `None` if it cannot say.
 
-    A new `Inventories` rather than the one the observe pass built: that one is a
-    cache of what was true *before* the write, and reusing it would confirm every
-    install against the world that made it necessary.
-
-    One query per manager, not per package, which is the whole reason this is
-    affordable — `Inventories` already answers at most once per manager and
-    replaced a per-entry check that spent 195 subprocesses.
+    A new `Inventories`, because the one that the observe pass built caches what was
+    true *before* the write.
     """
     return ev.Inventories().get(ev.INSTALLER_QUERIES[manager])
 

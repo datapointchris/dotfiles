@@ -71,11 +71,8 @@ class Staging:
     extracted: Path | None = None
     """The archive this run unpacked, or None when the bundle was already staged.
 
-    The distinction is the one a reader needs and the one that was missing: a run
-    that found a directory somebody staged last week and a run that unpacked a
-    tarball a minute ago are the same afterwards and are not the same fact. Silence
-    reported them identically, which is how a stale bundle installs a stale machine
-    with nothing on screen to suggest looking at its date.
+    A directory staged last week looks the same on disk as one unpacked a minute ago,
+    so without this a stale bundle installs with nothing on screen to say so.
     """
 
     @property
@@ -124,26 +121,18 @@ class Staging:
     def measured(self, name: str) -> str | None:
         """The version a sparse bundle recorded for a tool it left out, if any.
 
-        Across every staged description rather than the newest, because an entry a
-        sparse bundle omitted may be one an older full bundle carried — and the two
-        answers are both true. The caller asks this only about names nothing
-        carries, so there is no case where they compete.
-
-        Answered by `bundle.measured_in` rather than here, so this and the offline
-        apply cannot disagree. They did: this matched the name half of the key and
-        that one matches the whole `category/name`, which differ on exactly the
-        tools declared under more than one category.
+        For a name that no staged bundle carries. `bundle.measured_in` matches the whole
+        `category/name` key, because one tool can be declared under two categories, and
+        the offline apply asks it the same way.
         """
         return bundle.measured_in(self.descriptions, name, *bundle.CATEGORIES)
 
     def headline(self) -> str:
         """The one line that says which bundle this run is installing from.
 
-        Every clause earns its place by being a thing that turned out to be wrong on
-        a real machine: the count, because a bundle of wheels alone reads as a full
-        one; the date, because a bundle from a previous rebuild installs versions
-        nobody expects; and the platform, because a linux bundle staged on a Mac
-        fails one tool at a time rather than once, up front.
+        The count, because a bundle of wheels alone would read as a full one. The date,
+        because a bundle from an earlier rebuild installs versions nobody expects. The
+        platform, because a linux bundle staged on a Mac fails one tool at a time.
         """
         if not self.readable:
             return f'no bundle staged at {paths.under_home(self.directory)}'
@@ -238,16 +227,11 @@ def coverage(staged: Staging, plan: planning.Plan) -> Coverage:
 def describe(extracted: Path | None = None) -> Staging:
     """Read back what is staged, without staging anything.
 
-    `extracted` is passed by the one caller that just unpacked something, so the
-    description can say so. Discovering it instead would mean comparing mtimes
-    against the run's own start, which is a guess where the caller already knows.
+    `extracted` comes from the one caller that just unpacked something.
 
     **One walk, handed to all three readers.** `Staging.base` zips the paths and
-    the descriptions `strict=True`, so three separate walks could disagree — and
-    the `ValueError` that produced escapes `reconcile._stage_bundle`, which catches
-    `StagingError`, as a traceback out of `apply --offline`. A second `bundle
-    stage` or a hand-unpacked directory during a run is what reaches it. One walk
-    makes the disagreement unreachable and costs two fewer reads.
+    the descriptions `strict=True`, so a bundle staged between two walks would raise a
+    `ValueError`, which `reconcile.stage_bundle` does not catch.
     """
     staged = providers.staged_bundles()
     return Staging(
@@ -401,12 +385,8 @@ def carries_everything(name: str, described: bundle.Description | None = None) -
     """Whether a bundle holds the whole declaration rather than a difference.
 
     From the name unless a caller already has the document, because a sweep holds
-    names alone.
-    The two cannot disagree on a bundle this tool built: one condition sets both
-    the name's suffix and `built_from`.
-
-    An unnamed shape reads as full, which costs a retained file rather than a
-    deleted one.
+    names alone. A name with no known suffix reads as full, which costs a retained
+    file rather than a deleted one.
     """
     if described is not None:
         return not described.sparse
@@ -416,16 +396,11 @@ def carries_everything(name: str, described: bundle.Description | None = None) -
 def base_of(names: tuple[str, ...]) -> str | None:
     """The newest full bundle in one machine's set, which retention must not remove.
 
-    A sparse bundle falls through to the older full one for what it does not carry.
-    Retention sorts by stamp and a full bundle is always the oldest, so without this
-    pin a sweep takes the base first — "the newest is never removed" is true and
-    insufficient when the newest is sparse.
+    A sparse bundle falls through to the full one beneath it for what it does not
+    carry. That base sorts first by stamp, so a sweep would take it first. Only the
+    newest full one is pinned, so the stack stays bounded at the limit plus one.
 
-    Pinned only while it is the newest full one, so the stack stays bounded at the
-    limit plus one.
-
-    None where only sparse bundles exist: a stack with no base is already broken,
-    and holding a member back cannot repair it.
+    None where only sparse bundles exist.
     """
     return max((name for name in names if carries_everything(name)), default=None)
 
@@ -461,13 +436,8 @@ class Sweep:
 def retention(names: tuple[str, ...], keep: int) -> Sweep:
     """What a sweep of one machine's bundles would remove, and what it pins.
 
-    **One function, because three callers need all three parts in order.**
-    Composed at each site they drift invisibly — a nudge counting against a
-    different limit from the sweep it points at reads as a correct number.
-
-    **The floor is not enforced here, deliberately.** `bundle prune` refuses a
-    value below one, and a second clamp would silently hand a caller passing zero a
-    one with no sentence saying the flag was not honored.
+    **The floor is not enforced here.** `bundle prune` refuses a value below one, and
+    a clamp here would turn a caller's zero into a one without saying so.
     """
     past = superseded(names, keep)
     base = base_of(names)
@@ -524,14 +494,9 @@ def newest(*searched: Path, machine: str = '') -> Path | None:
 def outranks(archive: Path, staged: Iterable[str]) -> bool:
     """Whether unpacking this archive would change what a provider reads.
 
-    One comparison for both readers of it. `apply --offline` decides whether to
-    unpack and `reconcile.unstaged_newer` decides whether to warn, and they are the
-    same question — split, an apply could stage what the warning called old.
-
     Ordering rather than membership, because `providers.staged_bundles` ranks on the
-    directory name: an archive below the top of the stack supplies nothing the stack
-    does not already answer, and unpacking it puts a bundle in the run's headline
-    that no version came out of.
+    directory name. Unpacking an archive below the top of the stack would put a bundle
+    in the run's headline that no version came out of.
     """
     return stem(archive) > max(staged, default='')
 

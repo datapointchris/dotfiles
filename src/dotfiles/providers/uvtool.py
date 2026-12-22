@@ -200,15 +200,10 @@ def locked_at(name: str, repo: str, tag: str | None, scratch: Path, *, member: b
 
 
 def latest_release(repo: str) -> str | None:
-    """The newest release tag of a git tool's repo, or None.
+    """The newest release tag of a git tool's repo, or None where there is nothing to pin to.
 
-    None for a host that is not GitHub as well as for a repo publishing no
-    release: both mean "nothing to pin to", and the caller does the same thing
-    with either.
-
-    **Raises `github_release.Unreadable`, which the annotation cannot say.** An
-    API that could not be read is neither of the two above, and the exception
-    travels through `release_tag` to `install_git`, which is the only caller and
+    None covers a host that is not GitHub and a repo publishing no release. An API
+    that could not be read raises `github_release.Unreadable`, and `install_git`
     refuses on it.
     """
     found = SLUG.match(repo)

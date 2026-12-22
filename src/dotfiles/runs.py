@@ -235,15 +235,11 @@ class Identity:
     def stem(self) -> str:
         """The name both files share, minus the extension.
 
-        Sorts chronologically as text, so listing needs no parsing. Basic-format
-        ISO 8601 because a colon is legal in a POSIX filename and a nuisance in
-        every shell that later has to name one.
+        Sorts chronologically as text, and holds no colon to quote in a shell.
 
-        The host rather than the profile's machine, because `runs/` is shared by
-        the whole fleet and the filename is the only thing `list_runs` reads. Keyed
-        on the machine name, the records of two boxes sharing one would be a single
-        indistinguishable stream, and neither `--machine` nor the per-machine
-        streak count could separate them.
+        `box` rather than the profile's machine, because the filename is the only thing
+        `list_runs` reads. Two boxes can share one machine name, and keyed on it their
+        records could not be told apart.
         """
         return f'{self.started.strftime("%Y%m%dT%H%M%SZ")}-{self.box}-{self.verb}'
 
@@ -280,11 +276,8 @@ class Timing:
     def from_record(cls, payload: dict) -> Timing:
         """Read a timing written by any schema.
 
-        Pre-4 records spell this breakdown `phases`, and the rename is the one
-        kind of schema change a default cannot absorb: `host` was *absent* on old
-        records so an empty default answered for it, whereas an unexpected
-        `phases=` reaches the constructor and raises. Translating here rather than
-        in `read` keeps the knowledge of the older spelling on the type itself.
+        A record before schema 4 spells `steps` as `phases`. The constructor raises on
+        a field it does not know, where a missing field takes its default.
         """
         carried = dict(payload)
         if 'phases' in carried:

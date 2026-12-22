@@ -234,14 +234,8 @@ def available_sources() -> list[str]:
 def declared_entries() -> tuple[catalog.Entry, ...]:
     """Every row the parsed declaration carries, for the completion callbacks below.
 
-    Through the catalog rather than the YAML that `available_sources` reads,
-    because two of the sections nest their rows under editorial category keys and
-    a third is keyed by name — the flattening is `catalog.load`'s and repeating it
-    here would be a second parser to keep in step.
-
-    A broken declaration completes to nothing rather than raising. This runs in
-    the shell's completion process, where a traceback is printed over whatever the
-    user was typing, and `apply` refuses on an invalid declaration anyway.
+    A broken declaration completes to nothing rather than raising, because the
+    shell's completion process prints a traceback over what the user is typing.
     """
     try:
         return tuple(catalog.load().all_entries())
@@ -536,13 +530,12 @@ LEAVES: dict[tuple[str, str], Leaf] = {
     ('packages', 'plan'): Leaf(
         help="""Show which declared packages `apply` would install or upgrade.
 
-        `--source`, `--owner` and `--package` are `apply`'s, and mean the same here:
-        this is the rehearsal of the write those three narrow, which is the one case
-        where a preview is worth most. They narrow the refresh with it, so a plan for
-        one entry asks upstream about one entry.
+        `--source`, `--owner` and `--package` narrow the plan as they narrow `apply`.
+        They narrow the refresh with it, so a plan for one entry asks upstream about
+        one entry.
 
-        Measures upstream by default, for the composite `plan`'s reason and answering
-        the same question. `--cached` declines it.
+        Measures upstream by default, as the composite `plan` does. `--cached`
+        declines it.
         """,
         examples=(
             'dotfiles packages plan — what apply would install or upgrade',
@@ -555,15 +548,10 @@ LEAVES: dict[tuple[str, str], Leaf] = {
         help="""Report packages this machine declares but has not installed.
 
         `--offline` measures against the staged bundle, as the composite `check` does.
-        The selectors were deliberately withheld from this verb on a symmetry argument;
-        this is not one of them, because it changes the answer rather than narrowing it.
-        A machine whose bundle carries nothing for the tools it has installed is a
-        machine nothing can speak for, which is exactly what `check` exists to say.
+        An installed tool that no staged bundle carries has nothing to be compared with.
 
-        Measures upstream by default, as the composite `check` does and for its
-        reason: "is anything on this machine behind" is answered wrong by a figure up
-        to `releases.TTL` old. `--cached` declines, and `--refresh` restates the
-        default for a caller who wants it on the line.
+        Measures upstream by default, as the composite `check` does. `--cached`
+        declines, and `--refresh` restates the default.
         """,
         examples=(
             'dotfiles packages check — declared packages this machine lacks',

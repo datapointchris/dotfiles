@@ -23,22 +23,12 @@ log = logging.get_logger('archives')
 def unpack(archive: Path, into: Path) -> bool:
     """Extract a tar or zip, whichever it turns out to be.
 
-    Sniffed rather than told, because the container is a property of the bytes and
-    a caller that has to say which one is a caller that can be wrong about it.
-    `tarfile` reads gzip, xz and bzip2 transparently, so the compression never
-    needs naming either.
+    A tar's members are extracted under `filter='data'`, which refuses absolute paths,
+    `..` traversal and device nodes, because the archive came off the internet.
 
-    Members are extracted under `filter='data'`, which refuses absolute paths,
-    `..` traversal and device nodes. The tar these unpack came off the internet,
-    and a plain `tar -xf` applies no such filter.
-
-    **A zip's permissions are restored by hand**, because `zipfile` discards them:
-    `extractall` writes every member 0644 whatever the archive recorded. Every
-    zip-distributed tool is therefore extracted non-executable, and the symptom is
-    not an obvious one — `awscli` installed, symlinked, and answered `Permission
-    denied`, which `shutil.which` reports as *not on PATH* because it tests for the
-    execute bit. `tar -xf` and `unzip` both preserve the mode, so this is a
-    regression the shell never had.
+    **A zip's permissions are restored by hand**, because `zipfile` writes every
+    member 0644 whatever the archive recorded. A tool left that way reads as *not on
+    PATH*, because `shutil.which` tests for the execute bit.
     """
     began = time.perf_counter()
 
@@ -74,26 +64,16 @@ def unpack(archive: Path, into: Path) -> bool:
 
 
 def restore_mode(member: zipfile.ZipInfo, landed: str) -> None:
-    """Put back the permission bits `extractall` dropped, on the file it wrote.
+    """Put back the permission bits `ZipFile.extract` dropped, on the file it wrote.
 
-    **`landed` comes from the extractor, never from the member's name.** A zip
-    records whatever name its author chose, and `ZipFile._extract_member` sanitizes
-    that — stripping drive letters, leading separators, `.` and `..` — before
-    deciding where to write. Reconstructing the path instead means chmod-ing
-    somewhere the extractor never touched: `into / '/etc/hosts'` is `/etc/hosts`,
-    because `pathlib` resets on an absolute segment, and `into / '../x'` climbs out.
-    A downloaded archive would then get an arbitrary chmod as the invoking user,
-    while the file that *was* extracted kept the 0644 this exists to fix.
-    `ZipFile.extract` returns the path it wrote, so there is one answer rather than
-    two that can disagree.
+    **`landed` is the path the extractor returned, never one built from the member's
+    name.** The extractor sanitizes that name before writing. `into / '/etc/hosts'` is
+    `/etc/hosts` and `into / '../x'` climbs out, so a path built from it would give a
+    downloaded archive an arbitrary chmod.
 
-    A zip records the creating system's mode in the high half of `external_attr`,
-    and only when that system was unix — a zip written on Windows records nothing
-    to restore, so a zero there is left alone rather than turned into 0000.
-
-    Only the permission bits are taken. The file type bits in the same field would
-    reintroduce exactly what `tarfile`'s `data` filter exists to refuse, and
-    nothing here needs a zip to describe anything but a regular file or directory.
+    A zip records the mode in the high half of `external_attr`, and one written on
+    Windows records none, so a zero is left alone. Only the permission bits are taken,
+    because the file type bits beside them are what the `data` filter refuses in a tar.
     """
     mode = (member.external_attr >> 16) & 0o7777
     if mode:

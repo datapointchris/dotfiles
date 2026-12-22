@@ -170,15 +170,9 @@ class Selection:
     def covers(self, item: DesiredItem) -> bool:
         """Whether this walk reaches one item at all.
 
-        `wants` answers for a resource that is *being* walked; this asks about an
-        item whose resource may not be in the walk, which is the question a caller
-        validating a name against the run has and `plan.items` cannot answer — the
-        plan is the whole machine's, and a narrowed run reaches part of it.
-
-        Asked of the item's *own* resource, so the per-resource narrowing above is
-        preserved rather than flattened: this is the very predicate the walk will
-        apply when it reaches that resource, and a `--skip` aimed at another one
-        still cannot change the answer.
+        `wants` answers for a resource that is being walked. This also answers for an
+        item whose resource is not in the walk, because the plan holds the whole
+        machine's items and a narrowed run reaches part of them.
         """
         return item.resource in self.resources and self.wants(item.resource, item)
 
@@ -263,15 +257,11 @@ def providers_of(addresses: frozenset[str]) -> frozenset[str]:
 def resources() -> dict[str, Resource[Session, Any]]:
     """Every resource, keyed by address and in the order `REGISTERED` holds them.
 
-    Measuring and printing order, not the order work happens in: that is
-    `in_stage_order`, and the two differ because the convergence chain
-    interleaves these names.
+    That is measuring and printing order. `in_stage_order` is the order work happens in.
 
-    Each module is imported by name, so a row is all this needs to reach a new one,
-    and here rather than at module scope, so a command that measures nothing skips
-    the modules only a walk reads. An import by name types each `RESOURCE` as `Any`.
-    The annotation on that line in the module is what holds a resource to the session
-    it is handed.
+    Imported here rather than at module scope, so a command that measures nothing
+    skips the modules only a walk reads. An import by name types each `RESOURCE` as
+    `Any`, so the annotation in its module is what holds a resource to its session.
     """
     return {row.address: importlib.import_module(f'dotfiles.resources.{row.address}').RESOURCE for row in REGISTERED}
 
@@ -363,18 +353,12 @@ def remeasure(session: Session, selection: Selection, stage: Stage, planned: Seq
 def execute(session: Session, planned: Iterable[Event], privilege: Escalates) -> Iterator[Event]:
     """Act on what `assess` decided, in the order the machine converges.
 
-    Takes the stream rather than measuring for itself, so what it acts on is what
-    the caller decided and will record.
-
     `perform` re-verifies live and returns `REFUSED` rather than forcing, so a
-    planned row that has gone stale between the two halves is a reported outcome
-    and not a bad write. That covers only rows that were planned. A row measured
-    as needing nothing, on input an earlier stage had not yet written, is what
-    `remeasure` is for.
+    planned row that has gone stale is a reported outcome and not a bad write. A row
+    measured as needing nothing, on input an earlier stage had not yet written, is
+    what `remeasure` is for.
 
-    Isolation is the same as `assess`'s and for the same reason: one item failing
-    must not abandon the rest, or a run stops silently part-way through and the
-    record says nothing about the half that never ran.
+    One item failing must not abandon the rest, as in `assess`.
     """
     known = resources()
     for group in batches(planned):
@@ -385,12 +369,9 @@ def batches(planned: Iterable[Event]) -> Iterator[list[Event]]:
     """The work a run will do, in the order it will happen and grouped as it will
     be handed over.
 
-    Public because a caller needs the grouping *before* the work runs: a batched
-    provider hands `apt-get install` ninety packages and returns one list of
-    outcomes minutes later, so a reader that waits for the first outcome to
-    announce the group watches a blank screen through the longest part of an
-    install. `execute` is safe to call with one group at a time — it re-sorts and
-    re-groups what it is given, and one group is already both.
+    A caller announces each group *before* its work runs, because a batched provider
+    returns its outcomes minutes later. `execute` is safe to call with one group at a
+    time.
     """
     return provider_batches(in_stage_order(planned))
 
@@ -398,20 +379,11 @@ def batches(planned: Iterable[Event]) -> Iterator[list[Event]]:
 def in_stage_order(planned: Iterable[Event]) -> list[Event]:
     """The actionable events, ordered as the machine converges.
 
-    `assess` walks resource by resource, because that is how a reader wants the
-    rows grouped. Converging is ordered by `Stage`, and the two are not the same
-    walk: the chain runs toolchains → packages → toolchains → packages → plugins →
-    symlinks → plugins → system, so no ordering of the resource names can
-    express it.
+    `assess` walks resource by resource. Stages interleave the resources, so no
+    ordering of the resource names can express this order.
 
-    Stable, so the order *within* a stage stays the plan's own
-    `(stage, provider, name)`. Sorting on the stage alone is total rather than a
-    tie-break nobody wrote down, because no two resources share a stage —
-    `tests/cli/test_engine.py` pins that, since it is the precondition for this
-    function existing.
-
-    Materializing is the price, and it is not one anybody pays: an `apply` prints
-    its whole plan before acting on any of it, so every caller hands this a list.
+    **This relies on no two resources sharing a stage.** The sort is stable, so the
+    order *within* a stage stays the plan's own `(stage, provider, name)`.
     """
     staged = [(event.payload.stage, event) for event in planned if isinstance(event.payload, Change) and event.payload.actionable]
     return [event for _, event in sorted(staged, key=lambda pair: pair[0])]

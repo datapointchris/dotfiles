@@ -94,15 +94,13 @@ def render(source: Path, values: Mapping[str, str]) -> Rendering:
 def is_rendering_of(source: Path, text: str) -> bool:
     """Whether the text is this template, as it stands or as any commit held it, filled in with any values at all.
 
-    A rendered file is a regular file, so this is what tells this manager's output
-    from somebody's file: the template's literal text, with each placeholder
-    matching anything on one line. A rendering made with an earlier value matches.
-    So does a hand edit that changes only the text where a placeholder stands, and
-    the next `apply` overwrites it. Any other edit does not match.
+    Each placeholder matches anything on one line. So a hand edit that changes only
+    the text where a placeholder stands still matches, and the next `apply` overwrites
+    it. Any other edit does not match.
 
-    A machine holds the rendering of the version it last applied. An edit to the
-    template's literal text would otherwise turn that file into somebody's on
-    every machine at once, so each committed version is tried after the current one.
+    A machine holds the rendering of the version it last applied, so each committed
+    version is tried. Otherwise one edit to the template's literal text would make that
+    file read as somebody's own on every machine at once.
     """
     return any(fits(held, text) for held in texts_held(source))
 

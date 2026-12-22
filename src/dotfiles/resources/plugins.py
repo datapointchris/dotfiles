@@ -77,16 +77,9 @@ class Observed:
     unaskable: frozenset[str] = frozenset()
     """Addresses whose remote could not be reached, so nothing knows either way.
 
-    `clone.behind` answers `bool | None` and the None is this: a `git fetch` that
-    failed, an upstream that is not configured, a checkout that is not one. Folding
-    it into `behind`'s absence would report a plugin *current* on the strength of a
-    fetch nobody completed — the same measured-looking wrong answer `by_currency`
-    refuses to give a package manager, and the reason it gives one an UNKNOWN row.
-
-    Its reach is what makes it matter now. The fetch was opt-in behind `--refresh`
-    and is what `plan`, `check`, both `plugins` doors and the daily unattended run
-    all do, so a machine with no route out reported nine current plugins rather
-    than nine it could not ask about.
+    `clone.behind` answers None for these: a `git fetch` that failed, or an upstream
+    that is not configured. Absence from `behind` alone would report such a plugin
+    current, on a fetch that nobody completed.
     """
 
     managers: tuple[tuple[str, str], ...] = ()
@@ -301,13 +294,8 @@ def short(repo: str) -> str:
 def unaskable(item: DesiredItem) -> Change:
     """A checkout whose remote did not answer, so nothing knows whether it is behind.
 
-    UNKNOWN rather than MATCHED, which is the same call `evidence.by_currency`
-    makes for a package manager nobody could ask: a fetch that failed says nothing
-    about the clone, and reporting it current is a measured-looking wrong answer.
-
-    `Repair.NONE`, so `apply` does not try to pull it. Whatever stopped the fetch —
-    no route, a private repo, a remote that has moved — stops the pull as well, and
-    a run that attempted it would fail the row rather than report it.
+    `Repair.NONE`, because whatever stopped the fetch stops the pull as well, and an
+    `apply` that attempted one would fail the row.
     """
     return Change(
         NAME,
@@ -324,15 +312,8 @@ def unaskable(item: DesiredItem) -> Change:
 def unmanaged(item: DesiredItem, directory: str) -> Change:
     """A declared plugin that is there and is not a checkout of what declares it.
 
-    `BY_HAND`, because the repair is a deletion. `clone.install` runs `git clone`
-    into the path, which fails against a directory that already exists, and doing
-    it properly means removing whatever is there — which on a plugin somebody
-    installed by another route may be the only copy of a local edit. Same
-    judgment `symlinks` makes about a foreign target, for the same reason.
-
-    Reported rather than tolerated because the alternative is silence: without a
-    checkout `clone.behind` cannot fetch, so it answers None, and the plugin reads
-    as current on every run for as long as it exists.
+    `BY_HAND`, because the repair is a deletion. `git clone` fails against a directory
+    that already exists, and what is there may hold the only copy of a local edit.
     """
     return Change(
         NAME,
@@ -349,16 +330,9 @@ def unmanaged(item: DesiredItem, directory: str) -> Change:
 def change(item: DesiredItem, verdict: Verdict, detail: str, met: Preconditions) -> Change:
     """A finding about a planned item, so `repair_for` decides who can fix it.
 
-    `Repair.AUTOMATIC` is the right answer for every plugin declared today, and
-    right by accident: no clone section in `packages.yml` declares a precondition.
-    `CloneProvider` inherits `CatalogProvider.plan`, so the first one that does is
-    planned `Precondition.GITHUB_AUTH` — and a literal would report it repairable,
-    sending `apply` at an unauthenticated clone that exits non-zero for something
-    the machine was never able to have. That is the case `repair_for` exists to
-    end, and a literal is exactly what cannot see it.
-
-    `advice_for` beside it because an unmet precondition answers `BY_HAND`, and a
-    `BY_HAND` change with nothing to do about it is refused by the constructor.
+    A literal `Repair.AUTOMATIC` would send `apply` at a private clone on a machine
+    with no GitHub login. `repair_for` answers `BY_HAND` there, and `Change` refuses
+    a `BY_HAND` with no advice, so `advice_for` goes with it.
     """
     repair = repair_for(item, verdict, met)
     return Change(NAME, item.stage, item.address, verdict, repair=repair, detail=detail, advice=advice_for(item, repair), desired=item)

@@ -333,19 +333,13 @@ def unparseable(name: str, actual: str, generated: bool, path: Path) -> Change:
 def exportable(machine, observed: Observed) -> dict[str, str]:
     """The required values the generated section carries, and what it should say.
 
-    Only a name some rung *outside* `~/.env` can answer, which is what
-    `SHARED_PATHS` membership means: a `DOTFILES_`-prefixed variable, or a key in
-    this tool's config.toml. Exporting one of those is load-bearing, because a
-    machine answering in config.toml has nothing in `~/.env` for a shell to read.
+    Only a name that some rung *outside* `~/.env` can answer, which is what
+    `SHARED_PATHS` membership means. A machine answering in config.toml has nothing
+    in `~/.env` for a shell to read.
 
-    A name whose only rung is its own environment variable is answered by the file
-    being read. Exporting it writes a second copy of what the marker already holds,
-    and the copy's presence depends on whether a shell sourced `~/.env` first — so
-    an interactive apply adds the line, a timer or a `zsh -c` finds no rung and
-    orphans it, and the pair rewrite one converged machine forever.
-
-    Public because `envfile.render` writes the same set, and the file `apply`
-    produces must not disagree with the file `check` demands about who owns a line.
+    Exporting any other name would make the line depend on whether a shell sourced
+    `~/.env` first. An interactive apply would add it, a timer's would orphan it, and
+    the pair would rewrite one converged machine forever.
     """
     return {
         entry.name: found.exported
@@ -572,22 +566,15 @@ def restated(observed: Observed) -> list[Change]:
 
 
 def orphaned(machine, observed: Observed) -> list[Change]:
-    """Generated lines the declaration no longer writes.
+    """Generated lines that the declaration does not write.
 
-    Repairable, unlike `undeclared`, and that is the whole difference between
-    them. `apply` rebuilds the managed section from `render`, so an orphan is one
-    rewrite from gone.
-
-    The two also read different halves and ask different questions. `undeclared`
-    asks the hand-set half whether a name *looks* like a flag, which is a
-    convention and sees nothing spelled otherwise. This asks the generated half
-    whether the declaration still produces the name at all, so a variable named
-    unusually cannot slip past.
+    Repairable, because `apply` rebuilds the managed section from `render`. The
+    hand-set half is `undeclared`'s, which can only ask whether a name *looks* like
+    a flag.
     """
-    # One source for who owns a generated line, shared with `unexported` and
-    # `render`. Asking the rungs directly made ownership depend on whether a shell
-    # had sourced ~/.env, so the two functions disagreed by context and each undid
-    # the other's write.
+    # `exportable` is the one source for who owns a generated line, shared with
+    # `unexported` and `render`. Asking the rungs here would make ownership depend on
+    # whether a shell had sourced ~/.env.
     declared = {*envfile.coordinate_exports(machine), *machine.flags, *exportable(machine, observed)}
     return [
         Change(
@@ -607,19 +594,12 @@ def orphaned(machine, observed: Observed) -> list[Change]:
 def undeclared(machine, observed: Observed) -> list[Change]:
     """Hand-set flags the declaration does not know about.
 
-    Below the marker only, which is the same split `Observed.inventory` makes and
-    the reason each name carries one verdict. The two checkers read overlapping
-    halves of one file otherwise, and a flag-shaped name in the generated section
-    matches both: `apply` would remove it and `check` would send a person after
-    it. `ENV_STATES` states the invariant that breaks — a state is drift, or it
-    is a finding, and no state is both — and nothing downstream would catch it,
-    because `sift` classifies every change independently and never asks whether a
-    key appeared twice.
+    Below the marker only, because `orphaned` answers for the generated half. A name
+    that both reported would be drift and a finding at once, and `sift` classifies
+    each change alone, so nothing downstream would catch it.
 
-    Not repaired, because a machine may legitimately carry a flag from a newer
-    commit, and because `apply` owns only the section above the marker anyway. It
-    is exactly how NVIM_AI_ENABLED survived being read by nothing, so it is worth
-    naming.
+    Not repaired, because `apply` owns only the section above the marker, and a
+    machine may carry a flag from a newer commit.
     """
     hand_set = set(observed.values) - set(observed.generated)
     return [

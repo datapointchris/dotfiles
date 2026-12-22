@@ -43,18 +43,12 @@ def active(unit: str) -> bool:
 def enable(unit: str) -> Completed:
     """Reload the user manager, then enable and start the unit.
 
-    Reload first, or systemd enables the copy it read at boot — which for a unit
-    this repo has just written is the previous one, or nothing at all.
+    Reload first, or systemd enables the copy it read at boot.
 
-    **`sysconfig._apply_unit` is the same sequence for a *declared* row, and the
-    two differ deliberately.** This one discards the reload's result and starts
-    through `--now` with no guard, which is right for a release that ships its own
-    unit: nothing here is reported per-row, and the caller reads only this
-    `Completed`. That one has a row to report, so it distinguishes a manager that
-    would not answer from one holding an older copy, and reports the difference.
-
-    Whoever changes this policy has to change it in both places. Neither reads the
-    other, and they are apart because the reporting is, not by oversight.
+    **`sysconfig.apply_unit` is the same sequence for a *declared* row, so a change
+    to this policy goes in both.** That one has a row to report, so it tells a manager
+    that would not answer from one holding an older copy. This one discards the
+    reload's result.
     """
     processes.run(['systemctl', '--user', 'daemon-reload'], output=Output.QUIET)
     return processes.run(['systemctl', '--user', 'enable', '--now', unit], output=Output.QUIET)

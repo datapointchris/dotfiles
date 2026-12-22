@@ -111,11 +111,8 @@ def stage(entry: catalog.CargoPackage, version: str, target: Target) -> str:
     """The release asset this package installs from, by name: what an offline bundle
     stages, and what `release_override` points binstall at online.
 
-    Here rather than in the bundler for the reason `gotool.stage` records: naming
-    the file is the same question this module answers when installing from one,
-    and two answers in two files off two shapes of the same data is how they came
-    to disagree. `{arch}` is spelled `aarch64` because that is what a Rust
-    project's release assets say.
+    `{arch}` is spelled `aarch64` because that is what a Rust project's release
+    assets say.
     """
     return releases.expand_pattern(
         entry.binary_pattern,
@@ -158,19 +155,13 @@ def install(entry: catalog.CargoPackage, target: Target, *, offline: bool, floor
 def bundled_archive(entry: catalog.CargoPackage) -> tuple[bundle.Staged, Path] | None:
     """The row and the archive it names, out of one bundle, or None where no bundle has both.
 
-    Walked per root rather than asking `bundle.staged` for the row and
-    `bundle_file` for the archive. Those are two newest-first searches keyed on
-    different things — the crate name and the filename — and some declared crates
-    name their asset with no version in it: `fnm`, `eza` and `oxker`. For
-    those, a newer bundle recording a row whose archive failed to extract lends its
-    version to an older bundle's file, and `behind_refusal` then ranks a version
-    the bytes do not carry. Measured: floor `0.23.5`, newer row `v0.24.0`, older
-    archive at `v0.23.5` — the guard passed, the old bytes were written, and the
-    run reported `applied` at a version the machine did not have.
+    Walked per root, because `bundle.staged` and `bundle_file` are two newest-first
+    searches on different keys, the crate name and the filename. `fnm`, `eza` and
+    `oxker` name their asset with no version in it. For those, a newer bundle whose
+    archive failed to extract would lend its version to an older bundle's file, and
+    `behind_refusal` would rank a version the bytes do not carry.
 
-    A root carrying the row and not the archive is skipped rather than refused,
-    which is the same reading `from_bundle` already gave a manifest naming a file
-    the bundle lacks: half a bundle is no bundle, not a broken one.
+    A root carrying the row and not the archive is skipped rather than refused.
     """
     for root in staged_bundles():
         row = bundle.row_in(root, entry.name, BUNDLE_CATEGORY)

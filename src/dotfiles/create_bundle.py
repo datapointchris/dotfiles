@@ -170,15 +170,9 @@ class BundleError(Refusal):
 def bundle_name(machine: str, os_name: str, arch: str, when: dt.datetime, *, sparse: bool = False) -> str:
     """Stamped to the second in UTC, so a name orders and dates itself.
 
-    Three things read this stamp and a day is too coarse for all of them. Two
-    builds for one machine in a day collide outright. `offline_bundle.newest`
-    ranks archives by sorting their names, and a tie there is decided by whatever
-    order the filesystem listed them. And `bundle prune` reports how long ago a
-    bundle was built, which is the question a person asks first — "today" is not
-    an answer when the loop runs twice in an afternoon.
-
-    UTC, because two machines write into one remote directory and a local stamp
-    would interleave them wrongly for half the year.
+    `offline_bundle.newest` ranks archives by sorting their names, so a stamp to the
+    day would tie two builds of one day. UTC, because two machines write into one
+    remote directory.
     """
     stamped = when.astimezone(dt.UTC).strftime('%Y%m%dT%H%M%SZ')
     return f'dotfiles-offline-v{stamped}-{machine}-{os_name}-{arch}{bundle_format.SPARSE_SUFFIX if sparse else ""}'
@@ -480,15 +474,11 @@ class DownloadCache:
     def recorded_digest(self, asset: BundleAsset) -> str | None:
         """The digest `fetch` wrote for the cached bytes, or None where there is not one.
 
-        `str | None` rather than `''`, so a call site handing this straight to
-        `record_checksum` is rejected by name instead of writing an empty digest
-        line into `checksums.txt`.
+        None rather than `''`, so the type checker refuses a call site that would write
+        an empty digest line into `checksums.txt`.
 
-        Two states answer None and neither is a race. The file can be gone, which
-        is an entry that lost it between this read and the last. And it can be
-        empty: `fetch` publishes the bytes through a temp name and a rename, and
-        writes the digest beside them with a bare `write_text`, so a build
-        interrupted inside that write leaves a file that exists and says nothing.
+        An empty file answers None too. `fetch` writes the digest with a bare
+        `write_text`, so a build interrupted inside that write leaves one.
         """
         digest_file = self.digest_file(asset)
         return digest_file.read_text().strip() or None if digest_file.is_file() else None
@@ -530,7 +520,7 @@ def installed_versions(document: Any) -> dict[str, str]:
 
     Three lists rather than `examined` alone, and that is what makes a sparse
     build possible at all. `examined` is the itemized set of items that produced
-    *no* change, because `reconcile._unreported` subtracts every item that did —
+    *no* change, because `reconcile.unreported` subtracts every item that did —
     and the document is composed offline, where a tool the target has no bundle
     row for is `UNKNOWN`, which is a change. So on a machine with nothing staged
     every bundlable tool lands in `others` and `examined` is empty. Reading it
@@ -694,25 +684,16 @@ class Bundle:
     def describe(self) -> bundle_format.Description:
         """What this bundle is, for the file that answers that question.
 
-        Completeness follows `built_from` — whether the build was planned against
-        a report of what the target already had — and never `bool(current)`.
-        `bundle_name` fixes the `-sparse` suffix before a single tool has been
-        measured, so it can only key on the same thing. A build planned against a
-        report that turned out to omit nothing would then be named `-sparse` while
-        its document read `full`, which is the disagreement between an archive and
-        its own description that `bundle check` exists to make impossible.
+        Completeness follows `scoped` and never `bool(current)`. `bundle_name` fixes the
+        `-sparse` suffix before any tool is measured, so a build planned against a
+        report that omits nothing is named `-sparse` with an empty `current`.
 
-        So a sparse build with an empty `current` is a legitimate artifact and
-        says what it is: planned against a report, and it left nothing out.
+        `built_for` is the *box* whose report the build was planned against, where
+        `machine` is the profile's name. Two boxes can share one profile, so the target
+        reads `built_for` to refuse omissions that are not true of it.
 
-        `built_for` is which *box* the premise came from, where `machine` is the
-        profile's name. Two boxes can share one profile, so the profile cannot say
-        whether a sparse bundle's omissions are true of the box unpacking it — and
-        the builder never knows which box it is building for. Recorded here so the
-        target, which does know, can refuse it.
-
-        A build scoped by `--entry` is sparse too. It carries less than the plan,
-        and a full one would be pinned as the base the stack reads through.
+        A build scoped by `--entry` is sparse too, because a full one would be pinned as
+        the base the stack reads through.
         """
         return bundle_format.Description(
             created=self.when.astimezone(dt.UTC).isoformat().replace('+00:00', 'Z'),
@@ -1149,7 +1130,7 @@ def add_go_binaries(bundle: Bundle, cache: DownloadCache, items: tuple[DesiredIt
             verify_against_upstream(bundle, cache, archive_path, asset)
             extract_go_binary(archive_path, entry.executable, bundle.go_binaries / entry.executable)
             # Keyed by `name` and filed under `executable`. Every version lookup asks
-            # by the declared name — `packages._bundled` reads `item.name` — while
+            # by the declared name — `resources/packages.py` reads `item.name` — while
             # `gotool.bundled` opens `binaries/<executable>`, so the row answers both
             # only if the two halves carry the two different facts.
             bundle.record(gotool.BUNDLE_CATEGORY, entry.name, version, entry.executable)

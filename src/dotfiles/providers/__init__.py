@@ -43,7 +43,7 @@ class Kind(enum.StrEnum):
 
     Still a success, so `ok` stays True and `Outcome.from_result` reads it as DONE.
     What separates it from `APPLIED` is the fix hint: this one waits on something a
-    person does. `sysconfig._unit_applied` is the case — a user unit enabled while
+    person does. `sysconfig.unit_applied` is the case — a user unit enabled while
     its manager would not answer.
     """
 
@@ -171,17 +171,10 @@ class Kind(enum.StrEnum):
 def unreadable_kind(reached: bool) -> Kind:
     """Which condition a release API that would not answer is, by whether it answered.
 
-    Four providers turn `github_release.Unreadable` into a `Result` and the two
-    members below already draw the line the exception carries: a 403 rate limit,
-    an expired credential and an unparseable body all reached the service, so the
-    machine's network is fine and `VERSION_UNRESOLVED` is right; a refused
-    connection, a timeout and a TLS rejection delivered nothing, which is what
-    `DOWNLOAD_FAILED` names a CA, a firewall or an offline bundle for.
-
-    Here rather than at each site because it is one mapping, and four copies of
-    it are four chances for a provider to send an unreachable machine to
-    `packages.yml`. Takes the bool rather than the exception so this module keeps
-    importing nothing but `paths`.
+    A 403 rate limit, an expired credential and an unparseable body all reached the
+    service, so the machine's network is fine. A refused connection, a timeout and a
+    TLS rejection delivered nothing, and `DOWNLOAD_FAILED` sends the reader to a CA, a
+    firewall or an offline bundle.
     """
     return Kind.VERSION_UNRESOLVED if reached else Kind.DOWNLOAD_FAILED
 
@@ -208,24 +201,19 @@ class Result:
     """
 
     refused: bool = False
-    """Nothing was written, and nothing was wrong with the write: what this row
-    needs is not on the machine to work with.
+    """Nothing was written, because what this row needs is not on the machine.
 
-    Distinct from a failure because `apply` exits non-zero on failures, and a row
-    waiting on a package an earlier stage could not deliver is not a fault of the
-    run. `pluginsync.blocked` draws the same distinction for TPM.
+    Distinct from a failure because `apply` exits non-zero on failures. Two shapes
+    qualify:
 
-    Two shapes qualify, and the second is the one this was widened for. A
-    precondition an earlier stage of the same run was supposed to supply and did
-    not — brew, a system package. And a source this machine structurally cannot
-    reach: an offline run wanting go.dev or rustup.rs, which the bundle
-    deliberately does not stage because the tools those runtimes would build
-    arrive prebuilt instead. The second never becomes true by re-running, which is
-    exactly why reporting it as a failure makes an offline machine permanently
-    unconverged for working as designed.
+    - a precondition that an earlier stage of the same run did not supply, such as
+      brew or a system package
+    - a source this machine cannot reach, such as an offline run wanting go.dev. No
+      re-run changes that, so a failure there would leave an offline machine
+      unconverged forever.
 
-    What is *not* refused: a bundle missing something the bundler does stage. That
-    is a broken bundle and the run should say so.
+    A bundle missing something the bundler does stage is a failure, because that
+    bundle is broken.
     """
 
     advice: str = ''

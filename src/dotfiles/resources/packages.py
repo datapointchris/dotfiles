@@ -191,15 +191,9 @@ class Observed:
     reinstall: bool = False
     """Whether this run was told to install its items again whatever their state.
 
-    A session fact carried into the observation because `diff` is handed the plan
-    and the observation and nothing else — the same route `from_bundle` takes. It
-    is the one input here that is not a measurement, which is why it produces a
-    Change with its own detail rather than being folded into a verdict.
-
-    A boolean rather than the entry names: which entries is `--entry`'s question,
-    and by the time a plan reaches here it has already been answered. The plan holds
-    what the run covers, so a name test here would be the narrowing decided a second
-    time and free to disagree with the first.
+    A session fact rather than a measurement, so it produces a Change with its own
+    detail. It is carried here because `diff` is handed only the plan and the
+    observation, and it covers every item in that plan.
     """
 
     def route(self, item: DesiredItem) -> routing.Route:
@@ -225,14 +219,7 @@ class Observed:
         """What the row says when nothing drifted, counted through the verdict
         `diff` reads for the same row.
 
-        It read `all N declared packages are installed` — a count of the
-        declaration with the word `installed` attached, so a machine missing four
-        tools said every one of them was there. A second predicate here would be
-        free to disagree with the rows it is summarizing.
-
-        Lives here rather than in the walk because it is a sentence about *this*
-        observation: the walk reaching into `evidence` to count it is the walk
-        knowing a field it has no other reason to know.
+        Counting the declaration alone would call every missing tool installed.
         """
         installed = sum(1 for found in self.evidence.values() if found.verdict is Verdict.MATCHED)
         return f'{installed} of {len(self.evidence)} declared packages installed'
@@ -646,7 +633,7 @@ def has_currency(item: DesiredItem, *, offline: bool) -> bool:
     A vendor's version file is a question for an online run only. No bundle
     records what one said, and the script that would act on it downloads from
     that vendor's host. Offline, a present claude-code is left alone, which is
-    what `custom._claude_code` does with it too. A package index page is the
+    what `custom.claude_code` does with it too. A package index page is the
     same, because no bundle stages a Python tool. So is the module proxy, because
     no bundle stages a Go tool that names no release.
     """
@@ -926,40 +913,26 @@ def bundle_need(changes: Iterable[Change]) -> tuple[str, ...]:
 def currency_of(item: DesiredItem, observed: Observed) -> tuple[Change, ...]:
     """Whether an installed release is the version this repo says it should be.
 
-    Two different questions wearing one verb. A `version:` pin is answerable with
-    no network at all — the declaration names the release — so a pinned tool stays
-    checkable on a machine that has never reached GitHub. Everything else means
-    "latest", or the newest at or below a `max_version`, and either is a fact only
-    upstream holds. An installed version above the ceiling needs no upstream to be
-    called drift, so that comparison runs whatever the cache holds.
+    A `version:` pin is answerable with no network, because the declaration names
+    the release. Everything else means "latest", or the newest at or below a
+    `max_version`, and only upstream holds either. An installed version above the
+    ceiling is drift whatever the cache holds.
 
     An answer that could not be measured is `UNKNOWN` with the reason, never a
-    quiet `MATCHED`: a tool nobody could ask about is not a tool known to be
-    current, and the whole point of the cache is that it is allowed to be out of
-    date without being allowed to lie.
+    quiet `MATCHED`.
 
     **A binary the loader refused to start was measured.** It is present and
     cannot run, which is drift with a cause rather than a silence.
 
     **Ahead of the newest release is drift, but only against a figure measured
-    this run.** A version nothing upstream publishes is not current — it is a
-    machine holding bytes no declaration can reproduce, which is what a repo that
-    re-versioned downwards leaves behind: `ifiles` went to 2.10 and back to 1.x,
-    and `at_least` read the stranded 2.10 as comfortably current forever while it
-    kept serving `get`/`put` against an API that had moved to `upload`/`download`.
-    Gated on `measured_upstream` because the same comparison against a *cached*
-    figure means the opposite — the tool self-updated and the cache has not caught
-    up, which is the cache being behind rather than the tool being wrong.
+    this run.** Where a repo re-versions downwards, the machine holds a release that
+    no declaration can reproduce, and `at_least` alone reads it as current. Against
+    a *cached* figure the tool may have updated itself since, so `measured_upstream`
+    gates the comparison.
 
-    **Every verdict here answers through `repair_for`, the same as `diff`'s two
-    branches.** A currency verdict is a verdict about an item the plan carries, so
-    the preconditions that decide whether the item can be installed at all decide
-    whether it can be upgraded — and they decide it in the direction the verdict is
-    most likely to be true in, since a private release nobody could download is one
-    nobody could upgrade either. Deciding it here instead left one entry on one
-    machine with two answers: `BY_HAND` when `--reinstall` named it, `AUTOMATIC`
-    when the version comparison did, and a failure recorded on every run for work
-    the machine was never able to do.
+    **Every verdict here answers through `repair_for`, as `diff`'s two branches
+    do.** An item whose preconditions rule out an install cannot be upgraded either,
+    and `AUTOMATIC` there would record a failure on every run.
     """
     reported = observed.reported.get(item.address)
     if reported is None:
@@ -1050,13 +1023,9 @@ def currency_of(item: DesiredItem, observed: Observed) -> tuple[Change, ...]:
 def below_floor(item: DesiredItem, reported: str, resolved: str, floor: str, observed: Observed) -> Change:
     """The release an apply would install is below the declared `min_version`.
 
-    An Issue rather than drift, so `BY_HAND`. Drift is what `apply` repairs, and
-    `apply` can only install what resolves, so no run of it meets the floor. The
-    remedy is a declaration edit or an upstream release.
-
-    An installed version below the floor while the resolved one meets it is not
-    this. That is ordinary drift, and the comparison against `cached` that follows
-    already plans the upgrade.
+    `BY_HAND`, because `apply` can only install what resolves, so no run of it meets
+    the floor. Where the resolved version meets it and the installed one does not,
+    that is ordinary drift, and the comparison against `cached` plans the upgrade.
     """
     return Change(
         NAME,

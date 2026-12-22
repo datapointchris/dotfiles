@@ -53,26 +53,14 @@ def link_through_rename(path: Path, points_to: Path | str) -> None:
 def install(source: Path, target: Path, *, executable: bool = True) -> bool:
     """Put a downloaded file at `target`, even when `target` is running.
 
-    Through a temporary name in the target's own directory and `os.replace`,
-    never by writing into `target` itself. The kernel refuses to open a running
-    executable for writing and returns ETXTBSY, and `shutil.copy2` and a
-    `destination.open('wb')` both do exactly that.
+    Through a temporary name in the target's own directory and `os.replace`. The
+    kernel answers ETXTBSY to a write into a running executable, so writing into
+    `target` would fail on every apply while a service holds its binary open. A
+    process still executing the replaced binary keeps its own inode, and the next
+    start picks up the new one.
 
-    **`shutil.move` is not a way round it.** It renames only within one
-    filesystem and falls back to copy-then-unlink across two, and here it is
-    always across two: the download is staged in a `TemporaryDirectory` under
-    `/tmp`, which is tmpfs, while `~/.local/bin` is on the root ext4. So the move
-    that looks atomic degrades to a copy into the live path.
-
-    Replacing unlinks the old inode instead of writing through it. A process
-    still executing the old binary keeps its own inode and is undisturbed; the
-    next start picks up the new one. That is why nothing has to be stopped before
-    an apply, and why this needs no knowledge of what happens to be running.
-
-    Writing through instead is a permanent failure for any long-running tool
-    installed from a release: a service under `Restart=always` holds its binary
-    open indefinitely, so every apply refuses with ETXTBSY and the tool stays at
-    whatever version it was when the service started.
+    **`shutil.move` is not a way round it.** The download is staged under `/tmp`, and
+    across two filesystems a move falls back to a copy into the live path.
     """
     began = time.perf_counter()
     target.parent.mkdir(parents=True, exist_ok=True)

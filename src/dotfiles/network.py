@@ -1,19 +1,16 @@
 """Whether this network can reach the sources a machine installs from.
 
-Every probe is derived from the resolved plan, never typed here. A hand-maintained
-URL list is what made the January 2026 results wrong in both directions: pinned
-versions (neovim v0.10.0, lazygit v0.44.1) 404'd and were recorded as firewall
-blocks, while bashselfupdate was on the manifest and never probed at all. A URL
-written into a test is true only on the day it is written.
+Every probe is derived from the resolved plan, never typed here. In a hand-kept URL
+list, a pinned version that upstream has removed would 404 and read as a firewall
+block, and a newly declared tool would never be probed.
 
 What a NO means depends on the section, which is why the section is on every row:
 a blocked registry kills a whole install method, a blocked single repo kills one
 tool. `create_bundle` reads the result to decide what an offline bundle carries.
 
-This is a measurement, not a reconciliation — nothing here writes to the machine,
-and there is no desired state to converge on. It answers the question that decides
-whether a bundle is needed at all, which is why it sits beside the bundler rather
-than among the resources.
+This is a measurement, not a reconciliation. Nothing here writes to the machine, and
+there is no desired state to converge on. Its answer decides whether a bundle is
+needed at all.
 """
 
 from __future__ import annotations

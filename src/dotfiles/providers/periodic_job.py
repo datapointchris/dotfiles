@@ -82,22 +82,10 @@ def systemd_dir() -> Path:
 def unit_path() -> str:
     """The directories this repo installs into, ahead of what the manager carries.
 
-    `executable` below records that a user manager inherits no interactive PATH,
-    and pins the binary against it. The run *inside* that binary shells out too,
-    and had the same problem one level down.
-
-    A user manager starts at `/usr/local/sbin:/usr/local/bin:/usr/sbin:...` and
-    gains more only if a login session pushed it there — which nothing declares,
-    so the same unit answered differently per machine. A headless server reported
-    twelve installed tools missing on every run for as long as the timer had
-    existed, while a desk running the identical unit reported one difference.
-
-    `evidence.by_command` resolves a declared tool with `shutil.which`, so this is
-    what decides those verdicts until that stops being true. Resolving each
-    provider against the directory it installs into is the deeper repair and is
-    not this: it redefines what "installed" means for every provider that chose a
-    directory, and the suite's `fake_bin` fixture encodes the PATH meaning across
-    dozens of tests.
+    A user manager starts at `SYSTEM_PATH` and gains more only if a login session
+    pushed it there. `evidence.by_command` resolves a declared tool with
+    `shutil.which`, so without these directories a headless box would report
+    installed tools as missing.
     """
     ours = [str(providers.bin_dir()), str(Path.home() / toolchain.CARGO_BIN), str(gotool.gobin()), str(toolchain.GO_ROOT / 'bin')]
     return os.pathsep.join(dict.fromkeys([*ours, *SYSTEM_PATH]))
@@ -141,18 +129,11 @@ def executable() -> str:
 
 
 def is_darwin() -> bool:
-    """Detected rather than declared, and this is the exception that earns it.
-
-    Everything else in the resolver takes the OS from the manifest, because a
-    fresh machine has no `~/.env` and guessing is how a wsl manifest once
-    deployed the linux shell layer. Here the question is not "what kind of
-    machine is this" but "which init system is on the box", and launchd is not
-    something a manifest can be wrong about.
+    """Whether launchd runs the jobs here, detected rather than read from the profile.
 
     A two-way branch is enough only because every row reaching here excludes
-    Windows. That exclusion is what makes the branch total: a family that reaches
-    here without one is handed the systemd path, and the `which systemctl` guard
-    is all that stands between that and a unit installed on a box with no systemd.
+    Windows. A family without that exclusion would get the systemd path, and only
+    the `which systemctl` guard would stop it.
     """
     return axes.detect().os_family is axes.OSFamily.DARWIN
 

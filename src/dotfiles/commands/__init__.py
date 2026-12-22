@@ -38,16 +38,9 @@ ProfileOption = typer.Option(
 def limit_option(what: str) -> Any:
     """`--limit`, saying which noun this verb counts.
 
-    Here for the reason the verbosity pair is: four resources take this flag and it
-    has to mean one thing on all of them. The noun is the half that differs — a
-    listing counts runs, a stream counts lines — so it is a parameter, and one help
-    string reading "lines" on a verb returning runs is a divergence a reader cannot
-    see.
-
-    **`None` is unbounded and `0` asks for nothing.** The caller computing its own
-    bound, `--limit "$(remaining)"`, is the one that reaches zero, and it means none
-    of them. `min=0` because a negative means one row to whoever typed it and slices
-    from the far end to a list, and both answers exit 0.
+    **`None` is unbounded and `0` asks for nothing**, which a caller computing its own
+    bound, `--limit "$(remaining)"`, can reach. `min=0`, because a negative would slice
+    a list from the far end and still exit 0.
     """
     return typer.Option(None, '--limit', '-n', min=0, help=f'The newest N {what} only')
 
@@ -55,16 +48,11 @@ def limit_option(what: str) -> Any:
 def kept[T](items: Sequence[T], limit: int | None, *, newest_at: Literal['start', 'end']) -> list[T]:
     """The newest `limit` items, taken from whichever end holds them.
 
-    `None` keeps every item and `0` keeps none. A falsy test cannot make that
-    distinction: `items[:limit] if limit else items` answers a zero limit with
-    everything, and `items[-limit:]` slices from the far end because `-0` is `0`.
+    `None` keeps every item and `0` keeps none. A falsy test would answer a zero limit
+    with everything, and so would `items[-limit:]`, because `-0` is `0`.
 
-    **The end is a parameter because the two sequences here are ordered
-    oppositely**, and nothing else in either module states it.
-    `runs.list_event_logs` and `runs.list_runs` sort newest first; a run's stream
-    and a log file are written oldest first, one entry at a time. Written out
-    at each site the two agree only by accident, and the accident is a sort order
-    no test pins.
+    `runs.list_event_logs` and `runs.list_runs` sort newest first. A run's stream and a
+    log file are written oldest first.
     """
     if limit is None:
         return list(items)
@@ -99,13 +87,10 @@ def refresh_flag(sources: str = EVERY_SOURCE) -> Any:
     itself as a contradiction for typing neither flag.
 
     **The default is in parentheses, never brackets.** Rich parses `[...]` in help
-    text as a style tag and drops what it cannot resolve, so never write `[dim]`
-    into text of your own. `show_default` cannot do it either, since the
-    declared value is the tri-state `None`.
+    text as a style tag and drops what it cannot resolve.
 
-    **`sources` is a parameter because one line on eight leaves is wrong on four.**
-    `system` asks GitHub about nothing and `plugins` asks no package manager. The
-    spelling and default stay identical; only the sentence narrows.
+    `sources` names what the verb asks. `system` asks GitHub about nothing, and
+    `plugins` asks no package manager.
     """
     return typer.Option(
         None,

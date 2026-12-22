@@ -275,21 +275,13 @@ class Requirement:
     def resolved_path(self, resolved: settings.Resolved) -> str:
         """`path` with $VARIABLES and ~ resolved, for touching the filesystem here.
 
-        A declared entry may name its own location through a variable this repo also
-        declares, for a file whose path differs per machine and which the repo must
-        never carry. Read as a literal, `check` reports a missing file named `$NAME`,
-        which is the failure this exists to avoid.
+        `resolved` is one snapshot, so two entries in a report cannot disagree about
+        what the machine says.
 
-        Answered from a snapshot rather than resolved here, and that is what makes it
-        a method: the rungs include a config file, so an entry that resolved itself
-        would be a read at every point of use and two entries in one report could
-        disagree about what the machine says.
-
-        Only for *this* machine, and only where the filesystem is actually touched.
-        Everything that shows the path shows the declaration instead: a listing and the
-        ~/.env comment block are more useful naming the variable, and the safekeep block
-        is generated for a named machine and pasted on it — expanding there would write
-        the generating machine's answer into another machine's config.
+        Only for *this* machine, and only where the filesystem is touched. Everything
+        that shows the path shows the declaration instead. The safekeep block is generated
+        for a named machine and pasted on it, so expanding there would write this
+        machine's answer into another's config.
         """
         return resolved.expand(self.path)
 

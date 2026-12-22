@@ -362,15 +362,9 @@ def permitted(entry: catalog.GithubRelease, because: str, *excused_by: str) -> s
 
 
 def installed_at(executable: str) -> Path:
-    """Where this provider puts a release binary, which is the whole of its provenance.
+    """Where this provider puts a release binary, whatever shape its asset is.
 
-    One path for every shape below: a raw download, a decompressed one, a member of
-    an archive, and the symlink a tree install leaves pointing into `~/.local`. So
-    "did this install it" is one question with one answer, and the caller asking it
-    is `evidence.by_release`.
-
-    A function rather than a constant, for the reason `bin_dir` is one: read at
-    import it would freeze the developer's home into every test in the process.
+    `evidence.by_release` reads this path to tell whether this provider installed it.
     """
     return bin_dir() / executable
 
@@ -474,16 +468,8 @@ def unit_text(unit: UserUnit, binary: Path) -> str:
 def agent_plist(agent: LaunchAgent, binary: Path) -> bytes:
     """The job this repo declares for a release's daemon.
 
-    `KeepAlive` and `RunAtLoad` are here rather than per agent because they are what
-    declaring an agent at all means: the thing being supervised is a daemon, so it
-    starts when the job loads and comes back when it exits. That is the pair
-    `Restart=on-failure` and `WantedBy=default.target` answer on the other platform.
-
     The two log paths are not optional. launchd sends a job's output nowhere by
-    default, so a daemon that will not start leaves no evidence anywhere — which is
-    why `providers/schedule.py` names both files even to point them at /dev/null.
-    Here they are real, because a sync daemon's log is the thing anyone debugging it
-    wants.
+    default, so a daemon that will not start would leave no evidence.
     """
     logs = Path.home() / 'Library' / 'Logs'
     return launchd.serialize(
@@ -539,7 +525,7 @@ def unsupervised(name: str, executable: str) -> str:
     reading and the wrong one for a write: the question here is whether launchd or
     systemd can be *asked*, and a machine where neither can be owes no supervision
     — while an install already knows what kind of machine it is installing for.
-    `sysconfig._observe_unit` opens with the same guard for the same reason.
+    `sysconfig.observe_unit` opens with the same guard for the same reason.
     """
     if launchd.available() and name in AGENTS:
         return unsupervised_launchd(name, executable)
@@ -654,11 +640,10 @@ def unsupervised_systemd(name: str, executable: str) -> str:
 
 
 def unplaceable(executable: str, target: Path) -> str:
-    """Why a replace failed, given that a running target is no longer a reason.
+    """Why a replace failed, naming the directory it failed in.
 
-    Naming the directory rather than guessing: `install` replaces rather than
-    writes through, so ETXTBSY is gone and what is left is a filesystem the user
-    cannot write to, or one with no room.
+    `install` replaces rather than writes through, so a running target is never the
+    cause. What is left is a filesystem the user cannot write to, or one with no room.
     """
     return f'{executable} downloaded but could not be placed in {target.parent}'
 
@@ -689,13 +674,11 @@ def place_tree(asset: ReleaseArtifact, download: Path, target: Path) -> Result:
 def missing_companions(name: str) -> tuple[str, ...]:
     """Which of an entry's companion files are not on disk. A read, and a cheap one.
 
-    `fzf-tmux` is a separate file under `~/.local/bin`, and nothing about the
-    binary being current says it is still there — fzf installs cleanly without it
-    and then the tmux popup binding does nothing, which surfaces days later at a
-    keystroke rather than in any verdict.
+    `fzf-tmux` is a separate file under `~/.local/bin`. fzf runs without it, and then
+    the tmux popup binding does nothing.
 
-    Asks `COMPANIONS` rather than an asset function, so no tag has to be resolved
-    and no network is touched: a checker running offline still answers.
+    Asks `COMPANIONS` rather than an asset function, so a checker running offline
+    still answers.
     """
     return tuple(companion.name for companion in COMPANIONS.get(name, ()) if not (bin_dir() / companion.name).exists())
 

@@ -90,21 +90,13 @@ column beside it is the handle that shows the rest.
 def outstanding(record: runs.RunRecord) -> dict[str, list[str]]:
     """The addresses this run found that no further `apply` will clear, by kind.
 
-    Data, not a sentence. A consumer asking which items on a box need a person has
-    to be able to read them off the row, and rebuilding them means reimplementing
-    this fold, the dedupe below and the `UNREPAIRABLE` split — the fan-out
-    `listed` exists to stop.
+    **Drift is absent on purpose.** An item `apply` would repair is not a fault, so
+    listing it would make every machine between two applies read as needing attention.
 
-    **Drift is absent on purpose.** An item `apply` would repair is not a fault,
-    so carrying it here would make every machine between two applies read as
-    needing attention and train a reader to ignore the column.
-
-    **Both kinds, because they take different repairs.** Re-run the apply, or go
-    and set something. `runs.WRITE_FAILED` and `Intention.DECLINED` are the two
-    clauses of `runs.UNREPAIRABLE`, read from there rather than assembled again:
-    a member added to that set would otherwise grade the run `issue` while this
-    named nothing, and a row would read `"verdict": "issue"` beside
-    `"outcome": "ok"`.
+    The two kinds take different repairs: re-run the apply, or go and set something.
+    `runs.WRITE_FAILED` and `Intention.DECLINED` are the two clauses of
+    `runs.UNREPAIRABLE`. A third clause there needs a kind here, or a run would grade
+    `issue` and name nothing.
     """
     failed = {outcome.address for outcome in record.outcomes if outcome.action in runs.WRITE_FAILED}
     declined = {outcome.address for outcome in record.outcomes if outcome.action == runs.Intention.DECLINED}
@@ -117,22 +109,14 @@ def outstanding(record: runs.RunRecord) -> dict[str, list[str]]:
 def unnamed_issues(record: runs.RunRecord, failed: set[str]) -> set[str]:
     """The resources whose Issue no item row already names.
 
-    Two writers land an Issue at a resource. A failed outcome writes one so the
-    record and the exit code agree about a run that could not install something,
-    and it writes the item row beside it — so the resource row has nothing left to
-    add and `packages` and `packages/zk` are one fault. A `Refusal` writes one for
-    a resource that could not be examined at all, and there is no item row: the
-    raising item's name survives only inside the message, which no cell renders.
+    A failed outcome writes an Issue at its resource and an item row beside it, so
+    `packages` and `packages/zk` are one fault. A `Refusal` writes an Issue for a
+    resource that could not be examined, and no item row.
 
-    **Both halves of the test, because neither alone separates them.** The kind is
-    `str(outcome.status)` on one path and `'refused'` on the other, and
-    `OutcomeStatus.REFUSED` spells that too — so kind alone drops a refused
-    resource that also failed an install. Address alone drops the refusal whenever
-    anything under that resource failed.
-
-    Matched on `address + '/'` rather than through `parse_address`, which recovers
-    the resource only while every `vocabulary.RESOURCES` member is one segment. A
-    prefix test says what it means with no such coupling.
+    **Both halves of the test, because neither alone separates them.** A `Refusal`'s
+    kind is `'refused'`, and `OutcomeStatus.REFUSED` spells that too, so kind alone
+    drops a refused resource that also failed an install. Address alone drops the
+    refusal whenever anything under that resource failed.
     """
     named = {(outcome.address, outcome.action) for outcome in record.outcomes if outcome.action in runs.WRITE_FAILED}
     return {
@@ -262,16 +246,10 @@ one worth comparing against the run that was not.
 def slow_commands(record_path: Path) -> list[tuple[float, str]]:
     """The commands a run spent longest in, from the event log beside its record.
 
-    Read here rather than accumulated into the record, because it already exists:
-    `processes.run` writes one `ran` line per command with its duration, and has for
-    as long as there has been a debug stream. What was missing was any reader —
-    the file answered "which command took the five minutes" perfectly and only
-    for somebody who already suspected a command was the answer.
+    `processes.run` writes one `ran` line per command there, with its duration.
 
-    Silent about a missing or malformed log. The stream is written best-effort on
-    a machine whose `$XDG_STATE_HOME` may be read-only, and a run record that
-    refused to render because its optional companion was absent would be trading
-    the answer for the footnote.
+    Silent about a missing or malformed log, because that stream is written
+    best-effort and the record renders without it.
     """
     log = record_path.with_suffix('.jsonl')
     found: list[tuple[float, str]] = []
@@ -345,18 +323,9 @@ def render(path: Path, record: runs.RunRecord) -> None:
 def emit(path: Path, record: runs.RunRecord, as_json: bool) -> None:
     """The record itself for a machine, and a reading of it for a person.
 
-    **`--json` is the record and nothing else**, which is why the slowest
-    commands appear only in the rendering. `reconcile.apply_machine` emits its
-    `--json` by reading back the file it just wrote, precisely so that a piped
-    apply and a later `report show --json` are the same bytes for one run.
-    Synthesizing a field into one of them ends that, and the field would be
-    derived rather than recorded — a second document assembled from two sources,
-    which is the arrangement that property exists to refuse.
-
-    The asymmetry is between a derived view and its source rather than between a
-    person and a machine. What `slow_commands` reads is the run's own `.jsonl`,
-    which is machine-readable, sits beside this file, and holds one line per
-    command with its duration. `dotfiles logs` is the noun that owns it:
+    **`--json` is the record and nothing else**, so a piped `apply --json` and a later
+    `report show --json` are the same bytes for one run. The slowest commands come
+    from the run's own `.jsonl`, which `dotfiles logs` owns:
 
         dotfiles logs show --json | jq -r 'select(.event == "ran")
           | "\\(.seconds)\\t\\(.argv | join(" "))"' | sort -rn | head

@@ -368,10 +368,8 @@ def path_in(message: str) -> Path | None:
 def busy(path: Path) -> Diagnosis:
     """ETXTBSY: the kernel refused to write a file that is being executed.
 
-    Worth keeping even though `file_placement.install` made this impossible for a
-    release binary, because it is the shape every other writer can still hit and
-    the message alone is unreadable — `[Errno 26]` names a condition rather than
-    a cause.
+    `file_placement.install` cannot hit this, because it renames into place. Every
+    other writer can, and `[Errno 26]` names a condition rather than a cause.
     """
     holder, why = process_holding(path)
     unavailable = (why,) if why else ()
@@ -547,15 +545,9 @@ always in it. Ordered, and the first match wins.
 def cause_line(lines: Iterable[str]) -> str:
     """The first line carrying text `explain` can read a cause from, or ''.
 
-    Here rather than in the caller because the markers are this module's, and a
-    provider deciding which of its own output is worth keeping has to ask the same
-    question `explain` will ask later. Reaching into `INTERCEPTED` from outside put
-    that answer in two places, and the copy is the one that goes stale when a
-    marker is added.
-
-    Only interception, because it is the one cause a marker alone establishes. The
-    `WRITE_FAILURES` markers need a path out of the message and a probe against the
-    filesystem, so a line matching one is a candidate rather than a cause.
+    Only interception, because it is the one cause a marker alone establishes. A line
+    matching a `WRITE_FAILURES` marker still needs a path and a probe of the
+    filesystem.
     """
     return next((line for line in lines if any(marker in line for marker in INTERCEPTED)), '')
 

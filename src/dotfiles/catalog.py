@@ -447,14 +447,8 @@ class Entry:
     def names_its_asset(self) -> bool:
         """Whether this row names the release asset a bundle would download for it.
 
-        False wherever `asset_fields` is empty, which is every section whose
-        asset a bundle cannot name from the declaration. `getattr` carries no
-        default on purpose: a name in `asset_fields` that is not a field raises
-        here rather than answering False, which is the quiet direction.
-
-        `create_bundle.bundleable` filters on this rather than on the fields
-        themselves, so the bundler and the corpus measuring the checksum
-        declaration cannot come to disagree about which rows a bundle reaches.
+        False wherever `asset_fields` is empty. `getattr` carries no default, so a
+        name in `asset_fields` that is not a field raises rather than answering False.
         """
         return bool(self.asset_fields) and all(getattr(self, name) for name in self.asset_fields)
 
@@ -776,12 +770,8 @@ class WingetPackage(Entry):
         """`rg.exe` — what winget leaves behind, what a bundle carries, and what
         has to land in `~/.local/bin`.
 
-        Derived from `command` rather than declared, so a row cannot name a binary
-        under one spelling and a filename under another. Windows is the only place
-        the suffix is real, which is why it is added here and not carried in
-        `command`: `Entry.executable` is what PATH is asked about, and asking it
-        for `rg.exe` would be wrong on the interpreter that appends the suffix
-        itself.
+        The suffix stays out of `command`, because `Entry.executable` is the name PATH
+        is asked for, and Windows appends the suffix to that itself.
         """
         return f'{self.executable}.exe'
 
@@ -1489,16 +1479,10 @@ def parse_yaml(text: str) -> Any:
 def parsed(source: Path) -> dict[str, Any]:
     """One declaration file as a mapping, or a refusal naming where it broke.
 
-    A file that will not parse as YAML is the same kind of answer as one that
-    parses and declares something no reader can consume, and it has to arrive as
-    the same kind of exception. Untried, the parse raised a `YAMLError`
-    that no handler here catches: `validate.declaration` catches `CatalogError`
-    alone, so the parser's own exception reached the boundary as a traceback and
-    exit 1 — which is `DRIFT`, the code for a machine that merely differs from a
-    declaration nothing could read.
+    `validate.declaration` catches `CatalogError` alone. A bare `YAMLError` would
+    reach the boundary as a traceback and exit 1, which is `DRIFT`.
 
-    The parser's message carries the line and column, so it is kept whole rather
-    than summarized. `problem_mark` is what makes it worth keeping.
+    The parser's message is kept whole, because it carries the line and column.
     """
     try:
         return parse_yaml(source.read_text()) or {}
@@ -1675,17 +1659,8 @@ def with_lockfile_dirs(rows: tuple[Entry, ...], declared_in: Path) -> tuple[tupl
 def raw_sections(path: Path) -> dict[str, Any]:
     """A declaration file as written, before any of it is modeled.
 
-    For the questions a `Catalog` cannot answer because modeling is what
-    discards them: which sections the file names *including* the ones no
-    dataclass claims, and what a manifest body holds when it is about to be
-    rewritten into a fixture. Both need the file rather than the object, and both
-    would otherwise reach for a second YAML parse — a second copy of the
-    grammar this module owns, invisible as a copy because it reads as opening a
-    file.
-
-    An empty file is `{}`, which is `load`'s own reading of one. A missing file
-    raises, for the same reason `load` lets one raise: nothing here can say what
-    a caller meant by a path that is not there.
+    A `Catalog` cannot answer for what modeling discards, such as a section that no
+    dataclass claims. An empty file is `{}`, and a missing one raises, as in `load`.
     """
     return parse_yaml(path.read_text()) or {}
 

@@ -83,12 +83,8 @@ def record(events: Iterable[Event], identity: runs.Identity, flags: dict | None 
                 written.record_outcome(
                     address, str(outcome.change.verdict), str(outcome.status), timing(event), outcome.message, str(outcome.kind)
                 )
-                # A failed write is an Issue too. `issues` held Refusals alone, which
-                # are raised exceptions — and a provider answering `Result(ok=False)`
-                # returns normally, so the record of a run that failed an install
-                # carried `issues: []` — the terminal said the install failed, the
-                # run exited 3, and the record a person would send to the fleet
-                # claimed nothing was wrong.
+                # A failed write is an Issue too. A provider answering
+                # `Result(ok=False)` returns normally, so no Refusal records it.
                 if not outcome.ok:
                     written.record_issue(event.resource, str(outcome.status), f'{outcome.change.item}: {outcome.message}')
             case Refusal() as refusal:

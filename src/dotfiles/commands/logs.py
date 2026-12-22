@@ -156,7 +156,7 @@ def row(entry: dict) -> Text:
 
     `Text.append` and never a marked-up string: this renders arbitrary command
     lines and file paths, and Rich reads `[...]` in them as a style tag. That is
-    the defect `report._render` carries a comment about, reached here on every
+    the defect `report.render` carries a comment about, reached here on every
     row that names a version or an array.
     """
     line = Text()

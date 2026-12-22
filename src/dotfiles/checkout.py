@@ -156,18 +156,9 @@ def report_stray_branch(repo: Path | None = None) -> None:
     """Say when the deployed config is coming from somewhere other than `main`.
 
     `repo` defaults to the base this run deploys, which is a checkout only under
-    `DOTFILES_DIR` or `uv run`. The branch name is already inside
-    `position.describe` as part of the upstream, where it reads as incidental. It
-    is not: the branch decides what the machine is running.
+    `DOTFILES_DIR` or `uv run`.
 
-    Deliberately a warning and not a refusal. Checking out a branch here is a
-    legitimate thing to do on purpose, and the failure it guards against is not
-    knowing — which a line of output fixes and a blocked command does not.
-
-    Beside `stray_branch` rather than in the command layer, because both write
-    verbs announce it and neither is a command: `reconcile` would otherwise reach
-    upward into the CLI that calls it, which is an import only a deferred one can
-    satisfy.
+    A warning and not a refusal, because deploying a branch on purpose is legitimate.
     """
     if stray := stray_branch(repo or paths.repo_root()):
         warn(f'deploying from branch {stray}, not {DEPLOYMENT_BRANCH} — this checkout decides what $HOME links to')

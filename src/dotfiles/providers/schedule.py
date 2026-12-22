@@ -101,14 +101,10 @@ series, so this cadence is what sets its resolution — how far a machine has
 moved, and how far behind another one it sits, are only answerable as often as
 someone measured.
 
-Ten minutes was the figure while the run was read as local: filesystem reads and
-version banners off binaries already on the box. `--refresh` is what makes it
-leave the machine, and the docstring above says so — one request per declared
-release, to one host, on an exact interval. Measured 2026-08-21: a single run
-spends 66 GitHub API calls, so one machine at the old cadence spent about 400 an
-hour. Against the 60-per-hour anonymous ceiling, which is charged per IP and
-shared by every host behind one egress, a single machine was already enough to
-keep that pool at zero for the whole hour."""
+A run refreshes, which is one request per declared release, to one host. Measured
+2026-08-21: a single run spends 66 GitHub API calls. The anonymous ceiling is 60 an
+hour, charged per IP and shared by every host behind one egress. So one machine on
+an hourly interval would hold that pool at zero."""
 
 
 UNIT_SECONDS = 30 * 60

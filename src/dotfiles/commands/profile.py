@@ -63,13 +63,8 @@ PLATFORM_NAMES = ', '.join(coordinates.PLATFORM_BUNDLES)
 def precondition_note(precondition: planning.Precondition) -> str:
     """The `[amd_gpu]` suffix on a row, or '' where the item has no precondition.
 
-    A named function rather than an f-string inside the render loop, because the
-    escape is the whole content: rich reads `[amd_gpu]` as a style tag and swallows
-    it silently, so an unescaped annotation is invisible on every entry that
-    declares one. A value that exists only inside a printed
-    sentence cannot be asserted without asserting the sentence — and asserting
-    the row means pinning a terminal width, which belongs to whoever ran the
-    command rather than to us.
+    The escape is load-bearing, because rich reads `[amd_gpu]` as a style tag and
+    swallows it silently.
     """
     return rf'  \[{precondition}]' if precondition else ''
 
@@ -115,16 +110,10 @@ def show_profile(
 def section(name: str, detail: str) -> None:
     """One group of the resolution, in the columns every report's sections use.
 
-    No mark, and that is the honest answer rather than a gap: this command resolves
-    a *declaration* and measures nothing, so there is no verdict to put in front of
-    the name. The column stays so a reader moving between this and `dotfiles plan`
-    finds each section's detail in the same place.
+    No mark, because this command measures nothing and has no verdict to show.
 
-    On stdout with the rows beneath it, unlike the reports, because here the
-    listing is the answer and `--json` carries the same thing. Sending it through
-    `render_row` would put a machine's declared plan on stderr and let `-q` remove
-    it — so the rows keep their own widths and take `EVIDENCE_INDENT` alone, which
-    is what makes a heading read as one.
+    On stdout with the rows beneath it, because here the listing is the answer.
+    `render_row` would put it on stderr and let `-q` remove it.
     """
     console.print()
     console.print(section_line(' ', name, detail))

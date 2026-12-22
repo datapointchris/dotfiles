@@ -84,7 +84,7 @@ class Phrase(StrEnum):
     stop.
 
     **What refuses a wording typed at a call site is the annotation, not a test.**
-    `counted_phrase`, `tally` and `reconcile._clause` each take a `Phrase`, so a
+    `counted_phrase`, `tally` and `reconcile.clause` each take a `Phrase`, so a
     literal is an argument-type error under `uv run mypy .` — a whole-repo
     pre-commit hook and a CI step. That reaches further than a walk of the call
     sites could: it refuses a wording arriving through a variable or a return
@@ -339,13 +339,8 @@ def tallies(result: ResourceResult) -> str:
 def tally(*counts: tuple[int, Phrase]) -> str:
     """The non-zero counts a section carries, in the punctuation every section uses.
 
-    Separate from `tallies` so a heading that is not a `ResourceResult` — an
-    `apply` group, `network check` — gets the same trailer from one owner. Zeroes
-    are dropped rather than printed down every line of a healthy machine.
-
-    A label rather than a clause, so no noun: this trailer rides on a heading that
-    has already named its subject, and `counted_phrase` is the shape for a line that has
-    not.
+    No noun, because the heading it follows names its subject. `counted_phrase` is
+    the shape for a line that has none.
     """
     shown = [f'{count} {label}' for count, label in counts if count]
     return f'  ·  {", ".join(shown)}' if shown else ''
@@ -354,14 +349,8 @@ def tally(*counts: tuple[int, Phrase]) -> str:
 def counted_phrase(count: int, phrase: Phrase, noun: str = 'item') -> str:
     """How many of a thing, and what is true of them.
 
-    The one shape every counted report line in `reconcile` is built from — a
-    resource's own detail, both read verbs' closing clauses, an `apply`'s closing
-    line, and the headings over what it walked past. The noun, the plural marker
-    and the spacing are decided here, so no site decides them again.
-
-    Never joined to the subjects here: only `reconcile._clause` knows the naming
-    limit, and a line that names its subjects is a longer sentence rather than a
-    different one.
+    Every counted report line in `reconcile` is built from this one. A line that
+    names its subjects goes through `reconcile.clause`.
     """
     return f'{count} {noun}(s) {phrase}'
 
@@ -445,16 +434,11 @@ def render_summary_row(verdict: str, name: str, detail: str, stream: Console) ->
 def render_verdict(word: str, subject: str, standing: str, sentence: str, stream: Console) -> None:
     """The run's answer, as a sentence about the machine: `✓ archlinux is converged — nothing to change`.
 
-    `word` picks the mark and color and is never printed: alone in front of the
-    sentence it reads as a verb (`converged nothing to change`). The machine is
-    the subject, and `standing` is a predicate whose tense says whether this run
-    moved it.
+    `word` picks the mark and color and is never printed, because in front of the
+    sentence it reads as a verb (`converged nothing to change`). `standing` is a
+    predicate whose tense says whether this run moved the machine.
 
-    Takes the predicate and the sentence rather than the results behind them: only
-    the fold knows what each verb keeps, and `apply` has no lens at all.
-
-    Ungated whatever `-q` says, because a run reporting by exit code alone is a
-    worse command rather than a quieter one.
+    Printed whatever `-q` says.
     """
     color = VERDICT_COLORS[word]
     stream.print(f'[{color}]{VERDICT_MARKS[word]} {subject} {standing}[/] — {sentence}')
@@ -552,13 +536,9 @@ def announce(address: str, detail: str) -> None:
 def retract() -> None:
     """Take back the progress line, now that the answer is ready to replace it.
 
-    Gated as `announce` is, because a run where nothing was written must not eat
-    the line above it.
-
-    **Gated again on `-v`, and that is the trap.** This erases *the line above*
-    rather than the announcement by identity, so it is only correct while nothing
-    printed in between. At DEBUG that is false: `engine._measure` and every
-    `processes.run` log to this console.
+    This erases *the line above*, whatever that is. So it is off where `announce`
+    writes nothing, and off under `-v`, where `engine.measure` and every
+    `processes.run` log to this console in between.
     """
     if not showing_evidence() or listing_everything() or not err_console.is_terminal:
         return

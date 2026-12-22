@@ -115,21 +115,12 @@ def pointed_at(
 ) -> str:
     """The value a flag carries, or the one a person points at in a list.
 
-    Click's own `prompt=` does this in one argument and is not used, for a reason
-    that showed up the moment it was tried: a prompt reaching EOF raises `Abort`,
-    which click exits 1 on, and 1 is `DRIFT` here — the machine differs from its
-    declaration. A pipeline that forgot a flag would report pending changes. A
-    missing required value is `USAGE`, and `BadParameter` is what says so.
+    Never click's own `prompt=`. A prompt reaching EOF raises `Abort`, and click exits
+    1 on it, which is `DRIFT` here. A pipeline that forgot a flag would then report
+    pending changes. `BadParameter` exits `USAGE`.
 
-    Listed by number rather than asking for the name, because a manifest name is
-    long, hyphenated and easy to typo, and the whole point of asking is that the
-    caller did not have one to hand.
-
-    A value that was passed is returned unexamined. Whether it names something
-    real is the caller's question and is answered where that question already
-    has one sentence — `profile.load` for a profile, the `axes.Arch`
-    annotation for a CPU. Checking here as well is how one tool comes to answer
-    "no such machine" two different ways.
+    A value that was passed is returned unexamined, because the caller checks whether
+    it names something real.
     """
     if value is not None:
         return value

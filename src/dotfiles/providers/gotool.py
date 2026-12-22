@@ -127,10 +127,8 @@ def tagged(version: str | None) -> bool:
     0)`, below every published release — so a currency comparison makes it
     permanently behind and reinstalls it on every apply.
 
-    **No single record is authoritative.** Across the declared tools every
-    combination occurs: pseudo-versioned with a correct banner, correctly tagged
-    with a `0.0.0` banner, correctly tagged with a `development` banner. Only the
-    module's failure announces itself, which is what this reads.
+    **The banner cannot answer this.** A pseudo-versioned binary can print a correct
+    one, and a correctly tagged binary can print `0.0.0` or `development`.
     """
     return bool(version) and version != UNVERSIONED and PSEUDO_VERSION.search(version or '') is None
 
@@ -176,18 +174,7 @@ def bundled(entry: catalog.GoTool) -> Path:
 
 
 def stage(entry: catalog.GoTool, version: str, target: Target) -> str:
-    """The release asset an offline bundle stages for this tool, by name.
-
-    Here rather than in the bundler because it is the same question this module
-    answers when installing — which file *is* this tool for this platform. The two
-    once answered it in different files off different data, the bundler expanding
-    `binary_pattern` and the installer globbing for whatever came out, so a pattern
-    change moved one and not the other, silently, on the one machine that needs
-    the bundle.
-
-    Only the name: which release, downloading it, verifying it and where it lands
-    in the bundle are the bundler's, and it is the only side with a network.
-    """
+    """The release asset an offline bundle stages for this tool, by name."""
     return releases.expand_pattern(entry.binary_pattern, version, target)
 
 

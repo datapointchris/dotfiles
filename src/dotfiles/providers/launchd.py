@@ -63,12 +63,10 @@ def loaded(label: str) -> bool:
 
 
 def bootout(label: str) -> Completed:
-    """Take the job out of launchd, for a machine that no longer declares it.
+    """Take the job out of launchd, for a machine that does not declare it.
 
-    Its own function rather than the first half of `reload`, because the two
-    differ in what a failure means: mid-reload a bootout of a job launchd does not
-    hold is the ordinary case and the bootstrap after it is the verdict, while
-    here it is the whole act and the caller reports what it said.
+    The caller reports a failure here. `reload` ignores one, because a bootout of a
+    job that launchd does not hold is its ordinary case.
     """
     return processes.run(['launchctl', 'bootout', f'{domain()}/{label}'], output=Output.QUIET)
 

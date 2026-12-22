@@ -35,12 +35,9 @@ class Output(StrEnum):
     STREAM = 'stream'
     """Merged and echoed to our stderr as it arrives, and kept. The default.
 
-    Merged and streamed rather than buffered for the reason
-    `install/run-installer.sh:34-38` records: buffering is what made a long
-    install look hung, and capturing stderr alone silently dropped TPM's cause,
-    which it prints on stdout. Echoed to *our* stderr because a shelled-out
-    installer's chatter is a diagnostic of this process — which is what keeps
-    `--json` parseable while it is talking.
+    Streamed, because a buffered install looks hung. Merged, because TPM prints the
+    cause of a failure on stdout. Echoed to *our* stderr, which keeps `--json`
+    parseable while an installer is talking.
     """
 
     DATA = 'data'
@@ -73,17 +70,12 @@ A credential is short, so the length cut is exactly what lets one through.
 SLOW_SECONDS = 5.0
 """How long a single command may take before the run says so unasked.
 
-Every command here is timed and written to the run's event stream at debug,
-which answers the question perfectly and only for somebody who already suspected
-a command was the answer. A run that stalls for five minutes and prints nothing
-gives nobody that suspicion, so a command over this threshold is an `info` record
-instead, which reaches the console at the default level.
+Every command is written to the run's event stream at debug. One over this
+threshold is an `info` record as well, which reaches the console at the default
+level.
 
-Five seconds because it has to sit above the slowest *legitimate* probe and below
-anything a person would call a stall. Measured across this fleet's records, the
-slowest ordinary command is `aws --version` at ~0.5s — a Python interpreter start
-— so five is an order of magnitude clear of normal and still names a stall long
-before the five minutes that prompted it.
+Five seconds sits above the slowest *legitimate* probe, `aws --version` at about
+0.5s, and below anything a person would call a stall.
 
 Deliberately applied to `Output.QUIET` alone. A streaming command is an install,
 minutes are its normal cost, and it is already narrating itself on screen. An
@@ -133,19 +125,12 @@ class Completed:
     stdout: str = ''
     """The answer alone. Parse this; `transcript` is for reading, not for parsing.
 
-    `transcript` is stdout and stderr concatenated, which is right for a diagnosis
-    — `go install`'s TLS error and npm's warnings are the whole point of keeping
-    it — and wrong for anything that reads fields out of lines. `brew outdated
-    --formula --quiet` printed one package and brew's auto-update wrote a `✔︎`
-    progress line to stderr, so the currency row reported `2 brew package(s)
-    behind: ollama, ✔︎`. `syspkg._names` already carried a guard against apt's
-    chatter, which is the same disease treated one manager at a time.
+    `transcript` is stdout and stderr concatenated. brew's auto-update writes a `✔︎`
+    progress line to stderr, so reading `brew outdated` out of `transcript` would
+    count that line as a package.
 
-    Only `Output.QUIET` separates the two. `Output.STREAM` redirects stderr into
-    the stdout pipe deliberately, so there is no separated answer to give and this
-    stays empty rather than handing back the merged text under a name that says
-    otherwise — empty parses to nothing, where merged text parses to something
-    wrong.
+    Only `Output.QUIET` separates the two. `Output.STREAM` merges stderr into the
+    stdout pipe, so this stays empty there.
     """
 
     @property
@@ -166,53 +151,27 @@ def run(
 ) -> Completed:
     """Run a command. See `Output` for where its output goes and why.
 
-    `unset` removes variables, which `env` cannot: it merges over this process's
-    environment, so the most it can do is blank one. TPM is the case that needs
-    the difference — `$TMUX` names the live server's socket and outranks the
-    `TMUX_TMPDIR` a caller sets, so a plugin install started from inside a session
-    drives the user's real tmux however carefully the rest is arranged, and an
-    empty `$TMUX` is set rather than absent.
+    `unset` removes a variable, which `env` can only blank. `$TMUX` needs it, because
+    it outranks the `TMUX_TMPDIR` a caller sets. A plugin install started inside a
+    session would otherwise drive the user's real tmux.
 
-    `show` filters what reaches the terminal without touching what is kept:
-    returning None swallows a line, and the transcript is whole either way. Both
-    plugin managers need it — lazy.nvim's headless output is fifty plugins' raw git
-    spew, and sending that to a file instead leaves a fresh install with nothing on
-    screen for minutes.
+    `show` filters what reaches the terminal. Returning None swallows a line, and the
+    transcript is whole either way.
 
-    `timeout` is for a caller that is *asking* rather than *installing*: a probe
-    that has not answered is not answering, and one that never returns takes the
-    whole run with it. A version probe runs whatever binary a declaration names,
-    and a GUI blocks on its event loop until a person closes a window, which on a
-    scheduled check is never. Refused for STREAM, where minutes are a normal
-    install rather than a hang, and where the reader loop would not observe a
-    deadline anyway.
+    `timeout` is for a probe. A version probe runs whatever binary a declaration
+    names, and a GUI blocks until a person closes its window, which on a scheduled
+    check is never.
 
-    `stdin_text` is the one way to send a child anything, and it is `QUIET` only.
-    A git credential helper is the case: its request arrives on stdin as
-    `protocol=https\\nhost=...\\n\\n` and there is no flag spelling of it. Supplying
-    bytes is the opposite of the hazard below — the child reads a value this
-    process chose and then EOF, rather than whatever terminal happened to be
-    wired up — so the guarantee that closed stdin gives every other caller is
-    unchanged. Refused for STREAM and DATA because neither captures the answer
-    that would make writing worth it.
+    `stdin_text` is the one way to send a child anything. A git credential helper
+    takes its request on stdin alone.
 
-    **Every other child's stdin is closed, on every branch, rather than inherited.**
-    `yay -S --needed --noconfirm` still opens a menu when a name has several AUR
-    providers — `--noconfirm` bypasses pacman's "Are you sure?" questions and
-    nothing else, by pacman's own manual — and that menu reads its answer with
-    `fgets(stdin, ...)`, unlike sudo's password prompt, which opens `/dev/tty`
-    directly and so does not care what stdin is. Left inherited, the menu blocks
-    on whatever this process's stdin happens to be: a real terminal when a person
-    runs `dotfiles apply` by hand, which is a question nobody is watching for in
-    the middle of a package transaction. Closed here, the read is EOF every time,
-    which every caller observed to take the listed default — turning that from an
-    accident of how stdin was wired into a guarantee this module makes.
+    **Every other child's stdin is closed rather than inherited.** `yay --noconfirm`
+    still opens a menu when a name has several AUR providers, and that menu reads
+    stdin. Closed, the read is EOF and the menu takes its default. sudo's password
+    prompt opens `/dev/tty`, so it still works.
 
-    A missing binary is exit 127, not an exception. Every caller here already
-    branches on the exit code, and several run something a machine may legitimately
-    not have — `hyprctl` on a box with no compositor. Raising would mean each of
-    those call sites needs its own `shutil.which` guard, and the one that forgets
-    is a crash rather than a reported failure.
+    A missing binary is exit 127, not an exception, because a machine may
+    legitimately lack one, such as `hyprctl` on a box with no compositor.
     """
     argv = tuple(command)
     environment = with_github_token_for_git({**os.environ, **(env or {})})
@@ -232,16 +191,10 @@ def run(
     def answered(completed: Completed) -> Completed:
         """Every command, on the way out, whichever of the five exits it took.
 
-        The transcript only when the command failed. A successful `apt-get
-        install` is thousands of lines nobody will ever read, and keeping all of
-        them is how a debug stream turns into something people switch off — while
-        a failed one is the entire reason the stream exists.
-
-        The exception is a *short* successful answer, kept up to `ANSWER_LIMIT`.
-        A version probe succeeds and its whole meaning is the one line it prints,
-        so recording only the argv and the exit code makes a permanently stale item
-        undiagnosable from the record: the probe appears to have run fine, on every
-        run, and the drift can only be read by logging into the machine.
+        The transcript only when the command failed, because a successful `apt-get
+        install` is thousands of lines. A *short* successful answer is kept up to
+        `ANSWER_LIMIT`, because the line a version probe prints is what explains an
+        item that stays stale.
         """
         seconds = round(time.perf_counter() - began, 3)
         fields = {
@@ -266,14 +219,9 @@ def run(
     def missing(problem: OSError) -> Completed:
         """A command the kernel would not start, reported as a shell reports one.
 
-        Every `OSError` and not only the not-found and permission cases. `Exec
-        format error` is a bare `OSError` — a PE32 binary reached on Linux, an
-        architecture mismatch, a script with no interpreter — and an escaping one
-        travels out of the provider, out of `observe`, and into a `Refusal` that
-        takes a whole resource's measurement with it. A WSL container is where
-        that is reachable: `win32yank` is a declared Windows executable with no
-        Windows under it, and one unrunnable binary makes every package
-        unmeasurable.
+        Every `OSError`, because `Exec format error` is a bare one, such as
+        `win32yank` in a WSL container with no Windows under it. One that escaped
+        would take a whole resource's measurement with it.
         """
         return answered(Completed(command=argv, returncode=NOT_FOUND, transcript=f'{argv[0]}: {problem.strerror}'))
 

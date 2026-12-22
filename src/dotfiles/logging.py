@@ -67,7 +67,7 @@ def choose_console(verbose: int = 0, quiet: bool = False) -> None:
 
     The second `-v` un-silences the HTTP client rather than moving the level
     again: DEBUG is already the bottom, and the only detail still withheld there
-    is the per-request line `_quiet_the_http_client` pins to WARNING.
+    is the per-request line `http_client_level` pins to WARNING.
 
     Called with neither flag it clears the choice, so the default restores
     `DOTFILES_LOG_LEVEL` instead of leaving a previous verb's answer in place.
@@ -228,14 +228,8 @@ def configure(event_log: Path | None = None) -> None:
 def bind_run(run_id: str, host: str) -> None:
     """Stamp every later event with the run it belongs to.
 
-    Through contextvars rather than a bound logger passed around, so a function
-    deep in a provider logs the run id without taking it as an argument.
-
-    **`host`, because that is the value, and `machine` is taken.** The run record
-    and `status-<box>.json` both key `machine` on the manifest, and two boxes share
-    one — so a stream keyed on the box under that word puts one box's stream and
-    its record in different groups of any fold across the directory the fleet
-    shares.
+    **`host`, because `machine` is taken.** The run record and `status-<box>.json`
+    both use `machine` for the profile's name, which two boxes can share.
     """
     structlog.contextvars.bind_contextvars(run_id=run_id, host=host)
 
@@ -248,16 +242,8 @@ def clear_run() -> None:
 def bound(**fields: str) -> Iterator[None]:
     """Stamp every event emitted inside the block, and take the fields back off after.
 
-    The walk is what knows which resource is being examined; `processes` is what
-    emits the lines and is deliberately below it, so neither can name the other.
-    Contextvars are what carry the answer across that gap without a logger being
-    threaded through four call layers — the same mechanism `bind_run` already uses
-    for the run id.
-
-    This attributes lines that exist rather than adding any, which is why it does
-    not reopen the argument in `docs/architecture/observability.md` against
-    logging the walk: an address on a `ran` line says which section spent the
-    time, and the record still owns every verdict.
+    The walk knows which resource is being examined, and `processes` emits the lines
+    far below it. An address on a `ran` line says which section spent the time.
     """
     with structlog.contextvars.bound_contextvars(**fields):
         yield
