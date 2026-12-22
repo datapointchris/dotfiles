@@ -968,12 +968,14 @@ def packages_show(name: str = typer.Argument(..., help='Package name'), as_json:
     epilog=(
         'Examples:\n\n'
         'dotfiles packages search lsp — is a language server declared already\n\n'
-        'dotfiles packages search git — every entry naming git, by any field'
+        'dotfiles packages search git — every entry naming git, by any field\n\n'
+        'dotfiles packages search git --json — the same, for a script'
     ),
 )
-def packages_search(query: str = typer.Argument(..., help='Substring to match')) -> None:
+def packages_search(query: str = typer.Argument(..., help='Substring to match'), as_json: bool = JsonOption) -> None:
     """Search declared packages by name, description or tag."""
-    emit_text(render_matching(query, declaration.matching(query)))
+    found = declaration.matching(query)
+    emit_json([one.as_dict() for one in found]) if as_json else emit_text(render_matching(query, found))
 
 
 @packages_app.command(
@@ -1006,15 +1008,19 @@ def toolchains_list(as_json: bool = JsonOption) -> None:
 
 @toolchains_app.command(
     'show',
-    epilog='Examples:\n\ndotfiles toolchains show go — how one runtime is declared',
+    epilog=(
+        'Examples:\n\ndotfiles toolchains show go — how one runtime is declared'
+        '\n\ndotfiles toolchains show go --json — the same, for a script'
+    ),
 )
-def toolchains_show(name: str = typer.Argument(..., help='Toolchain name')) -> None:
+def toolchains_show(name: str = typer.Argument(..., help='Toolchain name'), as_json: bool = JsonOption) -> None:
     """Show one runtime's row under `runtimes` in packages.yml.
 
     Scoped to the rows `list` beside it prints, so it answers for a runtime and
     never for a package. `packages show` is the door onto the whole declaration.
     """
-    emit_text(render_shown(declaration.shown(name, registry.sections_for('toolchains'))))
+    found = declaration.shown(name, registry.sections_for('toolchains'))
+    emit_json([one.as_dict() for one in found]) if as_json else emit_text(render_shown(found))
 
 
 @plugins_app.command(
