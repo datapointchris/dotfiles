@@ -82,7 +82,7 @@ def apply(session: Session) -> list:
     a symlink pass does needs root.
     """
     actionable = [change for change in changes(session) if change.actionable]
-    return symlinks.RESOURCE.perform_batch(session, actionable, Privilege()) if actionable else []
+    return symlinks.SymlinksResource().perform_batch(session, actionable, Privilege()) if actionable else []
 
 
 def through_current(home: Path, target: str) -> str:

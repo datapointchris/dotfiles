@@ -60,10 +60,9 @@ class Kind(enum.StrEnum):
     DECLARATION_INVALID = 'declaration-invalid'
     """The repo asked for something that cannot be dispatched or does not exist.
 
-    A `packages.yml` row with no function behind it, a planned item carrying the
-    wrong entry type, a monorepo subdirectory upstream has renamed. The fix is in
-    this repo, never on the machine — which is what separates it from every other
-    member here.
+    A `packages.yml` row with no function behind it, or a monorepo subdirectory
+    upstream has renamed. The fix is in this repo, never on the machine — which is
+    what separates it from every other member here.
     """
 
     PREREQUISITE_MISSING = 'prerequisite-missing'

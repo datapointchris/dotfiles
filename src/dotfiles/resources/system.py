@@ -43,6 +43,7 @@ from dotfiles.resources import Change
 from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
 from dotfiles.resources import Repair
+from dotfiles.resources import Resource
 from dotfiles.resources import Verdict
 from dotfiles.resources import advice_for
 from dotfiles.resources import repair_for
@@ -495,4 +496,4 @@ def observe_config(items: list[DesiredItem], session: Session) -> dict[str, sysc
     return states
 
 
-RESOURCE = SystemResource()
+RESOURCE: Resource[Session, Observed] = SystemResource()

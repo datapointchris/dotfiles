@@ -45,6 +45,7 @@ from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
 from dotfiles.resources import OutcomeStatus
 from dotfiles.resources import Repair
+from dotfiles.resources import Resource
 from dotfiles.resources import Verdict
 from dotfiles.session import Session
 from dotfiles.symlinks import core
@@ -370,4 +371,4 @@ def prune(change: Change, target: Path) -> Outcome:
     return Outcome(change, OutcomeStatus.DONE, f'removed {target}')
 
 
-RESOURCE = SymlinksResource()
+RESOURCE: Resource[Session, Observed] = SymlinksResource()

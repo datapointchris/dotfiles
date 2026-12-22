@@ -34,6 +34,7 @@ from dotfiles.resources import Change
 from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
 from dotfiles.resources import Repair
+from dotfiles.resources import Resource
 from dotfiles.resources import Verdict
 from dotfiles.session import Session
 
@@ -361,4 +362,4 @@ def declared_floor(item: DesiredItem) -> str:
     return entry.min_version or entry.version
 
 
-RESOURCE = ToolchainsResource()
+RESOURCE: Resource[Session, Observed] = ToolchainsResource()

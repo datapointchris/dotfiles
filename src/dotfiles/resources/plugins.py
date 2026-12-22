@@ -39,6 +39,7 @@ from dotfiles.resources import Change
 from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
 from dotfiles.resources import Repair
+from dotfiles.resources import Resource
 from dotfiles.resources import Verdict
 from dotfiles.resources import advice_for
 from dotfiles.resources import repair_for
@@ -374,4 +375,4 @@ def units(plan: Plan) -> tuple[tuple[DesiredItem, Provider], ...]:
     return tuple((item, provider) for item, provider in pairs if provider is not None)
 
 
-RESOURCE = PluginsResource()
+RESOURCE: Resource[Session, Observed] = PluginsResource()

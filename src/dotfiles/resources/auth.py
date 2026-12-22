@@ -63,6 +63,7 @@ from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
 from dotfiles.resources import OutcomeStatus
 from dotfiles.resources import Repair
+from dotfiles.resources import Resource
 from dotfiles.resources import Verdict
 from dotfiles.session import Session
 
@@ -485,4 +486,4 @@ PROBES: dict[str, Probe] = {
 """
 
 
-RESOURCE = AuthResource()
+RESOURCE: Resource[Session, Observed] = AuthResource()

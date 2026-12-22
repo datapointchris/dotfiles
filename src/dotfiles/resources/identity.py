@@ -60,6 +60,7 @@ from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
 from dotfiles.resources import OutcomeStatus
 from dotfiles.resources import Repair
+from dotfiles.resources import Resource
 from dotfiles.resources import Verdict
 from dotfiles.session import Session
 
@@ -382,4 +383,4 @@ def override(field: str, repo: Path) -> str:
     return result.stdout.strip() if result.ok else ''
 
 
-RESOURCE = IdentityResource()
+RESOURCE: Resource[Session, Observed] = IdentityResource()

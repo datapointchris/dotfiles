@@ -17,6 +17,7 @@ import dataclasses as dc
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
+from typing import Any
 
 from dotfiles import logging
 from dotfiles import registry
@@ -266,7 +267,7 @@ def providers_of(addresses: frozenset[str]) -> frozenset[str]:
     return frozenset(provider.name for provider in registry.PROVIDERS if provider.resource in whole)
 
 
-def resources() -> dict[str, Resource]:
+def resources() -> dict[str, Resource[Session, Any]]:
     """Every resource, keyed by address and ordered as `vocabulary.RESOURCES` is.
 
     Measuring and printing order, not the order work happens in: that is
@@ -277,7 +278,7 @@ def resources() -> dict[str, Resource]:
     reaches into `providers/`, and importing the whole tree to ask the CLI for its
     help text is what made `--help` slow enough to notice.
     """
-    known: dict[str, Resource] = {
+    known: dict[str, Resource[Session, Any]] = {
         'packages': packages.RESOURCE,
         'toolchains': toolchains.RESOURCE,
         'plugins': plugins.RESOURCE,
@@ -462,7 +463,7 @@ def owner(event: Event) -> tuple[str, str]:
     return (event.resource, desired.provider if desired else '')
 
 
-def act(session: Session, resource: Resource, group: list[Event], privilege: Escalates) -> Iterator[Event]:
+def act(session: Session, resource: Resource[Session, Any], group: list[Event], privilege: Escalates) -> Iterator[Event]:
     """One group's repairs, isolated at the granularity the resource acts at.
 
     Item by item unless the resource declares itself `Batched` and there is more
@@ -485,7 +486,9 @@ def act(session: Session, resource: Resource, group: list[Event], privilege: Esc
             yield Event(event.resource, outcome, stage=change.stage, timing=clock.finish())
 
 
-def act_together(session: Session, resource: Batched, group: list[Event], changes: list[Change], privilege: Escalates) -> Iterator[Event]:
+def act_together(
+    session: Session, resource: Batched[Session], group: list[Event], changes: list[Change], privilege: Escalates
+) -> Iterator[Event]:
     """One transaction, and the isolation that is honest about being one.
 
     A raising batch takes its whole group down, unlike the item-by-item path. That
@@ -511,7 +514,7 @@ def act_together(session: Session, resource: Batched, group: list[Event], change
         yield Event(event.resource, outcome, stage=outcome.change.stage, timing=timing if index == 0 else None)
 
 
-def measure(session: Session, address: str, resource: Resource, plan: Plan) -> Iterator[Event]:
+def measure(session: Session, address: str, resource: Resource[Session, Any], plan: Plan) -> Iterator[Event]:
     # Before the clock starts, and before anything reaches the world. A reader
     # that only ever hears from a resource once it has finished cannot say which
     # one a long silence belongs to, and the silence is where the question gets
