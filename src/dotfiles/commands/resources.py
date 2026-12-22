@@ -793,10 +793,8 @@ LEAVES: dict[tuple[str, str], Leaf] = {
     ('auth', 'plan'): Leaf(
         help="""Show what `apply` would do about a missing credential, which is nothing.
 
-        Here because `plan` is the rehearsal of `apply` everywhere else and a resource
-        that answered one verb and not the other would be the asymmetry
-        `test_conformance.py` exists to catch. It reports converged whatever it finds:
-        every finding is `BY_HAND`, so there is nothing for the write half to keep.
+        A login is a person's to do, so this reports converged whatever it finds.
+        `dotfiles auth check` names the tools that still need one.
         """,
         examples=('dotfiles auth plan — confirms apply leaves logins to a person',),
     ),
@@ -816,9 +814,8 @@ LEAVES: dict[tuple[str, str], Leaf] = {
     ('credentials', 'plan'): Leaf(
         help="""Show what `apply` would do about a broken credential helper, which is nothing.
 
-        Here for the same reason `auth plan` is: `plan` rehearses `apply` everywhere
-        else, and a resource answering one verb and not the other is the asymmetry
-        `test_conformance.py` exists to catch.
+        The repair is a person's to make. `dotfiles credentials check` names the helpers
+        that will not run.
         """,
         examples=('dotfiles credentials plan — confirms apply leaves helpers to a person',),
     ),
