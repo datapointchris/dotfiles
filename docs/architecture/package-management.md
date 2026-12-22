@@ -231,7 +231,8 @@ Evidence that a declared item is installed is the provider's own, in
 `src/dotfiles/evidence.py`. Two fields on the declaration are the editor's job
 there. Declare `command` where the binary name differs from the entry name
 (`markdownlint-cli` → `markdownlint`, `awscli` → `aws`). Declare `installed_path`
-for an entry that installs no binary — `bashselfupdate` is a sourced library.
+for an entry that PATH cannot answer for. `bashselfupdate` is a sourced library,
+and `rust-analyzer` sits behind a rustup proxy that is on PATH without it.
 Without those, an installed tool reads as missing forever, which is the failure
 mode that makes a checker get ignored.
 

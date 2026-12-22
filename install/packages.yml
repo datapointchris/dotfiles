@@ -1276,6 +1276,15 @@ custom_installers:
     url: https://dl.influxdata.com/telegraf/releases
     description: Agent that reads host, cgroup and service metrics and sends them on (InfluxData's signed tarball)
 
+  # For editing Rust, so a tool set names it only for boxes where Rust is written.
+  # A Rust CLI needs none of it. `{target}` is the box's Rust target triple.
+  # rustup's proxy on PATH is there without the component, so the path in the
+  # toolchain is the only evidence. docs/reference/platforms/tools.md says why no
+  # other copy of the binary works.
+  - name: rust-analyzer
+    installed_path: ~/.rustup/toolchains/stable-{target}/bin/rust-analyzer
+    description: Rust language server, added to rustup's stable toolchain
+
   # Installed before font and theme, which source it for their `update` command
   # and daily update notice. Both bootstrap it themselves if it is missing, so
   # ordering here is a convenience rather than a hard dependency.

@@ -75,7 +75,7 @@ def bash(fake_bin: Path) -> None:
 def put_in_place(home: Path, entry: catalog.CustomInstaller) -> Path:
     """This tool at an old version: its checkout where it has one, and its binary."""
     if entry.installed_path:
-        Path(entry.installed_path).expanduser().mkdir(parents=True)
+        Path(custom.installed_path(entry.installed_path, LINUX)).expanduser().mkdir(parents=True)
     (home / '.local' / 'share' / entry.name / '.git').mkdir(parents=True)
     return executable(home / '.local' / 'bin', entry.executable, OLD)
 

@@ -51,6 +51,23 @@ bundle stages it. So the node toolchain accepts the system package's `node` on a
 offline run. Online it accepts fnm's default alias alone, so a machine missing
 that alias gets it on the next apply.
 
+## rust-analyzer comes from rustup, because its proxy hides every other copy
+
+rustup puts a `rust-analyzer` proxy in `~/.cargo/bin`. The proxy runs the copy
+inside the active toolchain. It is there whether or not that toolchain holds the
+component, and it exits 1 where the component is absent. When a GitHub release,
+pacman or brew installs another copy, the proxy sits ahead of it on PATH and that
+copy never runs. brew also has no Intel bottle.
+
+When a repo's `rust-toolchain.toml` lists the component, rustup fetches it on
+first use. When a repo pins nothing, the proxy runs the default toolchain's copy.
+The `rust-analyzer` row in `install/packages.yml` installs that copy.
+`~/rust-toolchain.toml` would reach every repo under `$HOME` too, but it
+overrides `rustup default` there.
+
+The language server serves only the editing of Rust, so no shared tool set names
+the row. Running a Rust CLI never needs it.
+
 ## npm's prefix is set twice, because the two stages run in the wrong order
 
 npm's global prefix points at `~/.local/share/npm` through an XDG-located user

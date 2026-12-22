@@ -4,10 +4,10 @@
 `providers/ghrelease.py` is an engine with the variation pushed into a data
 class. These are the opposite, and that is what `custom_installers` means:
 a vendor install script, an S3 bucket with a GPG trust root, a HashiCorp mirror
-carrying its own checksums file, git repos with a build, and git's own source
-compiled. No engine fits them, so this is a function each and a dispatch table,
-and the only shared machinery is the part that genuinely is shared — staging a
-vendor script from the offline bundle or the network, and running it.
+carrying its own checksums file, git repos with a build, and a component that
+rustup adds. No engine fits them, so this is a function each and a dispatch
+table, and the only shared machinery is the part that genuinely is shared —
+staging a vendor script from the offline bundle or the network, and running it.
 
 The install/update split goes the way it went for releases. Each script had two
 modes, and which one ran decided whether a tool already present was upgraded;
@@ -25,7 +25,7 @@ what converging means:
     claude-code              the install script is the update, so run it
     bats, terraform-ls       clone or download at the tag upstream reports
     telegraf                 download the signed tarball at the tag upstream reports
-    git                    clone the tag upstream reports, and build it
+    rust-analyzer            rustup adds it to the stable toolchain, whose release it shares
     mount-s3                 the bucket serves `latest/`, so just fetch it
     awscli                   AWS's installer takes `--update`, so run it
 
@@ -60,6 +60,7 @@ from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import bin_dir
+from dotfiles.providers import cargo
 from dotfiles.providers import local_dir
 from dotfiles.providers import script
 from dotfiles.providers import unreadable_kind
@@ -114,6 +115,15 @@ def hosts(entry: catalog.CustomInstaller, target: Target) -> routing.ItemHosts:
         download=routing.hosts_of(source.url for source in sources(entry, target)),
         update=routing.hosts_of([git_repo(entry)]) if INSTALLERS.get(entry.name) is checkout_tool else None,
     )
+
+
+def installed_path(declared: str, target: Target) -> str:
+    """A declared `installed_path` as it reads on `target`, with `{target}` filled by its Rust triple.
+
+    rustup names a toolchain's directory after the triple, so one spelling cannot
+    serve a Mac and a Linux desk.
+    """
+    return declared.replace('{target}', cargo.triple(target))
 
 
 def missing_parts(entry: catalog.CustomInstaller) -> tuple[str, ...]:
@@ -225,6 +235,14 @@ def telegraf_sources(entry: catalog.CustomInstaller, target: Target) -> tuple[So
     return (Source(f'{entry.url.rsplit("/", 1)[0]}/'), Source(TELEGRAF_KEY_URL))
 
 
+RUST_STABLE_CHANNEL = f'https://{routing.RUST_DIST}/dist/channel-rust-stable.toml.sha256'
+"""The digest beside the stable channel's manifest, on the host rustup downloads every component from."""
+
+
+def rust_analyzer_sources(entry: catalog.CustomInstaller, target: Target) -> tuple[Source, ...]:
+    return (Source(RUST_STABLE_CHANNEL),)
+
+
 SOURCES: dict[str, Callable[[catalog.CustomInstaller, Target], tuple[Source, ...]]] = {
     'theme': script_and_clone,
     'font': script_and_clone,
@@ -236,6 +254,7 @@ SOURCES: dict[str, Callable[[catalog.CustomInstaller, Target], tuple[Source, ...
     'mount-s3': mount_s3_sources,
     'terraform-ls': terraform_ls_sources,
     'telegraf': telegraf_sources,
+    'rust-analyzer': rust_analyzer_sources,
 }
 
 
@@ -827,6 +846,39 @@ def git_repo(entry: catalog.CustomInstaller) -> str:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# A component of rustup's toolchain
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def rust_analyzer(request: Request) -> Result:
+    """The Rust language server, for a repo that pins no toolchain of its own.
+
+    The toolchain is named because a bare `component add` acts on the active one,
+    which inside a pinned repo is that repo's. The binary is run by its path in the
+    toolchain, because `~/.cargo/bin/rust-analyzer` is rustup's proxy and is there
+    whether or not the component is.
+    """
+    landed = Path(installed_path(request.entry.installed_path, request.target)).expanduser()
+    if kept := left_alone(request, landed.exists(), RUST_STABLE_CHANNEL):
+        return kept
+    if stopped := cannot_reach(request, 'rust-analyzer', RUST_STABLE_CHANNEL):
+        return stopped
+    rustup = cargo.cargo_bin() / 'rustup'
+    if not rustup.is_file():
+        return Result(False, f'rust-analyzer is a rustup component, and there is no rustup at {rustup}', kind=Kind.PREREQUISITE_MISSING)
+
+    named = f'stable-{cargo.triple(request.target)}'
+    added = processes.run([str(rustup), 'component', 'add', '--toolchain', named, 'rust-analyzer'])
+    if not added.ok:
+        return Result(False, f'rustup component add rust-analyzer exited {added.returncode} for {named}', kind=Kind.COMMAND_FAILED)
+
+    reported = processes.run([str(landed), '--version'], output=Output.QUIET)
+    if not reported.ok:
+        return Result(False, f'rustup added rust-analyzer to {named}, and {landed} does not run', kind=Kind.VERIFY_FAILED)
+    return Result(True, f'{reported.transcript.strip()} in {named}', kind=Kind.APPLIED)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 
 
 def place(binary: Path, executable: str) -> Result | None:
@@ -860,6 +912,7 @@ INSTALLERS: dict[str, Installer] = {
     'terraform-ls': terraform_ls,
     'telegraf': telegraf,
     'bats': bats,
+    'rust-analyzer': rust_analyzer,
 }
 """Which function installs which entry.
 

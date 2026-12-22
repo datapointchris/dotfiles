@@ -20,6 +20,10 @@ from typing import Any
 
 from dotfiles import catalog
 from dotfiles import paths
+from dotfiles.coordinates import OSFamily
+from dotfiles.coordinates import Target
+from dotfiles.coordinates import detect_arch
+from dotfiles.providers import custom
 from dotfiles.refusal import Refusal
 from dotfiles.vocabulary import ExitCode
 
@@ -138,12 +142,13 @@ def check_installed(pkg: dict[str, Any], current: Platform) -> tuple[InstallStat
         if link_path.exists():
             return InstallStatus.INSTALLED, str(link_path)
 
-    # An explicit path, for the entries that install no binary at all — a sourced
-    # bash library has nothing for `which` to find, and would read as missing
-    # forever.
+    # An explicit path, for the entries that PATH cannot answer for. A sourced bash
+    # library has nothing for `which` to find, and rustup's proxy answers for
+    # rust-analyzer whether or not the component is installed.
     installed_path = pkg.get('installed_path', '')
     if installed_path:
-        target = Path(installed_path).expanduser()
+        family = OSFamily.DARWIN if current is Platform.MACOS else OSFamily.LINUX
+        target = Path(custom.installed_path(installed_path, Target(family, detect_arch()))).expanduser()
         if target.exists():
             return InstallStatus.INSTALLED, str(target)
         return InstallStatus.NOT_INSTALLED, None

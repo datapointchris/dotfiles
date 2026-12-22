@@ -211,6 +211,7 @@ class CatalogProvider(Provider):
 
     def plan(self, machine: machines.Machine, declaration: catalogs.Catalog, planned: tuple[DesiredItem, ...]) -> tuple[DesiredItem, ...]:
         subscription = machine.subscription(self.section)
+        target = coordinates.target_for(machine.coordinates)
         return tuple(
             DesiredItem(
                 section=self.section,
@@ -219,7 +220,7 @@ class CatalogProvider(Provider):
                 stage=self.stage,
                 name=entry.name,
                 executable=executable_of(entry),
-                evidence_path=getattr(entry, 'installed_path', ''),
+                evidence_path=custom.installed_path(getattr(entry, 'installed_path', ''), target),
                 precondition=precondition_of(entry),
                 entry=subscription.resolved(entry),
                 reason=Reason(self.section, selector_of(self.section, machine, entry.name)),
