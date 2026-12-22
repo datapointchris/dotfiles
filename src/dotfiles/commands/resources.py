@@ -5,17 +5,22 @@ structural rather than a promise: nothing here takes a `--dry-run`, because ther
 is no code path a flag could switch off.
 
 Every noun's `plan`, `check` and `apply` are driven by the Resource protocol in
-`resources/`. The verbs that browse the declaration ask `declaration.py` for data, and
+`resources/`. `register` builds each one from the noun's row in
+`registered_resources.py`, which decides its options, and its entry in `LEAVES`, which
+holds its help. The verbs that browse the declaration ask `declaration.py` for data, and
 `render_declared_packages.py` words it.
 """
 
 from __future__ import annotations
 
+import dataclasses as dc
 import datetime as dt
+import inspect
 import shutil
 from collections.abc import Sequence
 from itertools import chain
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -32,9 +37,6 @@ from dotfiles import paths
 from dotfiles import reconcile
 from dotfiles import registry
 from dotfiles import status
-from dotfiles.commands import EACH_PLUGIN_REMOTE
-from dotfiles.commands import RELEASES_AND_MANAGERS
-from dotfiles.commands import THE_MANAGERS
 from dotfiles.commands import ProfileOption
 from dotfiles.commands import QuietOption
 from dotfiles.commands import VerboseOption
@@ -55,6 +57,8 @@ from dotfiles.output import error
 from dotfiles.output import hint
 from dotfiles.output import render_result
 from dotfiles.output import warn
+from dotfiles.registered_resources import REGISTERED
+from dotfiles.registered_resources import RegisteredResource
 from dotfiles.resources import auth
 from dotfiles.resources import credentials
 from dotfiles.resources import symlinks
@@ -62,6 +66,7 @@ from dotfiles.results import Lens
 from dotfiles.results import ResourceResult
 from dotfiles.session import Session
 from dotfiles.symlinks import core
+from dotfiles.vocabulary import RECONCILE_VERBS
 from dotfiles.vocabulary import ExitCode
 from dotfiles.vocabulary import address as addressed
 
@@ -112,13 +117,9 @@ def survey(
 ) -> None:
     """One noun's selection, through the same engine and the same fold the composite uses.
 
-    **`refresh` has no default, so every door states its own answer.** Both answers
-    are live, and failing fast beats defaulting: a parameter defaulted to what its
-    first callers wanted has every site written afterwards silently answering for
-    them. That is not hypothetical here —
-    `system` and `plugins` each spent a release answering `False` while the
-    composite verbs measured, and a person found both. The parser is the one check
-    that reaches a door nobody has written yet.
+    **`refresh` has no default, because both answers are live.** A default would answer
+    silently for a caller that never asked. `converge_or_survey` takes it from the row: a
+    resource whose `currency` names nobody to ask passes False.
 
     One noun, not always one resource: `--source` selects by address, and an
     address carries its own resource, so a section whose runtime is declared
@@ -323,13 +324,28 @@ DiscardDriftOption = typer.Option(
 GenerationOption = typer.Option(None, '--generation', min=1, help='Switch ~ to this kept generation rather than writing one')
 
 
+def refuse_force_where_copying(profile: Path | None) -> None:
+    """Refuse `symlinks apply --force` on a machine that deploys by copy, where it decides nothing.
+
+    Above the run record and not inside the resource: this is a fact about how the
+    command was typed, and the run it would authorize is the run that happens anyway —
+    so a record filed under it would answer for nothing.
+    """
+    session = Session.resolve(profile)
+    if session.machine.wants(symlinks.DEPLOY_BY_COPY):
+        raise core.ForceUnavailable(
+            f'--force decides nothing on {session.machine_name}, which deploys by copy rather than by symlink',
+            advice=core.FORCE_ADVICE,
+        )
+
+
 def apply_resource(
     resource: str,
-    profile: Path | None,
-    offline: bool,
-    source: str | None,
-    owner: str | None = None,
     *,
+    profile: Path | None,
+    offline: bool = False,
+    source: str | None = None,
+    owner: str | None = None,
     entries: frozenset[str] = frozenset(),
     force: bool = False,
     reinstall: bool = False,
@@ -351,6 +367,8 @@ def apply_resource(
     hand-maintained `owner_aware` column; the column and the script are gone and
     the flag is the survivor.
     """
+    if force and resource == 'symlinks':
+        refuse_force_where_copying(profile)
     addresses = selected(resource, source, entries)
 
     raise typer.Exit(
@@ -397,164 +415,504 @@ packages_app = typer.Typer(
 )
 
 
-@packages_app.command(
-    'plan',
-    epilog=(
-        # Line budget as on `apply` — see the note on that command's epilog.
-        'Examples:\n\n'
-        'dotfiles packages plan — what apply would install or upgrade\n\n'
-        'dotfiles packages plan --package neovim — rehearse one entry\n\n'
-        'dotfiles packages plan --source github_releases — one section\n\n'
-        'dotfiles packages plan --cached — do not ask upstream'
-    ),
-)
-def packages_plan(
-    profile: Path | None = ProfileOption,
-    source: str = SourceOption,
-    owner: str = OwnerOption,
-    package: list[str] = PackageOption,
-    offline: bool = OfflineMeasureOption,
-    as_json: bool = JsonOption,
-    refresh: bool | None = refresh_flag(RELEASES_AND_MANAGERS),
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Show which declared packages `apply` would install or upgrade.
-
-    `--source`, `--owner` and `--package` are `apply`'s, and mean the same here:
-    this is the rehearsal of the write those three narrow, which is the one case
-    where a preview is worth most. They narrow the refresh with it, so a plan for
-    one entry asks upstream about one entry.
-
-    Measures upstream by default, for the composite `plan`'s reason and answering
-    the same question. `--cached` declines it.
-    """
-    verbosity(verbose, quiet)
-    survey(
-        'packages',
-        profile,
-        Lens.PLAN,
-        as_json,
-        source=source,
-        owner=owner,
-        entries=frozenset(package or ()),
-        offline=offline,
-        refresh=currency(refresh, offline=offline),
-    )
-
-
-@packages_app.command(
-    'check',
+toolchains_app = typer.Typer(
+    no_args_is_help=True,
+    help='Language runtimes and their version managers',
     epilog=(
         'Examples:\n\n'
-        'dotfiles packages check — declared packages this machine lacks\n\n'
-        'dotfiles packages check --cached — answer without asking upstream\n\n'
-        'dotfiles packages check --offline — what the staged bundle can speak for'
+        'dotfiles toolchains plan — what apply would install or raise\n\n'
+        'dotfiles toolchains apply --entry uv — converge one runtime\n\n'
+        'dotfiles toolchains list — every declared runtime'
     ),
 )
-def packages_check(
-    profile: Path | None = ProfileOption,
-    offline: bool = OfflineMeasureOption,
-    as_json: bool = JsonOption,
-    refresh: bool | None = refresh_flag(RELEASES_AND_MANAGERS),
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Report packages this machine declares but has not installed.
-
-    `--offline` measures against the staged bundle, as the composite `check` does.
-    The selectors were deliberately withheld from this verb on a symmetry argument;
-    this is not one of them, because it changes the answer rather than narrowing it.
-    A machine whose bundle carries nothing for the tools it has installed is a
-    machine nothing can speak for, which is exactly what `check` exists to say.
-
-    Measures upstream by default, as the composite `check` does and for its
-    reason: "is anything on this machine behind" is answered wrong by a figure up
-    to `releases.TTL` old. `--cached` declines, and `--refresh` restates the
-    default for a caller who wants it on the line.
-    """
-    verbosity(verbose, quiet)
-    survey(
-        'packages',
-        profile,
-        Lens.CHECK,
-        as_json,
-        offline=offline,
-        refresh=currency(refresh, offline=offline),
-    )
 
 
-@packages_app.command(
-    'apply',
+plugins_app = typer.Typer(
+    no_args_is_help=True,
+    help='Shell, tmux and Neovim plugins',
     epilog=(
-        # One example per line, each inside the panel width. Typer 0.24 renders
-        # \n\n as a line break rather than a blank line, so a line that overruns
-        # wraps into the next example and stops being copyable.
         'Examples:\n\n'
-        'dotfiles packages apply — converge every declared package\n\n'
-        'dotfiles packages apply --package ripgrep — one entry and its prerequisites\n\n'
-        'dotfiles packages apply --package ripgrep --package eza — repeatable\n\n'
-        'dotfiles packages apply --source cargo_packages — one packages.yml section\n\n'
-        'dotfiles packages apply --owner datapointchris — one GitHub owner\n\n'
-        'dotfiles packages apply --package neovim --reinstall — repair one tool\n\n'
-        'dotfiles packages apply --offline — install from the staged bundle'
+        'dotfiles plugins plan — which plugins apply would clone or update\n\n'
+        'dotfiles plugins apply — clone the missing, fast-forward the behind\n\n'
+        'dotfiles plugins list — every declared plugin'
     ),
 )
-def packages_apply(
-    profile: Path | None = ProfileOption,
-    # The three scopes are adjacent because typer renders options in
-    # declaration order, and a reader scanning for "how do I narrow this" has
-    # only that order to go on. --offline sat between them and broke the run.
-    source: str = SourceOption,
-    owner: str = OwnerOption,
-    package: list[str] = PackageOption,
-    reinstall: bool = ReinstallOption,
-    force: bool = typer.Option(False, '--force', help='Remove a superseded system package that blocks a release from installing'),
-    offline: bool = OfflineOption,
-    as_json: bool = JsonOption,
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Install every declared package that is missing, and remove a copy a declared entry's `supersedes` names.
 
-    Three flags narrow what a run covers, and they compose: `--source` to one
-    `packages.yml` section (`--source uv_tools`), `--owner` to the entries
-    traceable to one GitHub owner, `--package` to one declared entry, repeatably.
 
-    `--force` is the deliberate answer to one refusal, and the same word `symlinks
-    apply` uses for the same thing: authorization to replace what this repo did not
-    create. Here what it replaces is a package — a release declaring `supersedes` is
-    refused for as long as another manager holds the name, because installing beside
-    it would leave two copies of one daemon over one config directory. With the flag,
-    the removal and the install are one act. `--package NAME` narrows it to the one
-    entry, and NAME is the name `check` prints for it.
+symlinks_app = typer.Typer(
+    no_args_is_help=True,
+    help='Deployed dotfiles: the repo linked into $HOME',
+    epilog=(
+        'Examples:\n\n'
+        'dotfiles symlinks apply — deploy after adding or moving a config\n\n'
+        'dotfiles symlinks check — broken, missing or leftover links\n\n'
+        'dotfiles symlinks show — every declared link and where it stands'
+    ),
+)
 
-    `--reinstall` additionally installs the ones that are already there, from
-    whichever source this run has — the proxy and the release API online, the
-    staged bundle under `--offline`. It is the answer to a tool whose installed
-    state is wrong in a way measuring cannot see: bytes that are corrupt, a
-    version string nothing can parse, or a section nobody asks upstream about.
 
-    It covers whatever the run covers, so `--package NAME` is how one tool is
-    repaired without re-downloading every release: the two are scope and force,
-    and they compose rather than one carrying the other.
+env_app = typer.Typer(
+    no_args_is_help=True,
+    help='~/.env: the machine identity and its feature flags',
+    epilog=(
+        'Examples:\n\n'
+        'dotfiles env show — the section apply would write\n\n'
+        'dotfiles env apply — write it, keeping hand-edited overrides\n\n'
+        'dotfiles env check — flags this machine has that differ'
+    ),
+)
 
-    A version that is merely *wrong* needs none of this. `apply` measures currency
-    against a live figure and repairs what differs in either direction, so a tool
-    stranded above its own newest release is already this command's to fix.
+
+system_app = typer.Typer(
+    no_args_is_help=True,
+    help='The parts of the OS this repo owns',
+    epilog=(
+        'Examples:\n\n'
+        'dotfiles system plan — packages and configuration rows apply would change\n\n'
+        'dotfiles system apply --source system_packages — packages, no configuration\n\n'
+        'dotfiles system check — configuration drift, and managers behind'
+    ),
+)
+
+
+identity_app = typer.Typer(
+    no_args_is_help=True,
+    help="This machine's git identity",
+    epilog=(
+        'Examples:\n\ndotfiles identity check — does git have a name and email here\n\ndotfiles identity show — which file set each value'
+    ),
+)
+
+
+auth_app = typer.Typer(
+    no_args_is_help=True,
+    help='The tools a profile names under `logged_in_clis:`, and whether each can log in',
+    epilog=(
+        'Examples:\n\n'
+        'dotfiles auth check — tools that cannot show a credential\n\n'
+        'dotfiles auth show — every declared tool, logged in or not'
+    ),
+)
+
+
+credentials_app = typer.Typer(
+    no_args_is_help=True,
+    help='The git credential helpers this machine is configured with',
+    epilog=(
+        'Examples:\n\n'
+        'dotfiles credentials check — helpers that will not run\n\n'
+        'dotfiles credentials show --probe — ask each helper for a real credential'
+    ),
+)
+
+
+def option(name: str, annotation: Any, declared: Any) -> inspect.Parameter:
+    """One option of a built command: the argument it fills, its type, and how Typer declares it."""
+    return inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, default=declared, annotation=annotation)
+
+
+SELECTORS = {
+    'source': option('source', str, SourceOption),
+    'owner': option('owner', str, OwnerOption),
+    'entry': option('entries', list[str], EntryOption),
+    'package': option('entries', list[str], PackageOption),
+}
+"""What each name in a row's `selectors` adds. `--entry` and `--package` fill one argument, because they are one narrowing."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Leaf:
+    """What a resource's row cannot say about one of its commands."""
+
+    help: str
+
+    examples: tuple[str, ...]
+    """One command and what it does in each, short enough for one line of the panel.
+
+    Typer 0.24 renders the blank line between two as a line break. So one that overruns
+    wraps into the next example and stops being copyable.
     """
+
+    flags: tuple[inspect.Parameter, ...] = ()
+    """The options `apply` alone takes here. Each is named for the `apply_resource` argument it fills."""
+
+
+LEAVES: dict[tuple[str, str], Leaf] = {
+    ('packages', 'plan'): Leaf(
+        help="""Show which declared packages `apply` would install or upgrade.
+
+        `--source`, `--owner` and `--package` are `apply`'s, and mean the same here:
+        this is the rehearsal of the write those three narrow, which is the one case
+        where a preview is worth most. They narrow the refresh with it, so a plan for
+        one entry asks upstream about one entry.
+
+        Measures upstream by default, for the composite `plan`'s reason and answering
+        the same question. `--cached` declines it.
+        """,
+        examples=(
+            'dotfiles packages plan — what apply would install or upgrade',
+            'dotfiles packages plan --package neovim — rehearse one entry',
+            'dotfiles packages plan --source github_releases — one section',
+            'dotfiles packages plan --cached — do not ask upstream',
+        ),
+    ),
+    ('packages', 'check'): Leaf(
+        help="""Report packages this machine declares but has not installed.
+
+        `--offline` measures against the staged bundle, as the composite `check` does.
+        The selectors were deliberately withheld from this verb on a symmetry argument;
+        this is not one of them, because it changes the answer rather than narrowing it.
+        A machine whose bundle carries nothing for the tools it has installed is a
+        machine nothing can speak for, which is exactly what `check` exists to say.
+
+        Measures upstream by default, as the composite `check` does and for its
+        reason: "is anything on this machine behind" is answered wrong by a figure up
+        to `releases.TTL` old. `--cached` declines, and `--refresh` restates the
+        default for a caller who wants it on the line.
+        """,
+        examples=(
+            'dotfiles packages check — declared packages this machine lacks',
+            'dotfiles packages check --cached — answer without asking upstream',
+            'dotfiles packages check --offline — what the staged bundle can speak for',
+        ),
+    ),
+    ('packages', 'apply'): Leaf(
+        help="""Install every declared package that is missing, and remove a copy a declared entry's `supersedes` names.
+
+        Three flags narrow what a run covers, and they compose: `--source` to one
+        `packages.yml` section (`--source uv_tools`), `--owner` to the entries
+        traceable to one GitHub owner, `--package` to one declared entry, repeatably.
+
+        `--force` is the deliberate answer to one refusal, and the same word `symlinks
+        apply` uses for the same thing: authorization to replace what this repo did not
+        create. Here what it replaces is a package — a release declaring `supersedes` is
+        refused for as long as another manager holds the name, because installing beside
+        it would leave two copies of one daemon over one config directory. With the flag,
+        the removal and the install are one act. `--package NAME` narrows it to the one
+        entry, and NAME is the name `check` prints for it.
+
+        `--reinstall` additionally installs the ones that are already there, from
+        whichever source this run has — the proxy and the release API online, the
+        staged bundle under `--offline`. It is the answer to a tool whose installed
+        state is wrong in a way measuring cannot see: bytes that are corrupt, a
+        version string nothing can parse, or a section nobody asks upstream about.
+
+        It covers whatever the run covers, so `--package NAME` is how one tool is
+        repaired without re-downloading every release: the two are scope and force,
+        and they compose rather than one carrying the other.
+
+        A version that is merely *wrong* needs none of this. `apply` measures currency
+        against a live figure and repairs what differs in either direction, so a tool
+        stranded above its own newest release is already this command's to fix.
+        """,
+        examples=(
+            'dotfiles packages apply — converge every declared package',
+            'dotfiles packages apply --package ripgrep — one entry and its prerequisites',
+            'dotfiles packages apply --package ripgrep --package eza — repeatable',
+            'dotfiles packages apply --source cargo_packages — one packages.yml section',
+            'dotfiles packages apply --owner datapointchris — one GitHub owner',
+            'dotfiles packages apply --package neovim --reinstall — repair one tool',
+            'dotfiles packages apply --offline — install from the staged bundle',
+        ),
+        flags=(
+            option('reinstall', bool, ReinstallOption),
+            option(
+                'force',
+                bool,
+                typer.Option(False, '--force', help='Remove a superseded system package that blocks a release from installing'),
+            ),
+        ),
+    ),
+    ('toolchains', 'plan'): Leaf(
+        help="""Show which language runtimes `apply` would install or raise.
+
+        `--entry` is `apply`'s, and means the same here.
+        """,
+        examples=(
+            'dotfiles toolchains plan — what apply would install or raise',
+            'dotfiles toolchains plan --entry uv — rehearse one runtime',
+        ),
+    ),
+    ('toolchains', 'check'): Leaf(
+        help='Report toolchain drift.',
+        examples=(
+            'dotfiles toolchains check — runtimes missing or out of step',
+            'dotfiles toolchains check --json — the same, for a script',
+        ),
+    ),
+    ('toolchains', 'apply'): Leaf(
+        help="""Install or update the language toolchains.
+
+        `--entry` takes a runtime's name, so `--entry uv` converges uv without
+        installing a missing node beside it.
+        """,
+        examples=(
+            'dotfiles toolchains apply — converge every runtime this machine needs',
+            'dotfiles toolchains apply --entry uv — one runtime, leaving the others as they are',
+            'dotfiles toolchains apply --offline — install from the staged bundle',
+        ),
+    ),
+    ('plugins', 'plan'): Leaf(
+        help="""Show which declared plugins `apply` would clone or fast-forward.
+
+        Whether a clone is behind its remote is a `git fetch`, so this door measures by
+        default like every other read verb and `--cached` declines to the presence
+        question alone. `resources/plugins.py` fetches the whole set at once, which is
+        what makes measuring here cost about as much as measuring one.
+        """,
+        examples=(
+            'dotfiles plugins plan — clones apply would make or fast-forward',
+            'dotfiles plugins plan --cached — missing clones only, no fetch',
+        ),
+    ),
+    ('plugins', 'check'): Leaf(
+        help='Report plugin drift, including clones behind their remote.',
+        examples=(
+            'dotfiles plugins check — missing clones and clones behind',
+            'dotfiles plugins check --cached — missing clones only, no fetch',
+        ),
+    ),
+    ('plugins', 'apply'): Leaf(
+        help='Install or update the declared plugins.',
+        examples=(
+            'dotfiles plugins apply — clone and fast-forward every plugin',
+            'dotfiles plugins apply --offline — install from the staged bundle',
+        ),
+    ),
+    ('symlinks', 'plan'): Leaf(
+        help='Show which declared links and rendered files `apply` would deploy, and what it would prune.',
+        examples=(
+            'dotfiles symlinks plan — links apply would make or prune',
+            'dotfiles symlinks plan --json — the same, for a script',
+        ),
+    ),
+    ('symlinks', 'check'): Leaf(
+        help='Report broken, missing or leftover symlinks and rendered files without touching any.',
+        examples=(
+            'dotfiles symlinks check — why a config is not being picked up',
+            'dotfiles symlinks check --json — the same, for a script',
+        ),
+    ),
+    ('symlinks', 'apply'): Leaf(
+        help="""Write a generation of base and each overlay, and switch `~` to it.
+
+        Only what differs is written. `--force` is the deliberate answer to a
+        refusal, for adopting a machine that already had dotfiles of its own, and a
+        machine that deploys by copy refuses it — there is no refusal to answer
+        where every target is overwritten anyway. `--discard-drift` answers an edit
+        made through a link, and keeps the edit in the generation it replaced.
+        `--generation` switches to a kept generation instead of writing one.
+
+        The stray-branch warning and `deploy.epilogue` are `apply_machine`'s, and
+        were this command's own until it and the composite verb became one call. The
+        checkout warning has to come first — this is the command that writes the
+        checked-out branch into `$HOME` — and it does, because the walk reports it
+        before measuring anything.
+        """,
+        examples=(
+            'dotfiles symlinks apply — deploy after adding, moving or removing a file',
+            'dotfiles symlinks apply --force — adopt a machine with dotfiles of its own',
+            'dotfiles symlinks apply --generation 41 — switch ~ back to a kept generation',
+        ),
+        flags=(
+            option('force', bool, typer.Option(False, '--force', help='Replace targets this manager did not create')),
+            option('discard_drift', bool, DiscardDriftOption),
+            option('generation', int | None, GenerationOption),
+        ),
+    ),
+    ('env', 'plan'): Leaf(
+        help='Show what `apply` would write to ~/.env.',
+        examples=(
+            'dotfiles env plan — what apply would change in ~/.env',
+            'dotfiles env plan --json — the same, for a script',
+        ),
+    ),
+    ('env', 'check'): Leaf(
+        help='Report drift between the declared flags and this machine.',
+        examples=(
+            'dotfiles env check — flags in ~/.env that differ from the profile',
+            'dotfiles env check --json — the same, for a script',
+        ),
+    ),
+    ('env', 'apply'): Leaf(
+        help='Write ~/.env from the profile, preserving hand-edited overrides.',
+        examples=('dotfiles env apply — rewrite ~/.env after the profile or a flag changed',),
+    ),
+    ('system', 'plan'): Leaf(
+        help="""Show which system packages and configuration rows `apply` would change.
+
+        `--source` and `--entry` are `apply`'s, and the narrow write they name — the
+        package payload without the configuration rows, or one row out of it — is the
+        one most worth rehearsing here.
+
+        This resource owns the one row per package manager saying what that manager has
+        installed and behind, and `syspkg.NETWORKED` names the ones that cost a round
+        trip to answer. Measuring by default is what stops those rows reading `nothing
+        asked flatpak what is behind` on the door whose whole subject is the system.
+        """,
+        examples=(
+            'dotfiles system plan — what apply would install or configure',
+            'dotfiles system plan --source system_packages — the package payload only',
+            'dotfiles system plan --cached — do not ask the package managers',
+        ),
+    ),
+    ('system', 'check'): Leaf(
+        help='Report system configuration drift, and which managers are behind.',
+        examples=(
+            'dotfiles system check — configuration drift, and managers behind',
+            'dotfiles system check --cached — do not ask the package managers',
+        ),
+    ),
+    ('system', 'apply'): Leaf(
+        help="""Install the declared system packages and apply the system configuration.
+
+        `--source` is worth having here now that this resource installs four package
+        sections beside its configuration rows. `--source system_packages` is the
+        payload without the configuration — which is what a container image wants
+        baked in, and what a machine wants after adding one package to the list.
+        `--entry` is the same act one row further down, and the row can be a step or
+        a unit as readily as a package.
+        """,
+        examples=(
+            'dotfiles system apply — install system packages and configure the OS',
+            'dotfiles system apply --source system_packages — after adding one package',
+            'dotfiles system apply --offline — install from the staged bundle',
+        ),
+    ),
+    ('identity', 'plan'): Leaf(
+        help="Show whether `apply` would set this machine's git identity.",
+        examples=('dotfiles identity plan — whether apply would set a git identity',),
+    ),
+    ('identity', 'check'): Leaf(
+        help="""Report whether this machine has a git identity.
+
+        Check only, and deliberately: an identity is per-machine and personal, so
+        there is nothing in the repo for `apply` to write. It lives in `~/.gitconfig`
+        rather than `~/.env`, which is why it is its own address and not part of env.
+        """,
+        examples=(
+            'dotfiles identity check — before the first commit on a new machine',
+            'dotfiles identity check --json — the same, for a script',
+        ),
+    ),
+    ('auth', 'plan'): Leaf(
+        help="""Show what `apply` would do about a missing credential, which is nothing.
+
+        Here because `plan` is the rehearsal of `apply` everywhere else and a resource
+        that answered one verb and not the other would be the asymmetry
+        `test_conformance.py` exists to catch. It reports converged whatever it finds:
+        every finding is `BY_HAND`, so there is nothing for the write half to keep.
+        """,
+        examples=('dotfiles auth plan — confirms apply leaves logins to a person',),
+    ),
+    ('auth', 'check'): Leaf(
+        help="""Report the tools named under `logged_in_clis:` that cannot show a credential.
+
+        Check only, and deliberately: a login is interactive and personal — a browser
+        flow, a password, a device code — so there is nothing in the repo for `apply`
+        to write, the same call `identity` makes. Every probe is local, because this
+        runs unattended on a timer.
+        """,
+        examples=(
+            'dotfiles auth check — which tools still need a login',
+            'dotfiles auth check --json — the same, for a script',
+        ),
+    ),
+    ('credentials', 'plan'): Leaf(
+        help="""Show what `apply` would do about a broken credential helper, which is nothing.
+
+        Here for the same reason `auth plan` is: `plan` rehearses `apply` everywhere
+        else, and a resource answering one verb and not the other is the asymmetry
+        `test_conformance.py` exists to catch.
+        """,
+        examples=('dotfiles credentials plan — confirms apply leaves helpers to a person',),
+    ),
+    ('credentials', 'check'): Leaf(
+        help="""Report the configured credential helpers that will not run.
+
+        Never asks for a credential. This runs unattended on a timer, and a real
+        `get` is what makes a helper open a browser — `credentials show --probe` is
+        where that lives.
+        """,
+        examples=(
+            'dotfiles credentials check — why a git push asks for a password',
+            'dotfiles credentials check --json — the same, for a script',
+        ),
+    ),
+}
+"""The help of every built command, keyed by the resource's address and the verb."""
+
+
+def app_of(resource: RegisteredResource) -> typer.Typer:
+    """The group a resource's commands hang off, which this module names `<address>_app`."""
+    return globals()[f'{resource.address}_app']
+
+
+def verbs_of(resource: RegisteredResource) -> tuple[str, ...]:
+    """The reconcile verbs a resource answers, in the order its group lists them."""
+    return tuple(verb for verb in RECONCILE_VERBS if verb != 'apply' or resource.applies)
+
+
+def options_of(resource: RegisteredResource, verb: str, leaf: Leaf) -> tuple[inspect.Parameter, ...]:
+    """The options one command takes, in the order its help prints them.
+
+    The selectors sit together, because a reader scanning for "how do I narrow this" has
+    only that order to go on. `RegisteredResource` says why each verb takes what it does.
+    """
+    writes = verb == 'apply'
+    options = [option('profile', Path | None, ProfileOption)]
+    if verb != 'check':
+        options += [SELECTORS[name] for name in resource.selectors]
+    options += leaf.flags
+    if resource.offline:
+        options.append(option('offline', bool, OfflineOption if writes else OfflineMeasureOption))
+    options.append(option('as_json', bool, JsonOption))
+    if resource.currency and not writes:
+        options.append(option('refresh', bool | None, refresh_flag(resource.currency)))
+    return (*options, option('verbose', int, VerboseOption), option('quiet', bool, QuietOption))
+
+
+def converge_or_survey(
+    resource: RegisteredResource,
+    verb: str,
+    *,
+    verbose: int,
+    quiet: bool,
+    entries: Sequence[str] | None = None,
+    offline: bool = False,
+    refresh: bool | None = None,
+    **given: Any,
+) -> None:
+    """What every built command does: `apply` converges its resource, and `plan` and `check` survey it."""
     verbosity(verbose, quiet)
-    apply_resource(
-        'packages',
-        profile,
-        offline,
-        source,
-        owner,
-        entries=frozenset(package or ()),
-        force=force,
-        reinstall=reinstall,
-        as_json=as_json,
-    )
+    named = frozenset(entries or ())
+    if verb == 'apply':
+        apply_resource(resource.address, entries=named, offline=offline, **given)
+    else:
+        upstream = currency(refresh, offline=offline) if resource.currency else False
+        survey(resource.address, lens=Lens(verb), refresh=upstream, entries=named, offline=offline, **given)
+
+
+def register(resource: RegisteredResource, verb: str, leaf: Leaf) -> None:
+    """Add one command to its resource's group.
+
+    Typer reads a command's options off its signature, so this gives the command one made
+    of the options its row and its leaf name.
+    """
+
+    def command(**given: Any) -> None:
+        converge_or_survey(resource, verb, **given)
+
+    vars(command)['__signature__'] = inspect.Signature(options_of(resource, verb, leaf))
+    epilog = '\n\n'.join(('Examples:', *leaf.examples))
+    app_of(resource).command(verb, help=leaf.help, epilog=epilog)(command)
+
+
+# Ahead of every command below, because a group lists its commands in the order they
+# were registered and these three open each one.
+for registered in REGISTERED:
+    for reconciling in verbs_of(registered):
+        register(registered, reconciling, LEAVES[registered.address, reconciling])
 
 
 @packages_app.command(
@@ -647,88 +1005,6 @@ def packages_stats(as_json: bool = JsonOption) -> None:
     emit_json(counts.as_dict()) if as_json else emit_text(render_counted(counts))
 
 
-toolchains_app = typer.Typer(
-    no_args_is_help=True,
-    help='Language runtimes and their version managers',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles toolchains plan — what apply would install or raise\n\n'
-        'dotfiles toolchains apply --entry uv — converge one runtime\n\n'
-        'dotfiles toolchains list — every declared runtime'
-    ),
-)
-
-
-@toolchains_app.command(
-    'plan',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles toolchains plan — what apply would install or raise\n\n'
-        'dotfiles toolchains plan --entry uv — rehearse one runtime'
-    ),
-)
-def toolchains_plan(
-    profile: Path | None = ProfileOption,
-    entry: list[str] = EntryOption,
-    offline: bool = OfflineMeasureOption,
-    as_json: bool = JsonOption,
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Show which language runtimes `apply` would install or raise.
-
-    `--entry` is `apply`'s, and means the same here.
-    """
-    verbosity(verbose, quiet)
-    survey('toolchains', profile, Lens.PLAN, as_json, entries=frozenset(entry or ()), refresh=False, offline=offline)
-
-
-@toolchains_app.command(
-    'check',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles toolchains check — runtimes missing or out of step\n\n'
-        'dotfiles toolchains check --json — the same, for a script'
-    ),
-)
-def toolchains_check(
-    profile: Path | None = ProfileOption,
-    offline: bool = OfflineMeasureOption,
-    as_json: bool = JsonOption,
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Report toolchain drift."""
-    verbosity(verbose, quiet)
-    survey('toolchains', profile, Lens.CHECK, as_json, refresh=False, offline=offline)
-
-
-@toolchains_app.command(
-    'apply',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles toolchains apply — converge every runtime this machine needs\n\n'
-        'dotfiles toolchains apply --entry uv — one runtime, leaving the others as they are\n\n'
-        'dotfiles toolchains apply --offline — install from the staged bundle'
-    ),
-)
-def toolchains_apply(
-    profile: Path | None = ProfileOption,
-    entry: list[str] = EntryOption,
-    offline: bool = OfflineOption,
-    as_json: bool = JsonOption,
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Install or update the language toolchains.
-
-    `--entry` takes a runtime's name, so `--entry uv` converges uv without
-    installing a missing node beside it.
-    """
-    verbosity(verbose, quiet)
-    apply_resource('toolchains', profile, offline, None, entries=frozenset(entry or ()), as_json=as_json)
-
-
 @toolchains_app.command(
     'list',
     epilog=('Examples:\n\ndotfiles toolchains list — every declared runtime\n\ndotfiles toolchains list --json — the same, for a script'),
@@ -756,86 +1032,6 @@ def toolchains_show(name: str = typer.Argument(..., help='Toolchain name')) -> N
     emit_text(render_shown(declaration.shown(name, registry.sections_for('toolchains'))))
 
 
-plugins_app = typer.Typer(
-    no_args_is_help=True,
-    help='Shell, tmux and Neovim plugins',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles plugins plan — which plugins apply would clone or update\n\n'
-        'dotfiles plugins apply — clone the missing, fast-forward the behind\n\n'
-        'dotfiles plugins list — every declared plugin'
-    ),
-)
-
-
-@plugins_app.command(
-    'plan',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles plugins plan — clones apply would make or fast-forward\n\n'
-        'dotfiles plugins plan --cached — missing clones only, no fetch'
-    ),
-)
-def plugins_plan(
-    profile: Path | None = ProfileOption,
-    offline: bool = OfflineMeasureOption,
-    as_json: bool = JsonOption,
-    refresh: bool | None = refresh_flag(EACH_PLUGIN_REMOTE),
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Show which declared plugins `apply` would clone or fast-forward.
-
-    Whether a clone is behind its remote is a `git fetch`, so this door measures by
-    default like every other read verb and `--cached` declines to the presence
-    question alone. `resources/plugins.py` fetches the whole set at once, which is
-    what makes measuring here cost about as much as measuring one.
-    """
-    verbosity(verbose, quiet)
-    survey('plugins', profile, Lens.PLAN, as_json, offline=offline, refresh=currency(refresh, offline=offline))
-
-
-@plugins_app.command(
-    'check',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles plugins check — missing clones and clones behind\n\n'
-        'dotfiles plugins check --cached — missing clones only, no fetch'
-    ),
-)
-def plugins_check(
-    profile: Path | None = ProfileOption,
-    offline: bool = OfflineMeasureOption,
-    as_json: bool = JsonOption,
-    refresh: bool | None = refresh_flag(EACH_PLUGIN_REMOTE),
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Report plugin drift, including clones behind their remote."""
-    verbosity(verbose, quiet)
-    survey('plugins', profile, Lens.CHECK, as_json, offline=offline, refresh=currency(refresh, offline=offline))
-
-
-@plugins_app.command(
-    'apply',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles plugins apply — clone and fast-forward every plugin\n\n'
-        'dotfiles plugins apply --offline — install from the staged bundle'
-    ),
-)
-def plugins_apply(
-    profile: Path | None = ProfileOption,
-    offline: bool = OfflineOption,
-    as_json: bool = JsonOption,
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Install or update the declared plugins."""
-    verbosity(verbose, quiet)
-    apply_resource('plugins', profile, offline, None, as_json=as_json)
-
-
 @plugins_app.command(
     'list',
     epilog=(
@@ -846,95 +1042,6 @@ def plugins_list(as_json: bool = JsonOption) -> None:
     """List every declared plugin, in all of the sections this resource owns."""
     found = declaration.listed(registry.sections_for('plugins'))
     emit_json([one.as_dict() for one in found]) if as_json else emit_text(render_listed(found))
-
-
-symlinks_app = typer.Typer(
-    no_args_is_help=True,
-    help='Deployed dotfiles: the repo linked into $HOME',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles symlinks apply — deploy after adding or moving a config\n\n'
-        'dotfiles symlinks check — broken, missing or leftover links\n\n'
-        'dotfiles symlinks show — every declared link and where it stands'
-    ),
-)
-
-
-@symlinks_app.command(
-    'plan',
-    epilog=(
-        'Examples:\n\ndotfiles symlinks plan — links apply would make or prune\n\ndotfiles symlinks plan --json — the same, for a script'
-    ),
-)
-def symlinks_plan(
-    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
-) -> None:
-    """Show which declared links and rendered files `apply` would deploy, and what it would prune."""
-    verbosity(verbose, quiet)
-    survey('symlinks', profile, Lens.PLAN, as_json, refresh=False)
-
-
-@symlinks_app.command(
-    'check',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles symlinks check — why a config is not being picked up\n\n'
-        'dotfiles symlinks check --json — the same, for a script'
-    ),
-)
-def symlinks_check(
-    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
-) -> None:
-    """Report broken, missing or leftover symlinks and rendered files without touching any."""
-    verbosity(verbose, quiet)
-    survey('symlinks', profile, Lens.CHECK, as_json, refresh=False)
-
-
-@symlinks_app.command(
-    'apply',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles symlinks apply — deploy after adding, moving or removing a file\n\n'
-        'dotfiles symlinks apply --force — adopt a machine with dotfiles of its own\n\n'
-        'dotfiles symlinks apply --generation 41 — switch ~ back to a kept generation'
-    ),
-)
-def symlinks_apply(
-    profile: Path | None = ProfileOption,
-    force: bool = typer.Option(False, '--force', help='Replace targets this manager did not create'),
-    discard_drift: bool = DiscardDriftOption,
-    generation: int | None = GenerationOption,
-    as_json: bool = JsonOption,
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Write a generation of base and each overlay, and switch `~` to it.
-
-    Only what differs is written. `--force` is the deliberate answer to a
-    refusal, for adopting a machine that already had dotfiles of its own, and a
-    machine that deploys by copy refuses it — there is no refusal to answer
-    where every target is overwritten anyway. `--discard-drift` answers an edit
-    made through a link, and keeps the edit in the generation it replaced.
-    `--generation` switches to a kept generation instead of writing one.
-
-    The stray-branch warning and `deploy.epilogue` are `apply_machine`'s, and
-    were this command's own until it and the composite verb became one call. The
-    checkout warning has to come first — this is the command that writes the
-    checked-out branch into `$HOME` — and it does, because the walk reports it
-    before measuring anything.
-    """
-    verbosity(verbose, quiet)
-    # Above the run record and not inside the resource: this is a fact about how
-    # the command was typed, and the run it would authorize is the run that
-    # happens anyway — so a record filed under it would answer for nothing.
-    if force:
-        session = Session.resolve(profile)
-        if session.machine.wants(symlinks.DEPLOY_BY_COPY):
-            raise core.ForceUnavailable(
-                f'--force decides nothing on {session.machine_name}, which deploys by copy rather than by symlink',
-                advice=core.FORCE_ADVICE,
-            )
-    apply_resource('symlinks', profile, False, None, force=force, discard_drift=discard_drift, generation=generation, as_json=as_json)
 
 
 @symlinks_app.command(
@@ -972,58 +1079,6 @@ def symlinks_unlink(
     raise typer.Exit(ExitCode.CONVERGED if deploy.unlink(Session.resolve(profile)) else ExitCode.ISSUE)
 
 
-env_app = typer.Typer(
-    no_args_is_help=True,
-    help='~/.env: the machine identity and its feature flags',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles env show — the section apply would write\n\n'
-        'dotfiles env apply — write it, keeping hand-edited overrides\n\n'
-        'dotfiles env check — flags this machine has that differ'
-    ),
-)
-
-
-@env_app.command(
-    'plan',
-    epilog=('Examples:\n\ndotfiles env plan — what apply would change in ~/.env\n\ndotfiles env plan --json — the same, for a script'),
-)
-def env_plan(
-    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
-) -> None:
-    """Show what `apply` would write to ~/.env."""
-    verbosity(verbose, quiet)
-    survey('env', profile, Lens.PLAN, as_json, refresh=False)
-
-
-@env_app.command(
-    'check',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles env check — flags in ~/.env that differ from the profile\n\n'
-        'dotfiles env check --json — the same, for a script'
-    ),
-)
-def env_check(
-    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
-) -> None:
-    """Report drift between the declared flags and this machine."""
-    verbosity(verbose, quiet)
-    survey('env', profile, Lens.CHECK, as_json, refresh=False)
-
-
-@env_app.command(
-    'apply',
-    epilog='Examples:\n\ndotfiles env apply — rewrite ~/.env after the profile or a flag changed',
-)
-def env_apply(
-    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
-) -> None:
-    """Write ~/.env from the profile, preserving hand-edited overrides."""
-    verbosity(verbose, quiet)
-    apply_resource('env', profile, False, None, as_json=as_json)
-
-
 @env_app.command(
     'show',
     epilog='Examples:\n\ndotfiles env show — the generated section, written nowhere',
@@ -1031,155 +1086,6 @@ def env_apply(
 def env_show(profile: Path | None = ProfileOption) -> None:
     """Print the generated section without writing anything."""
     emit_text(envfile.render(Session.resolve(profile).machine))
-
-
-system_app = typer.Typer(
-    no_args_is_help=True,
-    help='The parts of the OS this repo owns',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles system plan — packages and configuration rows apply would change\n\n'
-        'dotfiles system apply --source system_packages — packages, no configuration\n\n'
-        'dotfiles system check — configuration drift, and managers behind'
-    ),
-)
-
-
-@system_app.command(
-    'plan',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles system plan — what apply would install or configure\n\n'
-        'dotfiles system plan --source system_packages — the package payload only\n\n'
-        'dotfiles system plan --cached — do not ask the package managers'
-    ),
-)
-def system_plan(
-    profile: Path | None = ProfileOption,
-    source: str = SourceOption,
-    entry: list[str] = EntryOption,
-    offline: bool = OfflineMeasureOption,
-    as_json: bool = JsonOption,
-    refresh: bool | None = refresh_flag(THE_MANAGERS),
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Show which system packages and configuration rows `apply` would change.
-
-    `--source` and `--entry` are `apply`'s, and the narrow write they name — the
-    package payload without the configuration rows, or one row out of it — is the
-    one most worth rehearsing here.
-
-    This resource owns the one row per package manager saying what that manager has
-    installed and behind, and `syspkg.NETWORKED` names the ones that cost a round
-    trip to answer. Measuring by default is what stops those rows reading `nothing
-    asked flatpak what is behind` on the door whose whole subject is the system.
-    """
-    verbosity(verbose, quiet)
-    survey(
-        'system',
-        profile,
-        Lens.PLAN,
-        as_json,
-        source=source,
-        entries=frozenset(entry or ()),
-        offline=offline,
-        refresh=currency(refresh, offline=offline),
-    )
-
-
-@system_app.command(
-    'check',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles system check — configuration drift, and managers behind\n\n'
-        'dotfiles system check --cached — do not ask the package managers'
-    ),
-)
-def system_check(
-    profile: Path | None = ProfileOption,
-    offline: bool = OfflineMeasureOption,
-    as_json: bool = JsonOption,
-    refresh: bool | None = refresh_flag(THE_MANAGERS),
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Report system configuration drift, and which managers are behind."""
-    verbosity(verbose, quiet)
-    survey('system', profile, Lens.CHECK, as_json, offline=offline, refresh=currency(refresh, offline=offline))
-
-
-@system_app.command(
-    'apply',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles system apply — install system packages and configure the OS\n\n'
-        'dotfiles system apply --source system_packages — after adding one package\n\n'
-        'dotfiles system apply --offline — install from the staged bundle'
-    ),
-)
-def system_apply(
-    profile: Path | None = ProfileOption,
-    offline: bool = OfflineOption,
-    source: str = SourceOption,
-    entry: list[str] = EntryOption,
-    as_json: bool = JsonOption,
-    verbose: int = VerboseOption,
-    quiet: bool = QuietOption,
-) -> None:
-    """Install the declared system packages and apply the system configuration.
-
-    `--source` is worth having here now that this resource installs four package
-    sections beside its configuration rows. `--source system_packages` is the
-    payload without the configuration — which is what a container image wants
-    baked in, and what a machine wants after adding one package to the list.
-    `--entry` is the same act one row further down, and the row can be a step or
-    a unit as readily as a package.
-    """
-    verbosity(verbose, quiet)
-    apply_resource('system', profile, offline, source, entries=frozenset(entry or ()), as_json=as_json)
-
-
-identity_app = typer.Typer(
-    no_args_is_help=True,
-    help="This machine's git identity",
-    epilog=(
-        'Examples:\n\ndotfiles identity check — does git have a name and email here\n\ndotfiles identity show — which file set each value'
-    ),
-)
-
-
-@identity_app.command(
-    'plan',
-    epilog='Examples:\n\ndotfiles identity plan — whether apply would set a git identity',
-)
-def identity_plan(
-    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
-) -> None:
-    """Show whether `apply` would set this machine's git identity."""
-    verbosity(verbose, quiet)
-    survey('identity', profile, Lens.PLAN, as_json, refresh=False)
-
-
-@identity_app.command(
-    'check',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles identity check — before the first commit on a new machine\n\n'
-        'dotfiles identity check --json — the same, for a script'
-    ),
-)
-def identity_check(
-    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
-) -> None:
-    """Report whether this machine has a git identity.
-
-    Check only, and deliberately: an identity is per-machine and personal, so
-    there is nothing in the repo for `apply` to write. It lives in `~/.gitconfig`
-    rather than `~/.env`, which is why it is its own address and not part of env.
-    """
-    verbosity(verbose, quiet)
-    survey('identity', profile, Lens.CHECK, as_json, refresh=False)
 
 
 @identity_app.command(
@@ -1222,53 +1128,6 @@ def identity_show(as_json: bool = JsonOption) -> None:
     raise typer.Exit(ExitCode.ISSUE if layering.conflicts else ExitCode.CONVERGED)
 
 
-auth_app = typer.Typer(
-    no_args_is_help=True,
-    help='The tools a profile names under `logged_in_clis:`, and whether each can log in',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles auth check — tools that cannot show a credential\n\n'
-        'dotfiles auth show — every declared tool, logged in or not'
-    ),
-)
-
-
-@auth_app.command(
-    'plan',
-    epilog='Examples:\n\ndotfiles auth plan — confirms apply leaves logins to a person',
-)
-def auth_plan(
-    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
-) -> None:
-    """Show what `apply` would do about a missing credential, which is nothing.
-
-    Here because `plan` is the rehearsal of `apply` everywhere else and a resource
-    that answered one verb and not the other would be the asymmetry
-    `test_conformance.py` exists to catch. It reports converged whatever it finds:
-    every finding is `BY_HAND`, so there is nothing for the write half to keep.
-    """
-    verbosity(verbose, quiet)
-    survey('auth', profile, Lens.PLAN, as_json, refresh=False)
-
-
-@auth_app.command(
-    'check',
-    epilog=('Examples:\n\ndotfiles auth check — which tools still need a login\n\ndotfiles auth check --json — the same, for a script'),
-)
-def auth_check(
-    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
-) -> None:
-    """Report the tools named under `logged_in_clis:` that cannot show a credential.
-
-    Check only, and deliberately: a login is interactive and personal — a browser
-    flow, a password, a device code — so there is nothing in the repo for `apply`
-    to write, the same call `identity` makes. Every probe is local, because this
-    runs unattended on a timer.
-    """
-    verbosity(verbose, quiet)
-    survey('auth', profile, Lens.CHECK, as_json, refresh=False)
-
-
 @auth_app.command(
     'show',
     epilog=('Examples:\n\ndotfiles auth show — did that login work\n\ndotfiles auth show --json — each tool and its verdict, for a script'),
@@ -1295,55 +1154,6 @@ def auth_show(profile: Path | None = ProfileOption, as_json: bool = JsonOption) 
     for tool, credential in found.items():
         color = CHANGE_COLORS[str(credential.verdict)]
         console.print(f'[{color}]{credential.verdict:<{VERDICT_COLUMN}}[/] {tool:<{SUBJECT_COLUMN}} {credential.detail}')
-
-
-credentials_app = typer.Typer(
-    no_args_is_help=True,
-    help='The git credential helpers this machine is configured with',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles credentials check — helpers that will not run\n\n'
-        'dotfiles credentials show --probe — ask each helper for a real credential'
-    ),
-)
-
-
-@credentials_app.command(
-    'plan',
-    epilog='Examples:\n\ndotfiles credentials plan — confirms apply leaves helpers to a person',
-)
-def credentials_plan(
-    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
-) -> None:
-    """Show what `apply` would do about a broken credential helper, which is nothing.
-
-    Here for the same reason `auth plan` is: `plan` rehearses `apply` everywhere
-    else, and a resource answering one verb and not the other is the asymmetry
-    `test_conformance.py` exists to catch.
-    """
-    verbosity(verbose, quiet)
-    survey('credentials', profile, Lens.PLAN, as_json, refresh=False)
-
-
-@credentials_app.command(
-    'check',
-    epilog=(
-        'Examples:\n\n'
-        'dotfiles credentials check — why a git push asks for a password\n\n'
-        'dotfiles credentials check --json — the same, for a script'
-    ),
-)
-def credentials_check(
-    profile: Path | None = ProfileOption, as_json: bool = JsonOption, verbose: int = VerboseOption, quiet: bool = QuietOption
-) -> None:
-    """Report the configured credential helpers that will not run.
-
-    Never asks for a credential. This runs unattended on a timer, and a real
-    `get` is what makes a helper open a browser — `credentials show --probe` is
-    where that lives.
-    """
-    verbosity(verbose, quiet)
-    survey('credentials', profile, Lens.CHECK, as_json, refresh=False)
 
 
 @credentials_app.command(

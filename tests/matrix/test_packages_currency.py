@@ -592,15 +592,12 @@ def test_check_refuses_a_section_it_cannot_narrow_to(sandbox: Sandbox, cli: Call
     """`check` answers what is *wrong* with the whole resource, so a section-scoped
     one would report a converged machine by not having looked.
 
-    Which verbs take `--offline` is not asserted here.
-    `tests/cli/test_conformance.py::test_check_takes_offline_wherever_apply_does`
-    derives that policy by walking the command tree. Two copies of a surface
-    invariant agree only until the policy moves, so it is derived from the tree
-    rather than listed in a behavioral test.
+    Which verbs take `--offline` is not asserted here, because a resource's row gives
+    the flag to all of them or to none.
 
-    `--source` has no such walk, so this test is the only thing asserting it. It
-    checks the usage exit code dotfiles returns. The refusal's wording belongs to
-    the command-line parser.
+    `tests/cli/test_conformance.py` walks the tree for a `check` offering a narrowing.
+    This test checks the usage exit code a person gets for typing one. The refusal's
+    wording belongs to the command-line parser.
     """
     machine(sandbox, CACHED[1])
 
