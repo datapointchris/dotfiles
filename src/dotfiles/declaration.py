@@ -1,23 +1,19 @@
-"""Browsing the declaration: `dotfiles packages list`, `show`, `search` and `stats`.
+"""What `packages.yml` declares, for the leaves that browse it.
 
-Reading, and nothing else. The schema left for `catalog.py`, where a section's
-shape is the section's dataclass, and `verify` left for `validate.py`, which asks
-the same questions of the loaded objects rather than of a second raw-YAML parse.
+`listed`, `shown`, `matching` and `counted` each answer one question with values, and
+`commands/render_declared_packages.py` words them. A name or a section nothing declares
+raises a `Refusal`.
 
-What remains is deliberately untyped: browsing wants the file *as written*, so a
-`packages.yml` that will not load is still listable while it is being fixed —
-which is exactly when a reader wants to look at it.
+Each reads the raw YAML rather than `catalog.load`, so a `packages.yml` that will not
+load can still be listed while it is being fixed. `catalog.py` holds what a section may
+say, and `validate.py` asks whether this file says it.
 """
 
-import argparse
 import dataclasses as dc
-import json
-import os
 import platform
 import shutil
-import sys
-import textwrap
 from collections import Counter
+from collections.abc import Sequence
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -32,23 +28,6 @@ SECTION_STRUCTURES = {section: cls.structure for section, cls in catalog.SECTION
 is the one description of that; nothing here restates it."""
 
 PACKAGE_SECTIONS = tuple(catalog.SECTIONS)
-
-
-class Color(Enum):
-    """ANSI color codes."""
-
-    RESET = '\033[0m'
-    RED = '\033[0;31m'
-    CYAN = '\033[0;36m'
-    GREEN = '\033[0;32m'
-    YELLOW = '\033[0;33m'
-    MAGENTA = '\033[0;35m'
-    BRIGHT_CYAN = '\033[0;96m'
-    BRIGHT_MAGENTA = '\033[0;95m'
-    BRIGHT_YELLOW = '\033[0;93m'
-    BRIGHT_BLUE = '\033[0;94m'
-    BRIGHT_BLACK = '\033[0;90m'
-    ORANGE = '\033[38;5;208m'
 
 
 class InstallStatus(Enum):
@@ -67,42 +46,6 @@ class Platform(Enum):
     ARCH = 'archlinux'
     LINUX = 'linux'
     UNKNOWN = 'unknown'
-
-
-def use_color() -> bool:
-    """Preference, then override, then detection.
-
-    NO_COLOR is the user saying they do not want color and wins outright.
-    FORCE_COLOR answers the different question "is this a terminal", for a caller
-    that knows the detection is wrong. Treating them as one chain lets a
-    FORCE_COLOR inherited from a CI image overrule a user who asked for none.
-
-    The same order as `colors.sh` `color_enabled`, which is the shell half of
-    this and the reason both spellings agree.
-    """
-    if os.environ.get('NO_COLOR'):
-        return False
-    if os.environ.get('FORCE_COLOR'):
-        return True
-    return sys.stdout.isatty() and os.environ.get('TERM', '') != 'dumb'
-
-
-USE_COLOR = use_color()
-
-
-def colorize(text: str, color: Color) -> str:
-    """Apply color to text if terminal supports it."""
-    if USE_COLOR:
-        return f'{color.value}{text}{Color.RESET.value}'
-    return text
-
-
-def print_section(title: str, color: Color = Color.BRIGHT_CYAN) -> None:
-    """Print a section header with underline."""
-    print(f'\n{title}')
-    line_char = '─' if USE_COLOR else '-'
-    line = line_char * (len(title) + 15)
-    print(colorize(line, color) if USE_COLOR else line)
 
 
 def get_packages_file() -> Path:
@@ -244,78 +187,6 @@ def find_macos_app(name: str) -> Path | None:
     return None
 
 
-def format_status(status: InstallStatus, path: str | None) -> str | None:
-    """Format installation status for display."""
-    if status == InstallStatus.INSTALLED:
-        return colorize(f'✓ {path}', Color.GREEN)
-    if status == InstallStatus.APP_ONLY:
-        return colorize(f'⚠ app exists but CLI not in PATH: {path}', Color.YELLOW)
-    if status == InstallStatus.NOT_AVAILABLE:
-        return None
-    return colorize('✗ not installed', Color.BRIGHT_BLACK)
-
-
-DESCRIPTION_COLUMN = 35
-
-
-def truncated_description(description: str) -> str:
-    """What the verbose listing's description column holds.
-
-    A name rather than an inline slice, so the width is asserted by asking this
-    rather than by looking for an absence in a printed line — at the wrong
-    terminal width that absence is true for a reason nobody chose.
-    """
-    return description[:DESCRIPTION_COLUMN]
-
-
-DESCRIPTION_FLOOR = 20
-"""The fewest columns a plain listing's description wraps into beside the names.
-A terminal leaving less puts each description under its name instead."""
-
-DESCRIPTION_UNDER = '  '
-"""What a description printed under its name is indented by."""
-
-
-def listed_rows(name: str, description: str, name_width: int, width: int) -> list[str]:
-    """The lines a plain listing prints for one package, on a terminal `width` columns wide.
-
-    A description left to the terminal wraps back to column 0, under the names, so
-    the list stops reading as two columns. It wraps inside its own column instead.
-    Words stay whole, because a URL or a package name broken across lines is not
-    the one declared.
-    """
-    column = name_width + 1
-
-    def wrapped(room: int) -> list[str]:
-        return textwrap.wrap(description, max(room, 1), break_long_words=False, break_on_hyphens=False)
-
-    if width - column >= DESCRIPTION_FLOOR:
-        first, *rest = wrapped(width - column) or ['']
-        return [f'{name:<{name_width}} {first}'.rstrip(), *(f'{"":<{column}}{line}' for line in rest)]
-    return [name, *(f'{DESCRIPTION_UNDER}{line}' for line in wrapped(width - len(DESCRIPTION_UNDER)))]
-
-
-def calculate_column_widths(items: list[dict[str, Any]], fields: list[str], max_widths: dict[str, int] | None = None) -> dict[str, int]:
-    """Each field's column, measured to its widest value and capped where asked.
-
-    No items measures the same as one empty value, so a caller's own check for an
-    empty result decides only the wording it prints for one.
-    """
-    max_widths = max_widths or {}
-    widths = {}
-    for field in fields:
-        width = max((len(str(item.get(field, ''))) for item in items), default=0) + 2
-        if field in max_widths:
-            width = min(width, max_widths[field])
-        widths[field] = width
-    return widths
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Commands
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 def section_counts(data: dict[str, Any]) -> dict[str, int]:
     """How many entries each section declares, sections with none left out.
 
@@ -334,44 +205,28 @@ def tag_counts(data: dict[str, Any]) -> dict[str, int]:
     return dict(counted.most_common())
 
 
-def cmd_stats(args: argparse.Namespace, data: dict[str, Any]) -> None:
+@dc.dataclass(frozen=True, slots=True)
+class Counts:
+    """How many packages are declared, by section and by tag."""
+
+    sections: dict[str, int]
+    tags: dict[str, int]
+    total: int
+
+    def as_dict(self) -> dict[str, Any]:
+        return dc.asdict(self)
+
+
+def counted() -> Counts:
     """Count the declared packages per section and per tag, with the total."""
-    counted = section_counts(data)
-    tagged = tag_counts(data)
-    if args.json:
-        print(json.dumps({'sections': counted, 'tags': tagged, 'total': sum(counted.values())}, indent=2))
-        return
-
-    print_section('Package Statistics')
-    print()
-
-    print(f'{"Section":<24} {"Count":>5}')
-    print('─' * 32)
-
-    for section, count in counted.items():
-        print(f'{section:<24} {count:5d}')
-
-    print('─' * 32)
-    print(f'{"Total":<24} {sum(counted.values()):5d}')
-    print()
-
-    if not tagged:
-        print('No tags declared. An entry carries them as `tags: [gui, terminal]`.')
-        return
-    print(f'{"Tag":<24} {"Count":>5}')
-    print('─' * 32)
-    for tag, count in tagged.items():
-        print(f'{tag:<24} {count:5d}')
+    data = load_packages()
+    sections = section_counts(data)
+    return Counts(sections=sections, tags=tag_counts(data), total=sum(sections.values()))
 
 
-def sections_named(args: argparse.Namespace) -> list[str]:
-    """Which sections this invocation was narrowed to, refusing any that is not one.
-
-    Repeatable, because a CLI noun owns however many sections it owns: `plugins`
-    covers three and `toolchains` covers one, and `registry.sections_for` is what
-    each of them reads to say which.
-    """
-    named: list[str] = list(args.section or ())
+def sections_named(sections: Sequence[str]) -> list[str]:
+    """The sections a lookup was narrowed to, refusing any that is not one."""
+    named = list(sections)
     unknown = [section for section in named if section not in PACKAGE_SECTIONS]
     if unknown:
         raise Refusal(
@@ -428,124 +283,76 @@ the one key no row writes: `get_all_packages` resolves it from `uv_indexes`.
 
 
 @dc.dataclass(frozen=True, slots=True)
-class Row:
-    """One `label: value` line of a `show` block."""
+class Shown:
+    """Everything `show` reports about one entry, each value as the file spells it."""
 
-    label: str
-    value: str
-    indent: int = 0
-    opens: str | None = None
-    """A blank line before this row, and this heading under it where non-empty.
+    name: str
+    description: str
+    section: str
+    tags: list[str]
+    platforms: dict[str, Any]
+    metadata: dict[str, Any]
+    status: InstallStatus
+    path: str | None
 
-    None where the row continues the group above it.
-    """
+    @property
+    def available(self) -> bool:
+        """Whether this platform can install it at all."""
+        return self.status is not InstallStatus.NOT_AVAILABLE
 
+    def as_dict(self) -> dict[str, Any]:
+        """The `--json` document.
 
-def platform_rows(pkg: dict[str, Any]) -> list[Row]:
-    """The indented per-manager names, the first of them opening the group."""
-    named = [field for field in PLATFORM_FIELDS if field in pkg]
-    return [Row(field, str(pkg[field]), indent=2, opens='Platform Packages:' if index == 0 else None) for index, field in enumerate(named)]
-
-
-def show_rows(pkg: dict[str, Any]) -> list[Row]:
-    """Every row `show` prints for one entry, in the order it prints them.
-
-    The one description of the block. `value_column` measures it and `cmd_show`
-    renders it, so a row lands on the same column as its neighbors by being the
-    object they were measured from. A row printed from anywhere else would be
-    padded against a width that never saw it.
-    """
-    rows = [
-        Row('Description', str(pkg.get('description', 'N/A'))),
-        Row('Section', str(pkg['section'])),
-        Row('Tags', ', '.join(pkg.get('tags', [])) or 'none'),
-        *platform_rows(pkg),
-        *(Row(label, str(pkg[field])) for field, label in METADATA_FIELDS if field in pkg),
-    ]
-    status = format_status(*check_installed(pkg))
-    return [*rows, Row('Status', status, opens='')] if status else rows
-
-
-def value_column(rows: list[Row]) -> int:
-    """Where every value in one block starts, counted from the front of the line.
-
-    Measured off the rows themselves, so a label added to `show_rows` widens the
-    block rather than overrunning it. An indented row spends part of the column
-    on its indent and lands its value with the rest.
-    """
-    return max(row.indent + len(row.label) for row in rows) + 2
+        `installed` is None where the package is not available on this platform.
+        The rendered form says that by printing no status line, which a reader of
+        the text cannot tell from a probe that found nothing.
+        """
+        return {
+            'name': self.name,
+            'description': self.description,
+            'section': self.section,
+            'tags': self.tags,
+            'platforms': self.platforms,
+            'metadata': self.metadata,
+            'available': self.available,
+            'installed': self.status.value if self.available else None,
+            'path': self.path,
+        }
 
 
-def render_row(row: Row, column: int) -> str:
-    """One rendered line, its value starting at `column`."""
-    return f'{" " * row.indent}{f"{row.label}:":<{column - row.indent}}{row.value}'
-
-
-def described(pkg: dict[str, Any]) -> dict[str, Any]:
-    """Everything `show` reports about one package, as values.
-
-    `installed` and `path` are None where the package is not available on this
-    platform, which is the state the rendered form says by printing no status
-    line at all — a distinction a reader of the text cannot make from one whose
-    probe simply found nothing.
-
-    `NOT_AVAILABLE` is that state, so `check_installed` is asked for it rather
-    than the platform being read a second time here.
-    """
+def described(pkg: dict[str, Any]) -> Shown:
+    """One raw entry, measured against this machine."""
     status, path = check_installed(pkg)
-    available = status is not InstallStatus.NOT_AVAILABLE
-    return {
-        'name': pkg['name'],
-        'description': pkg.get('description', ''),
-        'section': pkg['section'],
-        'tags': pkg.get('tags', []),
-        'platforms': {field: pkg[field] for field in PLATFORM_FIELDS if field in pkg},
-        'metadata': {field: pkg[field] for field, _ in METADATA_FIELDS if field in pkg},
-        'available': available,
-        'installed': status.value if available else None,
-        'path': str(path) if available and path else None,
-    }
+    return Shown(
+        name=pkg['name'],
+        description=pkg.get('description', ''),
+        section=pkg['section'],
+        tags=pkg.get('tags', []),
+        platforms={field: pkg[field] for field in PLATFORM_FIELDS if field in pkg},
+        metadata={field: pkg[field] for field, _ in METADATA_FIELDS if field in pkg},
+        status=status,
+        path=path,
+    )
 
 
-def cmd_show(args: argparse.Namespace, data: dict[str, Any]) -> None:
-    """Show details for a specific package, inside whatever sections were named.
+def shown(name: str, sections: Sequence[str] = ()) -> list[Shown]:
+    """Every entry of this name, inside whatever sections were named.
 
     Unnarrowed for `packages show`, which is the door onto the whole declaration.
     A noun owning part of it narrows to its own sections — `toolchains show`
     answering for a cargo package makes the address vocabulary a suggestion.
+
+    The entries this platform can install come first. Refuses where none match.
     """
-    named = sections_named(args)
+    data = load_packages()
+    named = sections_named(sections)
     within = [pkg for pkg in get_all_packages(data) if not named or pkg['section'] in named]
 
-    name_lower = args.name.lower()
-    matches = [p for p in within if p.get('name', '').lower() == name_lower]
-
+    name_lower = name.lower()
+    matches = [described(pkg) for pkg in within if pkg.get('name', '').lower() == name_lower]
     if not matches:
-        raise Refusal(f'no package named {args.name}{scope_of(named)}', code=ExitCode.USAGE, advice=show_advice(name_lower, named, within))
-
-    # Sort with available-on-this-platform first
-    matches.sort(key=lambda p: 0 if is_available_on_platform(p) else 1)
-
-    if args.json:
-        print(json.dumps([described(pkg) for pkg in matches], indent=2))
-        return
-
-    for pkg in matches:
-        print()
-        print(colorize(f'Package: {pkg["name"]}', Color.CYAN))
-        print('━' * 40)
-        print()
-
-        rows = show_rows(pkg)
-        column = value_column(rows)
-        for row in rows:
-            if row.opens is not None:
-                print()
-                if row.opens:
-                    print(row.opens)
-            print(render_row(row, column))
-
-        print()
+        raise Refusal(f'no package named {name}{scope_of(named)}', code=ExitCode.USAGE, advice=show_advice(name_lower, named, within))
+    return sorted(matches, key=lambda one: not one.available)
 
 
 def matches_query(pkg: dict[str, Any], query_lower: str) -> bool:
@@ -554,87 +361,34 @@ def matches_query(pkg: dict[str, Any], query_lower: str) -> bool:
     return any(query_lower in field.lower() for field in fields)
 
 
-def cmd_search(args: argparse.Namespace, data: dict[str, Any]) -> None:
-    """Search packages by name, description or tag."""
-    query_lower = args.query.lower()
-    results = [p for p in get_all_packages(data) if matches_query(p, query_lower)]
-
-    if not results:
-        print(f"no package matches '{args.query}' — list every package with: {LIST_EVERY_PACKAGE}")
-        return
-
-    widths = calculate_column_widths(results, ['name', 'section'])
-
-    for pkg in results:
-        name = pkg.get('name', '')
-        desc = pkg.get('description', '')
-        section = pkg.get('section', '')
-        tags = pkg.get('tags', [])
-
-        status, path = check_installed(pkg)
-        status_str = format_status(status, path)
-        tags_str = f'[{", ".join(tags)}]' if tags else ''
-
-        print(f'{name:<{widths["name"]}} {section:<{widths["section"]}} {tags_str}')
-        print(f'  {desc}')
-        if status_str:
-            print(f'  {status_str}')
-        print()
+def matching(query: str) -> list[Shown]:
+    """Every entry whose name, description or tags hold this substring, in any case."""
+    query_lower = query.lower()
+    return [described(pkg) for pkg in get_all_packages(load_packages()) if matches_query(pkg, query_lower)]
 
 
-def cmd_list(args: argparse.Namespace, data: dict[str, Any]) -> None:
-    """List packages with optional filters."""
-    named = sections_named(args)
+@dc.dataclass(frozen=True, slots=True)
+class Listed:
+    """One row of a listing, each value as the file spells it."""
 
-    # Determine which sections to query
-    if named:
-        sections = named
-    elif args.platform == 'macos':
-        sections = [s for s in PACKAGE_SECTIONS if s != 'flatpak_apps']
-    elif args.platform == 'linux':
-        sections = [s for s in PACKAGE_SECTIONS if s not in ('macos_casks', 'mas_apps')]
-    else:
-        sections = list(PACKAGE_SECTIONS)
+    name: str
+    description: str
+    section: str
+    tags: list[str]
 
-    # Collect matching packages
-    results = []
-    for section in sections:
-        for pkg in iter_section_entries(data, section):
-            if not isinstance(pkg, dict) or 'name' not in pkg:
-                continue
-            if args.tag and args.tag not in pkg.get('tags', []):
-                continue
-            results.append(
-                {
-                    'name': pkg['name'],
-                    'description': pkg.get('description', ''),
-                    'section': section,
-                    'tags': pkg.get('tags', []),
-                }
-            )
+    def as_dict(self) -> dict[str, Any]:
+        return dc.asdict(self)
 
-    if args.json:
-        print(json.dumps(results, indent=2))
-        return
 
-    if not results:
-        print('No packages found')
-        return
-
-    widths = calculate_column_widths(results, ['name', 'section'], max_widths={'name': 30})
-
-    if args.verbose:
-        print(f'{"Name":<{widths["name"]}} {"Section":<{widths["section"]}} {"Description":<{DESCRIPTION_COLUMN}} Tags')
-        print('─' * (widths['name'] + widths['section'] + 50))
-        for pkg in results:
-            tags_str = ', '.join(pkg['tags'])
-            desc = truncated_description(pkg['description'])
-            print(f'{pkg["name"]:<{widths["name"]}} {pkg["section"]:<{widths["section"]}} {desc:<{DESCRIPTION_COLUMN}} {tags_str}')
-    else:
-        width = shutil.get_terminal_size().columns
-        for pkg in results:
-            for line in listed_rows(pkg['name'], pkg['description'], widths['name'], width):
-                print(line)
+def listed(sections: Sequence[str] = ()) -> list[Listed]:
+    """Every declared entry, in the order of the sections named, or of the catalog where none is."""
+    data = load_packages()
+    return [
+        Listed(name=pkg['name'], description=pkg.get('description', ''), section=section, tags=pkg.get('tags', []))
+        for section in sections_named(sections) or PACKAGE_SECTIONS
+        for pkg in iter_section_entries(data, section)
+        if isinstance(pkg, dict) and 'name' in pkg
+    ]
 
 
 def iter_section_entries(data: dict[str, Any], section: str):
@@ -662,48 +416,3 @@ def iter_section_entries(data: dict[str, Any], section: str):
         for key, entry in section_data.items():
             if isinstance(entry, dict):
                 yield {'name': key, **entry}
-
-
-def main(argv: list[str] | None = None) -> None:
-    """Parse arguments and run one query, raising rather than reporting.
-
-    The `dotfiles packages` leaves call this in-process through `bridge.declaration`,
-    so a `Refusal` travels to `boundary.Boundary`, which reports it.
-    """
-    parser = argparse.ArgumentParser(
-        prog='dotfiles packages',
-        description='Query packages.yml for browsing and discovery',
-    )
-    subparsers = parser.add_subparsers(dest='command', required=True)
-
-    def reading(name: str, help: str) -> argparse.ArgumentParser:
-        """A read verb, which speaks `--json` as every read does."""
-        added = subparsers.add_parser(name, help=help)
-        added.add_argument('--json', action='store_true', help='Output as JSON')
-        return added
-
-    stats_parser = reading('stats', 'Count packages per section and per tag')
-    stats_parser.set_defaults(func=cmd_stats)
-
-    show_parser = reading('show', 'Show package details')
-    show_parser.add_argument('name', help='Package name')
-    show_parser.add_argument('--section', action='append', help='Only look in this section (repeatable)')
-    show_parser.set_defaults(func=cmd_show)
-
-    # search command
-    search_parser = subparsers.add_parser('search', aliases=['find'], help='Search packages')
-    search_parser.add_argument('query', help='Search query')
-    search_parser.set_defaults(func=cmd_search)
-
-    # list command
-    list_parser = subparsers.add_parser('list', aliases=['ls'], help='List packages')
-    list_parser.add_argument('--section', action='append', help='Filter by section (repeatable)')
-    list_parser.add_argument('--tag', help='Filter by tag')
-    list_parser.add_argument('--platform', choices=['macos', 'linux', 'all'], help='Filter by platform')
-    list_parser.add_argument('--verbose', '-v', action='store_true', help='Show details')
-    list_parser.add_argument('--json', action='store_true', help='Output as JSON')
-    list_parser.set_defaults(func=cmd_list)
-
-    args = parser.parse_args(argv)
-    data = load_packages()
-    args.func(args, data)
