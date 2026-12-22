@@ -260,7 +260,7 @@ def run(
         # keeps one line per command whatever its duration and nothing reading it
         # has to know that slow commands are spelled differently.
         if seconds >= SLOW_SECONDS and output is Output.QUIET:
-            log.info('slow command', command=' '.join(argv), seconds=seconds)
+            log.info('slow command', command=redacted(' '.join(argv)), seconds=seconds)
         return completed
 
     def missing(problem: OSError) -> Completed:
