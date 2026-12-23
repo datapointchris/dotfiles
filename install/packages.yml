@@ -491,10 +491,12 @@ system_packages:
     description: Execute program periodically (used in watchports alias)
 
   # Network Tools
+  # Not on WSL, because a managed Windows host's policy often forbids a network scanner.
   - name: nmap
     apt: nmap
     pacman: nmap
     brew: nmap
+    excludes_virtualization: wsl
     description: Network scanner
 
   # apt-only: mount-cifs in shell/virtualization/wsl/wsl.sh and the named wrappers around it in
@@ -537,10 +539,12 @@ system_packages:
     description: ASCII art text
 
   # Security & Development Tools
+  # Not on WSL, because a managed Windows host's policy often forbids adding a certificate authority.
   - name: mkcert
     apt: mkcert
     pacman: mkcert
     brew: mkcert
+    excludes_virtualization: wsl
     description: Local HTTPS certificates for development
 
   - name: psql
