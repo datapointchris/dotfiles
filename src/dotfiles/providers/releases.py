@@ -532,6 +532,7 @@ ASSETS: dict[str, Callable[[str, Target], ReleaseArtifact]] = {
     'alloy': alloy,
     'asl-language-server': asl_language_server,
     'atuin': atuin,
+    'content-library': go_release_cli('content-library'),
     'dectl-tui': go_release_cli('dectl-tui'),
     'doit': go_release_cli('doit'),
     'duckdb': duckdb,

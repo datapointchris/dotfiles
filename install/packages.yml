@@ -1124,6 +1124,14 @@ github_releases:
     description: Structured learning tracks, sections, topics, and resources
     tags: [cli, personal]
 
+  - name: content-library
+    config: [.config/content-library]
+    repo: datapointchris/content-library
+    release_tag_prefix: "cli/"
+    requires_github_auth: true
+    description: Every outside item once, with what was read, said and listed of it
+    tags: [cli, personal]
+
   - name: nomad
     config: [.config/nomad]
     repo: datapointchris/nomad
