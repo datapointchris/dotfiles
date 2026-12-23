@@ -80,14 +80,18 @@ server and Vivaldi, which sit in `app.slice` too.
 
 golangci-lint starts one thread per CPU, so the lints of several sessions swamp
 those two. Its commit hook and its edit-time hook therefore take three quarters of
-the CPUs, through `GOMAXPROCS`, and run under `nice -n 19`. Three runs at once over
+the CPUs, through `GOMAXPROCS`, and run under `nice -n 5`. Three runs at once over
 one large Go module were measured on 2026-12-22, on this workstation's 16 threads. A
-probe in `app.slice` woke every 5 ms and recorded how late it ran:
+probe in `app.slice` woke every 5 ms for 22 s and recorded how late it ran:
 
-| Three lints at once | 99th percentile | Worst | Wakes over 10 ms late | Lints finished in |
+| Three lints at once | 99th percentile | Worst | Wakes over 10 ms late | CPU each lint got |
 | --- | --- | --- | --- | --- |
-| No limit | 9.3 ms | 23.7 ms | 42 of 6,074 | 47 s |
-| Three quarters of the CPUs, `nice -n 19` | 3.9 ms | 10.0 ms | 1 of 6,557 | 43 s |
+| No limit | 12.1 ms | 21.7 ms | 47 of 2,615 | 45 s |
+| Three quarters of the CPUs, `nice -n 5` | 5.9 ms | 11.2 ms | 1 of 3,022 | 42 s |
+
+`nice -n 19` protects the probe as well, but it starves the lint once other builds
+run at normal priority. At load 230, a thread at nice 19 got 0.4 s of CPU in 8 s. One
+at nice 5 got 2.1 s, and one at normal priority 2.8 s.
 
 Setting `CPUWeight` or `CPUQuota` on any unit in `app.slice` turns the controller
 on for all of them. Each pane then gets an equal share, and `nice` orders only the
