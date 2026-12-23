@@ -76,6 +76,29 @@ from. The apply self-bootstraps Homebrew and everything after it.
 xcode-select --install
 ```
 
+Sign in to the App Store app before the first apply. `mas` installs App Store
+apps but cannot sign in, and since mas 7 it cannot ask whether anyone is signed
+in either, so every App Store row fails until a person has.
+
+Install Rosetta 2 on an Apple Silicon Mac before the apply, too. Some casks
+publish one Intel build, and so do some audio plugins. Each asks for Rosetta on
+first launch otherwise:
+
+```bash
+softwareupdate --install-rosetta --agree-to-license
+```
+
+Homebrew lands in `/opt/homebrew` on Apple Silicon and `/usr/local` on Intel.
+`.zshenv` names both and exports `HOMEBREW_PREFIX` as whichever holds `brew`. The
+Terminal window that ran the first apply predates that file, so open a new one
+before anything else.
+
+Git needs a credential to clone an overlay from a private repository. The
+profile refuses to name an overlay that is not on disk. So the first apply names
+no overlay. It installs `gh` with the `interactive-shell` tool set. Then run
+`gh auth login`, clone the overlay, add it and its tool sets to the profile, and
+apply again.
+
 ## Arch Linux
 
 Do a base install, ensure `git` and `sudo` are present, then run `install.sh`

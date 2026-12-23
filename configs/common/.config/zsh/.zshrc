@@ -451,8 +451,9 @@ log "Setup" "Completions"
 # rather than as a generator: Rust keeps _cargo inside the toolchain, where
 # nothing else on fpath reaches. Stable explicitly — with a nightly toolchain
 # also installed both would match, and nightly's _cargo lists flags the stable
-# cargo rejects.
-fpath=("$ZSH_AUTOLOADED" ~/.rustup/toolchains/stable-*/share/zsh/site-functions(N) $fpath)
+# cargo rejects. Apple's zsh searches /usr/local/share/zsh/site-functions and not
+# /opt/homebrew's, so brew's completions are named here for an Apple silicon Mac.
+fpath=("$ZSH_AUTOLOADED" ~/.rustup/toolchains/stable-*/share/zsh/site-functions(N) $HOMEBREW_PREFIX/share/zsh/site-functions(N) $fpath)
 
 # Initialize the Zsh completion system using a version-specific dump file.
 # The dump file stores the state of the completion system and is located in the XDG cache home.
@@ -637,21 +638,25 @@ function add_path() {
 add_path "/usr/bin"
 add_path "/usr/local/bin"
 add_path "/usr/local/sbin"
+if [[ -n "${HOMEBREW_PREFIX:-}" ]]; then
+  add_path "$HOMEBREW_PREFIX/bin"
+  add_path "$HOMEBREW_PREFIX/sbin"
+fi
 
 # Tier 2.5: GNU utilities (macOS only - override system utilities)
-if [[ "$OSTYPE" == "darwin"* ]]; then
+if [[ "$OSTYPE" == "darwin"* && -n "${HOMEBREW_PREFIX:-}" ]]; then
   # Add GNU coreutils, findutils, and other GNU tools without g-prefix
-  add_path "/usr/local/opt/coreutils/libexec/gnubin"
-  add_path "/usr/local/opt/findutils/libexec/gnubin"
-  add_path "/usr/local/opt/gnu-sed/libexec/gnubin"
-  add_path "/usr/local/opt/gnu-tar/libexec/gnubin"
-  add_path "/usr/local/opt/grep/libexec/gnubin"
-  add_path "/usr/local/opt/gawk/libexec/gnubin"
+  add_path "$HOMEBREW_PREFIX/opt/coreutils/libexec/gnubin"
+  add_path "$HOMEBREW_PREFIX/opt/findutils/libexec/gnubin"
+  add_path "$HOMEBREW_PREFIX/opt/gnu-sed/libexec/gnubin"
+  add_path "$HOMEBREW_PREFIX/opt/gnu-tar/libexec/gnubin"
+  add_path "$HOMEBREW_PREFIX/opt/grep/libexec/gnubin"
+  add_path "$HOMEBREW_PREFIX/opt/gawk/libexec/gnubin"
 fi
 
 # Tier 2: Platform-specific
 if [[ "$OSTYPE" == "darwin"* ]]; then
-  add_path "/usr/local/opt/postgresql@16/bin"
+  [[ -n "${HOMEBREW_PREFIX:-}" ]] && add_path "$HOMEBREW_PREFIX/opt/postgresql@16/bin"
 else
   add_path "/snap/bin"
 fi

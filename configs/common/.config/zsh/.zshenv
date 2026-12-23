@@ -14,9 +14,24 @@
 # and `dotfiles check` reported all 18 declared Go tools unmeasurable because
 # nothing could run `go version -m` to read them.
 #
+# /opt/homebrew is Homebrew's prefix on Apple silicon, and no macOS default PATH
+# names it, where Intel's /usr/local/bin is on every one.
+#
 # Held to toolchain.TOOL_PATH_DIRS by tests/cli/test_apply.py, which is the only
 # thing that stops this line and that tuple drifting apart again.
-export PATH="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local/share/npm/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/go/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local/share/npm/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/go/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"
+
+# The prefix this Mac's brew is under, which .zshrc builds the GNU tools' paths and
+# brew's completion directory from.
+if [[ -z "${HOMEBREW_PREFIX:-}" ]]; then
+  for brew_prefix in /opt/homebrew /usr/local; do
+    if [[ -x "$brew_prefix/bin/brew" ]]; then
+      export HOMEBREW_PREFIX="$brew_prefix"
+      break
+    fi
+  done
+  unset brew_prefix
+fi
 
 # Absolute, so a command run with HOME pointed at a scratch directory still shares
 # these caches instead of downloading and compiling everything again. -modcacherw

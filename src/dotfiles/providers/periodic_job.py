@@ -88,7 +88,12 @@ def unit_path() -> str:
     installed tools as missing.
     """
     ours = [str(providers.bin_dir()), str(Path.home() / toolchain.CARGO_BIN), str(gotool.gobin()), str(toolchain.GO_ROOT / 'bin')]
-    return os.pathsep.join(dict.fromkeys([*ours, *SYSTEM_PATH]))
+    brew = HOMEBREW_PATH if is_darwin() else ()
+    return os.pathsep.join(dict.fromkeys([*ours, *brew, *SYSTEM_PATH]))
+
+
+HOMEBREW_PATH = ('/opt/homebrew/bin', '/opt/homebrew/sbin')
+"""Where brew installs on Apple silicon. launchd names neither, and `brew` itself is there."""
 
 
 SYSTEM_PATH = ('/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin')

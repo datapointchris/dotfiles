@@ -1113,7 +1113,7 @@ def add_go_binaries(bundle: Bundle, cache: DownloadCache, items: tuple[DesiredIt
     for entry in bundleable(items):
         assert isinstance(entry, catalog.GoTool)
         with bundle.entry(entry.name):
-            version = fetch_latest_version(entry.github_repo)
+            version = go_release_tag(entry)
             # `entry.name`, because the target reported itself under the plan address
             # `go/<name>`. The `record` below keeps `entry.executable`, which is what
             # `gotool` opens the staged file as — the two are different questions, and
@@ -1172,6 +1172,11 @@ def add_cargo_binaries(bundle: Bundle, cache: DownloadCache, items: tuple[Desire
                 filename = repackage_zip_as_tarball(destination, entry.executable, cargo.asset_target(entry, target), version.lstrip('v'))
 
             bundle.record(cargo.BUNDLE_CATEGORY, entry.name, version, filename)
+
+
+def go_release_tag(entry: catalog.GoTool) -> str:
+    """The pinned release where the row declares `version`, as `gotool` installs it, and the newest otherwise."""
+    return f'v{entry.version}' if entry.version else fetch_latest_version(entry.github_repo)
 
 
 def cargo_release_tag(entry: catalog.CargoPackage) -> str:

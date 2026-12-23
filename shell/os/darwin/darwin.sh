@@ -13,12 +13,12 @@ alias terraform-force-unlock='terraform force-unlock -force $(terraform plan 2>&
 # ---------- Logs ---------- #
 
 # Show nginx logs (brew installed)
-alias nlog="tail -f /usr/local/var/log/nginx/error.log"
+alias nlog='tail -f "${HOMEBREW_PREFIX:-/usr/local}/var/log/nginx/error.log"'
 
 # Show supervisor logs (brew installed)
-alias suplog="tail -f -n 20 /usr/local/var/log/supervisor/supervisord.log"
+alias suplog='tail -f -n 20 "${HOMEBREW_PREFIX:-/usr/local}/var/log/supervisor/supervisord.log"'
 
-alias locallogs="z /usr/local/var/log; ls -l"
+alias locallogs='z "${HOMEBREW_PREFIX:-/usr/local}/var/log"; ls -l'
 
 # ---------- Operations ---------- #
 
