@@ -53,6 +53,24 @@ done
 unset path_directory
 export PATH
 
+# macOS's /etc/profile runs path_helper, which moves /etc/paths ahead of everything
+# inherited. A login bash then found brew's node before fnm's, and on Apple silicon
+# Apple's bash 3.2 before brew's. So each directory .zshenv's PATH line names moves
+# back to the front, in that line's order, keeping every other entry.
+if [[ "$OSTYPE" == darwin* ]]; then
+  for path_directory in /usr/local/bin /opt/homebrew/sbin /opt/homebrew/bin /usr/local/go/bin "$HOME/go/bin" \
+    "$HOME/.cargo/bin" "$HOME/.local/bin" "$HOME/.local/share/npm/bin" "$HOME/.local/share/fnm/aliases/default/bin"; do
+    [[ -d "$path_directory" ]] || continue
+    PATH=":$PATH:"
+    PATH="${PATH//:"$path_directory":/:}"
+    PATH="${PATH#:}"
+    PATH="${PATH%:}"
+    PATH="$path_directory${PATH:+:$PATH}"
+  done
+  unset path_directory
+  export PATH
+fi
+
 # Claude Code builds its Bash tool's shell from a login bash, and everything below
 # is interactive setup its agents should not inherit. `.bashrc` stops itself too,
 # because Claude Code sources it directly.

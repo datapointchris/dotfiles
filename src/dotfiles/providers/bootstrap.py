@@ -76,6 +76,10 @@ def homebrew() -> Result:
     """
     if shutil.which('brew'):
         return Result(True, '', kind=Kind.UNCHANGED)
+    # Installed but off this process's PATH, as on Apple silicon from a shell that predates the install.
+    if (present := placed_prefix()) is not None:
+        toolchain.put_on_path(present)
+        return Result(True, '', kind=Kind.UNCHANGED)
 
     with tempfile.TemporaryDirectory(prefix='dotfiles-homebrew-') as scratch:
         script = Path(scratch) / 'install.sh'
@@ -92,12 +96,17 @@ def homebrew() -> Result:
     if not installed.ok:
         return Result(False, f'the Homebrew installer exited {installed.returncode}', kind=Kind.COMMAND_FAILED)
 
-    placed = next((prefix for prefix in BREW_PREFIXES if (prefix / 'brew').is_file()), None)
+    placed = placed_prefix()
     if placed is None:
         looked = ' or '.join(str(prefix) for prefix in BREW_PREFIXES)
         return Result(False, f'the Homebrew installer reported success but left no brew in {looked}', kind=Kind.VERIFY_FAILED)
     toolchain.put_on_path(placed)
     return Result(True, f'Homebrew installed at {placed}', kind=Kind.APPLIED)
+
+
+def placed_prefix() -> Path | None:
+    """The first of `BREW_PREFIXES` that holds a `brew`."""
+    return next((prefix for prefix in BREW_PREFIXES if (prefix / 'brew').is_file()), None)
 
 
 def taps(wanted: Sequence[str]) -> Result:

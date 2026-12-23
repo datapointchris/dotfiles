@@ -665,6 +665,8 @@ TOOL_PATH_DIRS = (
     under_home(CARGO_BIN),
     under_home(GO_BIN),
     str(GO_ROOT / 'bin'),
+    '/opt/homebrew/bin',
+    '/opt/homebrew/sbin',
     '/usr/local/bin',
 )
 """Where a stage finds what an earlier stage installed.
