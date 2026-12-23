@@ -9,6 +9,8 @@
     tmuxctl pane plan worker              where a worker would go, without going there
     tmuxctl pane plan reviewer --for %26  where its reviewer would go
     tmuxctl pane open worker -- <cmd>     make the pane and run <cmd> in it
+    tmuxctl pane open worker --session issues -- <cmd>
+                                          do that in a window of its own in the session issues
     tmuxctl pane release                  drop the marks this tool wrote
     tmuxctl pane focus %89                show that pane on this client
     tmuxctl pane paste ph3 < answer.txt   type the text into ph3 as one paste, then Enter
@@ -236,6 +238,7 @@ class Refusal(StrEnum):
     BAD_LINES = 'bad_lines'
     BAD_SUBJECT = 'bad_subject'
     BAD_PER_WINDOW = 'bad_per_window'
+    BAD_SESSION = 'bad_session'
     NO_CLIENT = 'no_client'
     PANE_DEAD = 'pane_dead'
     NOTHING_TO_PASTE = 'nothing_to_paste'
@@ -259,6 +262,7 @@ REFUSALS: dict[Refusal, str] = {
     Refusal.BAD_LINES: '--lines takes a count of lines, and {lines} is not one',
     Refusal.BAD_SUBJECT: '{subject!r} is not a usable subject: letters, digits, dot, dash and underscore, starting with a letter or digit',
     Refusal.BAD_PER_WINDOW: '--per-window takes how many workers share a window, one or more, and {count} is not one',
+    Refusal.BAD_SESSION: '{session!r} is not a usable session name: tmux keeps no dot or colon in one',
     Refusal.NO_CLIENT: 'no tmux client is attached here, so nothing would show {pane}',
     Refusal.PANE_DEAD: '{pane} has exited, so nothing would read what is pasted into it',
     Refusal.NOTHING_TO_PASTE: 'stdin held no text, and pressing Enter on nothing is not a paste',
@@ -547,10 +551,12 @@ class Seating:
 class Placement:
     """Where one pane goes.
 
-    `window` empty means open a new one; `near` then says which window to open it
+    `window` empty means open a new one. `near` then says which window to open it
     after, so it lands in that window's session rather than wherever tmux would
-    have put it. `size` is `None` in that branch, because nothing is being divided
-    and a number there would be a measurement of a window that does not exist.
+    have put it. `session` says instead which session to open it at the end of, and
+    `starts_session` that no session has that name yet. `size` is `None` in that
+    branch, because nothing is being divided and a number there would be a
+    measurement of a window that does not exist.
 
     `size` is what the reflow applies to every column but the last. `expect` is
     what the pane being made should come out at, which is the last column, and it
@@ -572,7 +578,11 @@ class Placement:
     title: str | None = None
     """The name the pane's window carries once this lands, or None to leave it alone."""
     seating: Seating | None = None
-    """The worker window's record before this worker arrives, or None for a reviewer."""
+    """The worker window's record before this worker arrives, or None for a window no later worker joins."""
+    session: str = ''
+    starts_session: bool = False
+    down: int | None = None
+    """How many rows a session this starts is given, beside `across` columns, since no client sizes it yet."""
 
     @property
     def opens_window(self) -> bool:
@@ -595,6 +605,8 @@ class Request:
     """The worker's own name for its work, or empty where the caller gave none."""
     per_window: int = PER_WINDOW
     """How many of the caller's workers may share a window. One is a window of its own."""
+    session: str = ''
+    """The session a worker's window opens in, or empty for the caller's own."""
 
 
 def place(windows: Sequence[Window], request: Request) -> Placement:
@@ -603,12 +615,14 @@ def place(windows: Sequence[Window], request: Request) -> Placement:
         raise Usage(Refusal.UNKNOWN_CALLER, pane=request.caller)
     if request.per_window < 1:
         raise Usage(Refusal.BAD_PER_WINDOW, count=request.per_window)
+    if set(request.session) & set('.:'):
+        raise Usage(Refusal.BAD_SESSION, session=request.session)
     if request.role is Role.REVIEWER:
         return beneath(windows, request)
     if request.role is Role.WORKER:
         if request.partner:
             raise Usage(Refusal.STRAY_PARTNER)
-        placement = alongside(windows, request)
+        placement = in_named_session(windows, request) if request.session else alongside(windows, request)
         return replace(placement, title=title(windows, placement, request.window_name))
     raise Usage(Refusal.UNPLACEABLE, role=request.role)
 
@@ -719,6 +733,33 @@ def alongside(windows: Sequence[Window], request: Request) -> Placement:
         why=f'no window {request.caller} opened for workers will take another, so this worker gets one of its own',
         across=home.width,
         seating=Seating(opener=request.caller, capacity=request.per_window),
+    )
+
+
+def in_named_session(windows: Sequence[Window], request: Request) -> Placement:
+    """A worker in a window of its own at the end of the session the caller named.
+
+    The caller asked for a place to file the work, so the window is nobody's to join
+    and carries no seating. A session that is not there is started, at the size of the
+    caller's window, because tmux gives a session with no client 80x24.
+    """
+    home = next(window for window in windows if window.holds(request.caller))
+    starts = all(window.session != request.session for window in windows)
+    return Placement(
+        role=Role.WORKER,
+        window='',
+        near='',
+        target='',
+        direction=Direction.BESIDE,
+        size=None,
+        expect=None,
+        balance=False,
+        readable=readable(home.width, home.height),
+        why=f'a window of its own in the session {request.session}, {"which this starts" if starts else "after its others"}',
+        across=home.width,
+        down=home.height,
+        session=request.session,
+        starts_session=starts,
     )
 
 
@@ -1391,8 +1432,13 @@ def execute(placement: Placement, command: Sequence[str], cwd: str, handle: str 
     run = ['-c', cwd] if cwd else []
     opening = returning_to_shell(command) if command else []
 
-    if placement.opens_window:
-        after = ['-a', '-t', placement.near] if placement.near else []
+    if placement.starts_session:
+        sized = ['-x', str(placement.across), '-y', str(placement.down)]
+        named = ['-s', placement.session, '-n', placement.title or WINDOW_NAME]
+        made = tmux('new-session', '-d', *named, *sized, '-P', '-F', '#{pane_id}', *run, *opening).strip()
+    elif placement.opens_window:
+        # `=` matches the name whole, where a bare one also matches a session it begins.
+        after = ['-t', f'={placement.session}:'] if placement.session else ['-a', '-t', placement.near] if placement.near else []
         made = tmux('new-window', '-d', *after, '-n', placement.title or WINDOW_NAME, '-P', '-F', '#{pane_id}', *run, *opening).strip()
     else:
         axis = ['-h', '-f'] if placement.direction is Direction.BESIDE else ['-v']
@@ -1469,6 +1515,7 @@ def request_from(args: argparse.Namespace) -> Request:
         partner=resolve(args.partner) if args.partner else '',
         window_name=args.window_name,
         per_window=args.per_window,
+        session=args.session,
     )
 
 
@@ -1803,6 +1850,8 @@ EXAMPLES = """examples:
                                              put an agent there, named ph3, and start it
   tmuxctl pane open worker --window-name phase-3 -- claude
                                              put an agent there, with phase-3 on its window
+  tmuxctl pane open worker --session issues -- claude
+                                             put an agent in a window of its own in the session issues
   tmuxctl pane plan reviewer --for ph3       where ph3's reviewer would go: directly below it
   tmuxctl pane status ph3                    running, dead with a code, or gone
   tmuxctl pane read ph3 --lines 40           the last 40 lines ph3 has on screen
@@ -1905,6 +1954,15 @@ def add_pane_verbs(pane: argparse.ArgumentParser) -> None:
             help=(
                 "how many of this pane's workers may share a window side by side, while every column stays readable; "
                 f'1 gives this one a window of its own (default: {PER_WINDOW}). A reviewer ignores any count of one or more'
+            ),
+        )
+        placing.add_argument(
+            '--session',
+            default='',
+            metavar='SESSION',
+            help=(
+                "the session a worker's window opens in, started where it is not there; the worker gets a window of its own, "
+                "which no later worker joins (default: this pane's session). A reviewer ignores it"
             ),
         )
         placing.add_argument('--json', action='store_true', help='machine-readable output on stdout')

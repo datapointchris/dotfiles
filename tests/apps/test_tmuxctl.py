@@ -1187,6 +1187,20 @@ def test_a_real_first_worker_opens_a_window_of_its_own(tmuxctl, server):
 
 
 @needs_tmux
+def test_a_real_worker_sent_to_a_session_starts_it_then_opens_after_its_windows(tmuxctl, server):
+    # `issues-old` begins with the name asked for, which a bare tmux target would match.
+    server.run('new-session', '-d', '-s', 'issues-old', *server.idle_command)
+    caller = tmuxctl.caller_pane()
+
+    for name in ('first', 'second'):
+        request = tmuxctl.Request(role=tmuxctl.Role.WORKER, caller=caller, window_name=name, session='issues')
+        landed = tmuxctl.execute(tmuxctl.place(tmuxctl.read_workspace(), request), server.idle_command, '')
+        assert landed.readable, 'a session no client shows is still given the size of the caller window'
+
+    assert server.run('list-windows', '-t', '=issues:', '-F', '#{window_name}').splitlines() == ['first', 'second']
+
+
+@needs_tmux
 def test_a_real_pair_divides_one_column_between_two_readable_halves(tmuxctl, server):
     """The relationships, not the row counts.
 

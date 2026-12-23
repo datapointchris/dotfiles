@@ -16,6 +16,8 @@
 # `pane open worker` never opens beside the pane that asked. It opens a window
 # or tab, or joins one the same pane opened for workers while it has a seat
 # (`--per-window N`). A window that lost a worker takes no other.
+# `--session SESSION` puts the worker in a window of its own in that session,
+# starting the session where it is not there.
 # `--window-name NAME` labels where the worker lands, once, at the open: a
 # window the adapter opens takes NAME, and a worker joining one appends
 # " · NAME". A reviewer leaves the label alone, and nothing renames it after.
@@ -40,6 +42,7 @@ and every adapter answers the same ones.
 
   muxctl coordinator claim billing
   muxctl pane open worker --name ph3 --cwd DIR -- claude '...'
+  muxctl pane open worker --session issues --window-name 118-fix -- claude '...'
   muxctl pane status ph3
   muxctl pane read ph3 --lines 40 --color
   muxctl pane focus %89               show that pane on this client
