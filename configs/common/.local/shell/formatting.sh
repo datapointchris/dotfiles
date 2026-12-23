@@ -69,7 +69,7 @@ _separator() {
   local char="${1:-$BOX_THICK}"
   local width="${2:-50}"
   # Use printf loop instead of tr for proper Unicode support
-  local separator=""
+  local separator="" i
   for ((i = 0; i < width; i++)); do
     separator+="$char"
   done
@@ -104,7 +104,7 @@ terminal_width_separator() {
   local width
   width=$(tput cols 2>/dev/null || echo 80)
   # Use printf loop instead of tr for proper Unicode support
-  local separator=""
+  local separator="" i
   for ((i = 0; i < width; i++)); do
     separator+="$char"
   done
