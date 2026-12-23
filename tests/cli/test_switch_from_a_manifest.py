@@ -79,6 +79,7 @@ def test_the_printed_step_writes_the_profile_and_the_box_s_own_overlay(repo: Pat
     monkeypatch.setenv('XDG_CONFIG_HOME', str(home / '.config'))
     monkeypatch.setenv('XDG_STATE_HOME', str(home / '.local/state'))
     monkeypatch.setenv('DOTFILES_DIR', str(repo))
+    monkeypatch.setenv('COLUMNS', '400')  # Rich breaks a long temp path across lines at 80
     runner = CliRunner()
 
     refused = runner.invoke(app, ['plan'])
