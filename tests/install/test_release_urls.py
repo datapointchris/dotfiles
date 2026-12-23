@@ -114,10 +114,13 @@ def test_a_release_publishes_its_asset_and_verifies_as_its_entry_declares(tool: 
 @pytest.mark.e2e
 @pytest.mark.parametrize(('section', 'name'), BUNDLED_ENTRIES)
 def test_a_bundled_asset_is_published_and_verifies_as_its_entry_declares(section: str, name: str, tmp_path: Path) -> None:
-    """The newest release rather than the newest tag, as the bundler asks. ripgrep's newest tag is a subcrate's, with no assets."""
+    """The newest release rather than the newest tag, as the bundler asks, or a Go tool's pinned one.
+
+    ripgrep's newest tag is a subcrate's, with no assets.
+    """
     entry: Any = catalog.load().find(section, name)
     repo = BUNDLED[section].repo(entry)
-    tag = github_release.latest_version(repo)
+    tag = create_bundle.go_release_tag(entry) if section == 'go_tools' else github_release.latest_version(repo)
     if not tag:
         pytest.skip(f'{repo} publishes no release')
 
