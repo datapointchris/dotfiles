@@ -1,6 +1,9 @@
-# Shared docs standard — theme, features, and markdown_extensions below are the
-# canonical set kept identical across datapointchris/{docs,life,dotfiles}.
-# Only site_name/repo/nav/site_url and repo-specific plugins differ per repo.
+# Shared docs standard. The theme, features and markdown_extensions blocks below
+# are copied verbatim from datapointchris/docs, which holds the canonical copy
+# and the command that lists every repo carrying it. Where only this repo's
+# corpus needs an option on an extension, the option is added here, with a
+# comment on its line saying why. Every other key is the repo's own. A change to
+# the standard is made in the canonical copy and every copy together.
 site_name: Dotfiles
 site_url: https://datapointchris.github.io/dotfiles/
 repo_name: datapointchris/dotfiles
@@ -72,7 +75,11 @@ markdown_extensions:
   - abbr
   - pymdownx.details
   - pymdownx.inlinehilite
-  - pymdownx.snippets
+  # check_paths so an include naming a file that moved fails the build. The
+  # default is to drop it, which renders the page without the included block
+  # and reads as a page that never had one.
+  - pymdownx.snippets:
+      check_paths: true
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
