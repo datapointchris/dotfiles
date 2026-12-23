@@ -3,8 +3,8 @@
 The Wayland workstation runs several agent sessions at once, each starting builds,
 tests and data jobs at full parallelism. Together they fill RAM, and the desktop
 froze when they did: the terminal stopped echoing, tmux stopped switching, and
-music cut in and out. The CPU was not the cause. Each tmux pane is its own cgroup,
-so the kernel already splits CPU between panes by weight. Memory had no such split.
+music cut in and out. Memory running out was the cause of those freezes. Too many
+runnable threads delay the same programs by less, and that has its own section below.
 
 `install/system.yml` declares two changes against that. The kernel is told never to
 reclaim the desktop's memory, and zram is sized so that whatever does swap stays off
@@ -70,6 +70,29 @@ An SSH login is a `session-*.scope` as well, and gets the same 3072M. While one 
 running, it shares `user-.slice`'s 5312M with Hyprland's session, so a large job
 over SSH thins the desktop's protection for as long as it runs.
 
+## Panes share CPU thread by thread, so a wide job runs under `nice`
+
+Each tmux pane is its own cgroup, yet no pane has a CPU share of its own. systemd
+turns the `cpu` controller on in `app.slice` only while a unit directly inside it
+sets a CPU property, and none does here. `cgroup.subtree_control` there reads
+`memory pids`. Every thread in every pane then competes as an equal with the tmux
+server and Vivaldi, which sit in `app.slice` too.
+
+golangci-lint starts one thread per CPU, so the lints of several sessions swamp
+those two. Its commit hook and its edit-time hook therefore take three quarters of
+the CPUs, through `GOMAXPROCS`, and run under `nice -n 19`. Three runs at once over
+one large Go module were measured on 2026-12-22, on this workstation's 16 threads. A
+probe in `app.slice` woke every 5 ms and recorded how late it ran:
+
+| Three lints at once | 99th percentile | Worst | Wakes over 10 ms late | Lints finished in |
+| --- | --- | --- | --- | --- |
+| No limit | 9.3 ms | 23.7 ms | 42 of 6,074 | 47 s |
+| Three quarters of the CPUs, `nice -n 19` | 3.9 ms | 10.0 ms | 1 of 6,557 | 43 s |
+
+Setting `CPUWeight` or `CPUQuota` on any unit in `app.slice` turns the controller
+on for all of them. Each pane then gets an equal share, and `nice` orders only the
+threads inside one pane.
+
 ## zram sized to RAM keeps a swap-in off the disk
 
 zram-generator defaults to `min(ram / 2, 4096)` MiB. That is 4 GiB here, which one
@@ -97,9 +120,12 @@ the next boot.
   holds its agent session, so the session dies with its build. Sessions are never
   to be killed.
 - **Lower build parallelism** (cargo's `build.jobs`, Go's `-p`) caps one build and
-  slows it. Builds run as fast as the machine allows.
-- **`nice` on a build** reorders tasks inside one cgroup only. The kernel splits
-  CPU between cgroups by `cpu.weight` first, and each pane is its own cgroup.
+  slows it. Builds run as fast as the machine allows, and golangci-lint is the one
+  exception.
+- **A CPU ceiling on every pane** (one slice with `CPUQuota=1200%` and
+  `CPUWeight=20`) pauses the other panes along with the job that filled it. Beside
+  three lints, a probe in another pane went from 10 ms late to 34 ms at the 99th
+  percentile.
 
 ## Protected cgroups stop gaining swap when it works
 
