@@ -552,6 +552,7 @@ ASSETS: dict[str, Callable[[str, Target], ReleaseArtifact]] = {
     'neovim': neovim,
     'nomad': go_release_cli('nomad'),
     'ntfy': ntfy,
+    'producer': go_release_cli('producer'),
     'shellcheck': shellcheck,
     'slate': go_release_cli('slate'),
     'syncthing': syncthing,

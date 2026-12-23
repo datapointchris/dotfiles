@@ -1132,6 +1132,14 @@ github_releases:
     description: Every outside item once, with what was read, said and listed of it
     tags: [cli, personal]
 
+  - name: producer
+    config: [.config/producer]
+    repo: datapointchris/producer
+    release_tag_prefix: "cli/"
+    requires_github_auth: true
+    description: A plan for learning music production, edited as text
+    tags: [cli, personal]
+
   - name: nomad
     config: [.config/nomad]
     repo: datapointchris/nomad
