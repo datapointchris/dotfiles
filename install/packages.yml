@@ -42,6 +42,12 @@ system_packages:
     pacman: pacman-contrib
     description: checkupdates, which reads pacman currency against a synced database copy
 
+  # mount.nfs, which any NFS mount in /etc/fstab runs. A Mac mounts NFS with no
+  # package, so only pacman names one.
+  - name: nfs-utils
+    pacman: nfs-utils
+    description: The NFS client, which mounts a network file share
+
   - name: ca-certificates
     apt: ca-certificates
     pacman: ca-certificates
