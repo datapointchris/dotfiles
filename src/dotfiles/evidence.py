@@ -715,14 +715,16 @@ class Inventories:
     is not re-asked once per flatpak app.
     """
 
-    def __init__(self, *, refresh: bool = False) -> None:
+    def __init__(self, *, refresh: bool = False, not_yet_bootstrapped: frozenset[str] = frozenset()) -> None:
         self._answers: dict[str, frozenset[str] | None] = {}
         self._refresh = refresh
         """Permission to spend the network on a currency question. See `query`."""
+        self._not_yet_bootstrapped = frozenset(INSTALLER_QUERIES[installer] for installer in not_yet_bootstrapped)
+        """Inventories that a bootstrap has yet to supply, which hold nothing rather than going unasked."""
 
     def get(self, name: str) -> frozenset[str] | None:
         if name not in self._answers:
-            self._answers[name] = query(name, refresh=self._refresh)
+            self._answers[name] = frozenset() if name in self._not_yet_bootstrapped else query(name, refresh=self._refresh)
         return self._answers[name]
 
     @property

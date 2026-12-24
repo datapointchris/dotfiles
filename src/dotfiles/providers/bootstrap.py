@@ -46,6 +46,9 @@ Probed rather than derived from the architecture, because the second is also
 where an Intel-era prefix survives a machine migration.
 """
 
+HOMEBREW_MANAGERS = frozenset({'brew', 'cask'})
+"""The installers `homebrew` puts on a machine."""
+
 YAY_REPO = 'https://aur.archlinux.org/yay.git'
 
 FLATHUB = 'https://flathub.org/repo/flathub.flatpakrepo'
@@ -107,6 +110,18 @@ def homebrew() -> Result:
 def placed_prefix() -> Path | None:
     """The first of `BREW_PREFIXES` that holds a `brew`."""
     return next((prefix for prefix in BREW_PREFIXES if (prefix / 'brew').is_file()), None)
+
+
+def not_yet_bootstrapped(installers: Sequence[str]) -> frozenset[str]:
+    """This machine's installers that `homebrew` has not put on it yet.
+
+    Each has installed nothing, so its packages read as missing and their install
+    runs the bootstrap. Read as unaskable instead, a fresh Mac planned no install
+    and so never bootstrapped Homebrew.
+    """
+    if shutil.which('brew') or placed_prefix() is not None:
+        return frozenset()
+    return frozenset(installer for installer in installers if installer in HOMEBREW_MANAGERS)
 
 
 def taps(wanted: Sequence[str]) -> Result:

@@ -457,6 +457,18 @@ def test_a_manager_that_cannot_answer_is_not_asked_again(monkeypatch: pytest.Mon
     assert asked == ['flatpak']
 
 
+def test_a_manager_not_yet_bootstrapped_holds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fresh Mac's brew packages read as missing, so their install runs the
+    Homebrew bootstrap. Read as unaskable, nothing was planned and brew never arrived."""
+    monkeypatch.setattr(ev, 'query', lambda name, **kwargs: None)
+
+    inventories = ev.Inventories(not_yet_bootstrapped=frozenset({'brew', 'cask'}))
+
+    assert inventories.get('brew') == frozenset()
+    assert inventories.get('cask') == frozenset()
+    assert inventories.get('mas') is None
+
+
 def test_only_the_managers_that_answered_are_reported_as_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     """`asked` is what the system row prints, and naming a manager that returned
     nothing would turn a shrug into a claim to have measured something."""

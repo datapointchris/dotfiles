@@ -95,7 +95,8 @@ class Observed:
     evidence: dict[str, ev.Evidence]
     asked: frozenset[str]
     """Which managers answered. A machine whose manager is absent reports UNKNOWN
-    for its packages rather than reporting every one of them missing."""
+    for its packages rather than reporting every one of them missing, unless a
+    bootstrap supplies that manager, as Homebrew's does."""
 
     config: dict[str, sysconfig.State]
     """One state per `system.yml` row, keyed by address."""

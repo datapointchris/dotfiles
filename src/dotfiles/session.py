@@ -31,6 +31,7 @@ from dotfiles import profile as profiles
 from dotfiles import resolve as resolver
 from dotfiles import routing
 from dotfiles.output import warn
+from dotfiles.providers import bootstrap
 from dotfiles.refusal import Refusal
 from dotfiles.vocabulary import ExitCode
 
@@ -333,11 +334,9 @@ class Session:
 
         Asked lazily and cached per manager, so this costs nothing on a run that
         names no registry package.
-
-        `evidence` is imported here rather than at module scope because it reaches
-        the resource vocabulary, which reaches this file.
         """
-        return evidence.Inventories(refresh=self.refresh)
+        absent = bootstrap.not_yet_bootstrapped(self.machine.coordinates.installers)
+        return evidence.Inventories(refresh=self.refresh, not_yet_bootstrapped=absent)
 
     @functools.cached_property
     def routes(self) -> routing.Routes:
@@ -353,9 +352,6 @@ class Session:
         """Which preconditions this machine meets, answered once for the whole run.
 
         More than one resource asks, and one of the answers runs `gh auth token`.
-
-        `evidence` is imported here rather than at module scope because it reaches
-        the resource vocabulary, which reaches this file.
         """
         return evidence.measured_preconditions()
 
