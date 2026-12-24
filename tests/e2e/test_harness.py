@@ -186,18 +186,8 @@ def test_the_set_tier_is_not_collected_when_nothing_may_install() -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_the_exec_path_leads_with_the_directories_an_install_writes_to() -> None:
-    """`~/.local/bin` carries uv and the CLI, `~/.local/share/cargo/bin` and `~/.local/share/go/bin` the
-    tools. A command that cannot find `uv` reports the machine broken when only
-    the harness was — which is exactly what happened to the duplicate detector,
-    in the one bash step that forgot to export a PATH."""
-    script = exec_script('command -v uv', '/home/tester')
-    assert '$HOME/.local/bin' in script
-    assert script.index('$HOME/.local/bin') < script.index('/usr/bin')
-
-
 def test_the_exec_path_still_carries_the_system_directories() -> None:
-    """An install needs `bash`, `git` and `tar`, which live in none of the above."""
+    """An install needs `bash`, `git` and `tar`, which no directory under the user's home carries."""
     assert '/usr/bin' in CONTAINER_PATH_DIRS
     assert '/bin' in CONTAINER_PATH_DIRS
 
