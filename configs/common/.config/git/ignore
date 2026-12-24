@@ -1,1 +1,3 @@
 **/.claude/settings.local.json
+# Python writes bytecode beside each source file, which no repo tracks.
+__pycache__/

@@ -181,7 +181,8 @@ export LESSHISTFILE="$XDG_STATE_HOME/less/history"
 # Cache locations
 export GEM_SPEC_CACHE="$XDG_CACHE_HOME/gem"
 export KUBECACHEDIR="$XDG_CACHE_HOME/kube"
-export PYTHONPYCACHEPREFIX="$XDG_CACHE_HOME/python"
+# PYTHONPYCACHEPREFIX stays unset. Its mirror of every source path never shrinks
+# when a checkout is removed, while an in-tree __pycache__ goes with its checkout.
 export TF_PLUGIN_CACHE_DIR="$XDG_CACHE_HOME/terraform/plugins"
 export TLDR_CACHE_HOME="$XDG_CACHE_HOME/tldr"
 

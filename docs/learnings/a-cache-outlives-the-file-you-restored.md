@@ -34,8 +34,8 @@ Clear both, then measure:
 
 ```bash
 rm -rf .mypy_cache
-rm -rf "${PYTHONPYCACHEPREFIX:-.}/$PWD"   # where an interactive shell puts it
-fd -HI -t d '__pycache__' . -x rm -rf {}  # where a non-interactive one does
+fd -HI -t d '__pycache__' . -x rm -rf {}
+[ -n "$PYTHONPYCACHEPREFIX" ] && rm -rf "$PYTHONPYCACHEPREFIX$PWD"   # only where the prefix is set
 ```
 
 ## Key Learnings
@@ -46,10 +46,10 @@ fd -HI -t d '__pycache__' . -x rm -rf {}  # where a non-interactive one does
   `.pyc` is reused. This is not a rare race — a swap-and-restore hits it every time, which is
   exactly how a test is proved able to fail.
 - **`PYTHONPYCACHEPREFIX` moves the cache out of the tree, so there is no `__pycache__` to
-  find.** `.zshrc` exports it, which is an interactive rc file — so an interactive shell writes
-  to `$XDG_CACHE_HOME/python/<absolute-source-path>.pyc` and a non-interactive one writes
-  in-tree. Both locations can hold a stale copy of the same module. `module.__cached__` is what
-  names the one actually in use.
+  find.** With it set, Python writes to `<prefix>/<absolute-source-path>.pyc`. A process
+  without it writes in-tree, so the two locations can each hold a stale copy of the same
+  module. `module.__cached__` names the one actually in use. These dotfiles leave it unset,
+  because a mirror of every source path never shrinks when a checkout is removed.
 - **`fd '__pycache__'` reports clean whether or not the directory exists**, because it is
   gitignored. `-HI` is what makes the answer mean something.
 - **A poisoned mypy cache gives an unstable count, not a wrong one.** Two runs of the same
