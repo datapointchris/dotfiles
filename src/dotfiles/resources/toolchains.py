@@ -48,15 +48,15 @@ UV_RUNTIME = 'uv'
 GONOSUMDB_VAR = 'GONOSUMDB'
 
 GO_ENV_ITEM = 'go-toolchain/module-env'
-
-GOPATH_ITEM = 'go-toolchain/gopath'
-"""The GOPATH in the Go env file, addressed apart for `GO_ENV_ITEM`'s reason."""
 """Addressed apart from `go-toolchain/go` so `perform` can tell the two apart.
 
 One item carrying two changes is the pattern `packages` already uses for a tool
 that is both unmeasurable and shadowed. What is different here is that only one
 of the two is repaired by installing something, so they cannot share an address.
 """
+
+GOPATH_ITEM = 'go-toolchain/gopath'
+"""The GOPATH in the Go env file, addressed apart from `go-toolchain/go` for `GO_ENV_ITEM`'s reason."""
 
 UV_PYTHON_ITEM = 'uv-toolchain/python-pin'
 """uv's global Python pin, addressed apart from uv for `GO_ENV_ITEM`'s reason."""
@@ -288,7 +288,18 @@ class ToolchainsResource:
                     observed=observed.module_env,
                 )
             )
-        if observed.gopath is not None and observed.gopath != observed.gopath_wanted:
+        if observed.gopath is None and GO_RUNTIME in observed.reported:
+            changes.append(
+                Change(
+                    NAME,
+                    Stage.TOOLCHAIN,
+                    GOPATH_ITEM,
+                    Verdict.UNKNOWN,
+                    repair=Repair.NONE,
+                    detail='`go env GOPATH` did not answer, so the GOPATH in the Go env file is unchecked',
+                )
+            )
+        elif observed.gopath is not None and observed.gopath != observed.gopath_wanted:
             changes.append(
                 Change(
                     NAME,

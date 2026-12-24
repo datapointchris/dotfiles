@@ -5,6 +5,14 @@ import pytest
 from dotfiles import engine
 from dotfiles import reconcile
 from dotfiles import tool_homes
+from dotfiles.event import Event
+from dotfiles.event import Refusal
+from dotfiles.plan import Stage
+from dotfiles.resources import Change
+from dotfiles.resources import Outcome
+from dotfiles.resources import OutcomeStatus
+from dotfiles.resources import Repair
+from dotfiles.resources import Verdict
 
 CONF = Path(__file__).parents[1] / 'configs' / 'common' / '.config' / 'environment.d' / 'tool-homes.conf'
 
@@ -37,13 +45,40 @@ def test_an_apply_moves_each_old_home_and_links_it_until_the_box_boots_again(tmp
     assert sorted(entry.name for entry in tmp_path.iterdir()) == ['.cache', '.config', '.docker', '.local']
 
 
+def test_a_box_that_cannot_make_a_link_keeps_each_home_where_it_was(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / '.cargo' / 'bin').mkdir(parents=True)
+    (tmp_path / '.bash_history').touch()
+
+    def refused(self: Path, target: Path) -> None:
+        raise OSError(1314, 'A required privilege is not held by the client')
+
+    monkeypatch.setattr(Path, 'symlink_to', refused)
+    moved = tool_homes.move_into_place(tmp_path)
+
+    assert [row.done for row in moved] == [False, False], 'each row is reported, and the apply goes on'
+    assert (tmp_path / '.cargo' / 'bin').is_dir() and (tmp_path / '.bash_history').is_file()
+    assert not (tmp_path / '.local' / 'share' / 'cargo').exists()
+
+
+def failed(item: str, resource: str, status: OutcomeStatus = OutcomeStatus.FAILED) -> Event:
+    change = Change(resource, Stage.TOOLS, item, Verdict.MISSING, repair=Repair.AUTOMATIC)
+    return Event(resource, Outcome(change, status))
+
+
 @pytest.mark.parametrize(
-    ('selection', 'retires'),
+    ('selection', 'events', 'retires'),
     [
-        pytest.param(engine.Selection.everything(), True, id='a whole apply'),
-        pytest.param(engine.Selection.excluding(['system']), False, id='an apply that leaves the units as they are'),
-        pytest.param(engine.Selection.of('symlinks'), False, id='symlinks alone'),
+        pytest.param(engine.Selection.everything(), [], True, id='a whole apply'),
+        pytest.param(engine.Selection.excluding(['system']), [], False, id='an apply that leaves the units as they are'),
+        pytest.param(engine.Selection.excluding(['toolchains/go-toolchain']), [], False, id='an apply that leaves the go env file'),
+        pytest.param(engine.Selection.of('symlinks'), [], False, id='symlinks alone'),
+        pytest.param(engine.Selection.everything(), [Event('system', Refusal('could not read'))], False, id='units nothing could examine'),
+        pytest.param(engine.Selection.everything(), [failed('~/.zshenv', 'symlinks', OutcomeStatus.REFUSED)], False, id='a deploy refused'),
+        pytest.param(engine.Selection.everything(), [failed('user-timer/update-check', 'system')], False, id='a unit that failed'),
+        pytest.param(engine.Selection.everything(), [failed('system-package/ffmpeg', 'packages')], True, id='a package that failed'),
     ],
 )
-def test_only_a_walk_that_rewrites_every_unit_and_the_go_env_file_retires_the_links(selection: engine.Selection, retires: bool) -> None:
-    assert reconcile.rewrites_every_tool_home_reader(selection, frozenset()) is retires
+def test_only_a_walk_that_wrote_every_file_naming_a_tool_home_retires_the_links(
+    selection: engine.Selection, events: list[Event], retires: bool
+) -> None:
+    assert reconcile.retires_the_links(selection, frozenset(), events) is retires

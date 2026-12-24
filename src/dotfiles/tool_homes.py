@@ -4,11 +4,11 @@ Each tool is pointed there by a variable of its own, so the declaration is one r
 per variable. Three readers have to agree on it, and each reads it differently:
 
 - `configs/common/.config/environment.d/tool-homes.conf` sets the variables for the
-  systemd user manager, and `.zshenv` and the bash files source that same file. A
-  test holds the file to these rows.
-- `processes.run` hands them to every child, so `rustup-init`, `cargo binstall` and
-  `go install` write where the providers then look, whatever the launching shell
-  exported.
+  systemd user manager. `.zshenv`, `.bash_profile` and `.bashrc` source that same
+  file, and a test holds it to these rows.
+- `processes.run` hands them to every child whose environment sets none, so
+  `rustup-init`, `cargo binstall` and `go install` write where the providers look. A
+  home the launching shell exported wins.
 - `move_into_place` runs at the start of every apply, before anything is measured.
   A provider measured against an empty new home would plan a reinstall of every tool
   the old home still holds.
@@ -17,12 +17,14 @@ per variable. Three readers have to agree on it, and each reads it differently:
 its open files across it, and a bind mount keeps its inode. So the move never copies:
 a home on another filesystem is reported and left.
 
-**The move leaves a link at the old path until nothing can still read it.** A process
-started before the move holds the old path: a shell that exported it, a desk runner
-handing it to the units it starts. A file can name it too: a unit's `ExecStart`, or a
-launchd job's `PATH`. Each reaches the new place through the link. `retire_links`
-removes it once the box has booted since the move, and the caller says when every such
-file has been written again.
+**The move leaves a link at the old path until nothing this repo writes names it.** A
+process started before the move holds the old path: a shell that exported it, a desk
+runner handing it to the units it starts. A file can name it too: a unit's `ExecStart`,
+or a launchd job's `PATH`. Each reaches the new place through the link. `retire_links`
+removes it once the box has booted since the move. The caller runs it only after a
+walk that wrote again every such file this repo deploys or generates. A file another
+repo writes is outside that walk, so each one finds the new place before this move
+ships. A box that cannot make a link keeps each home where it is.
 
 **The move never deletes anything a person could lose.** Where the new place already
 exists, the old one is left and reported, unless it holds only what its tool writes
@@ -130,10 +132,25 @@ def move_into_place(home: Path | None = None) -> list[Moved]:
     return [moved for row in pending(root) if (moved := moved_home(row, root))]
 
 
+LINKED_UNTIL = 'until an apply after the next boot writes again every file that names it'
+"""How long the link at an old home stays, as each move's line says it."""
+
+
 def moved_home(row: ToolHome, home: Path) -> Moved | None:
-    """What became of one old home, or None for a link the move left there."""
+    """What became of one old home, or None for a link the move left there.
+
+    Any refusal from the file system is reported against the row it stopped, so the
+    rows after it still move and the apply goes on.
+    """
     assert row.left is not None
     old, new = home / row.left, row.destination(home)
+    try:
+        return home_moved_or_refused(row, old, new)
+    except OSError as refused:
+        return Moved(old, False, f'could not move {tilde(old)} to {tilde(new)}: {refused.strerror or refused}')
+
+
+def home_moved_or_refused(row: ToolHome, old: Path, new: Path) -> Moved | None:
     if old.is_symlink():
         if old.resolve() == new.resolve():
             return None
@@ -141,25 +158,45 @@ def moved_home(row: ToolHome, home: Path) -> Moved | None:
     if new.exists() or new.is_symlink():
         if not written_again(old, row.written_again):
             return Moved(old, False, f'{tilde(old)} and {tilde(new)} both exist, so {tilde(old)} stays: remove it once nothing reads it')
+        if not links_here(old.parent):
+            return Moved(old, False, f'{tilde(old)} stays, because this box cannot make the link that would replace it')
         remove(old)
         old.symlink_to(new)
-        return Moved(
-            old, True, f'removed {tilde(old)}, because {tilde(new)} holds what its tool reads, and linked it there until the next boot'
-        )
+        return Moved(old, True, f'removed {tilde(old)}, because {tilde(new)} holds what its tool reads, and linked it there {LINKED_UNTIL}')
+    new.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(old, new)
     try:
-        new.parent.mkdir(parents=True, exist_ok=True)
-        os.rename(old, new)
-    except OSError as refused:
-        return Moved(old, False, f'could not move {tilde(old)} to {tilde(new)}: {refused.strerror}')
-    old.symlink_to(new)
-    return Moved(old, True, f'moved {tilde(old)} to {tilde(new)}, and linked it there until the next boot')
+        old.symlink_to(new)
+    except OSError as unlinkable:
+        # Back where it was, because a home moved with no link strands every reader
+        # that still names the old path, such as a PATH that rustup-init wrote.
+        os.rename(new, old)
+        return Moved(
+            old, False, f'{tilde(old)} stays, because this box cannot link it to {tilde(new)}: {unlinkable.strerror or unlinkable}'
+        )
+    return Moved(old, True, f'moved {tilde(old)} to {tilde(new)}, and linked it there {LINKED_UNTIL}')
+
+
+def links_here(directory: Path) -> bool:
+    """Whether this box lets a link be made in `directory`, tried with one that is removed at once.
+
+    Group policy forbids it on some Windows boxes, and the move then keeps each home
+    where it is.
+    """
+    probe = directory / f'.tool-homes-link-probe-{os.getpid()}'
+    try:
+        probe.symlink_to(directory)
+    except OSError:
+        return False
+    probe.unlink()
+    return True
 
 
 def retire_links(home: Path | None = None) -> list[Moved]:
     """Remove each link the move left, where the box has booted since the link was made.
 
-    Only the caller knows that every file naming an old home has been written again, so
-    it calls this after that walk.
+    The caller knows whether its walk wrote again every file that names an old home, so
+    it calls this only after such a walk.
     """
     root = home or Path.home()
     booted = booted_at()
@@ -170,18 +207,25 @@ def retire_links(home: Path | None = None) -> list[Moved]:
         if old.is_symlink() and old.resolve() == row.destination(root).resolve() and os.lstat(old).st_mtime < booted:
             old.unlink()
             remove_empty_parents(old, root)
-            retired.append(Moved(old, True, f'removed the link at {tilde(old)}, because every process here started after the move'))
+            retired.append(
+                Moved(
+                    old,
+                    True,
+                    f'removed the link at {tilde(old)}: the box has booted since the move, and this apply wrote every file that named it',
+                )
+            )
     return retired
 
 
 def booted_at() -> float:
-    """When this box booted, as a Unix time, or infinity where the clock cannot say.
+    """When this box booted, as a Unix time, or minus infinity where the clock cannot say.
 
     Linux's `CLOCK_BOOTTIME` and macOS's `CLOCK_MONOTONIC` each count from boot, sleep
-    included. Windows has neither, so a link the move left there stays.
+    included. Windows has neither, so no link reads as older than the boot, and each
+    link the move left there stays.
     """
     if not hasattr(time, 'clock_gettime'):
-        return float('inf')
+        return float('-inf')
     clock = getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC)
     return time.time() - time.clock_gettime(clock)
 
