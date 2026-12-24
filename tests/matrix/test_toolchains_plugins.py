@@ -64,7 +64,7 @@ RUNTIMES: dict[str, Any] = {
 """One catalog carrying a tool for each runtime, and a floor for one of them.
 
 Rust is the runtime the floor is declared for because its `installed_at` is
-`~/.cargo/bin/rustc`, inside the sandbox's home. Go declares
+`~/.local/share/cargo/bin/rustc`, inside the sandbox's home. Go declares
 `installed_at=/usr/local/go/bin/go`, an absolute path outside any sandbox, so a
 floor asserted against Go would be asserted against whatever the developer's
 `/usr/local` holds.
@@ -117,7 +117,7 @@ def only_the_sandbox_on_path(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) 
 
 def rustup_placed(sandbox: Sandbox, script: str) -> Path:
     """A `rustc` where rustup puts one, which is the only place the rust row looks."""
-    cargo_bin = sandbox.home / '.cargo' / 'bin'
+    cargo_bin = sandbox.home / '.local' / 'share' / 'cargo' / 'bin'
     cargo_bin.mkdir(parents=True, exist_ok=True)
     return executable(cargo_bin, 'rustc', script)
 

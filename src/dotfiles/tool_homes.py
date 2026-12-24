@@ -1,0 +1,208 @@
+"""Where each tool keeps its state under the XDG homes, and the move out of `~` that gets it there.
+
+Each tool is pointed there by a variable of its own, so the declaration is one row
+per variable. Three readers have to agree on it, and each reads it differently:
+
+- `configs/common/.config/environment.d/tool-homes.conf` sets the variables for the
+  systemd user manager, and `.zshenv` and the bash files source that same file. A
+  test holds the file to these rows.
+- `processes.run` hands them to every child, so `rustup-init`, `cargo binstall` and
+  `go install` write where the providers then look, whatever the launching shell
+  exported.
+- `move_into_place` runs at the start of every apply, before anything is measured.
+  A provider measured against an empty new home would plan a reinstall of every tool
+  the old home still holds.
+
+**A rename keeps the data and is instant on one filesystem.** A running process keeps
+its open files across it, and a bind mount keeps its inode. So the move never copies:
+a home on another filesystem is reported and left.
+
+**The move leaves a link at the old path until the box boots again.** A process started
+before the move still holds the old path: a shell that exported it, a unit whose
+`ExecStart` names it, a desk runner handing it to the units it starts. Each reaches the
+new place through the link. After a boot no process predates the move, so the next
+apply removes the link.
+
+**The move never deletes anything a person could lose.** Where the new place already
+exists, the old one is left and reported, unless it holds only what its tool writes
+again, such as a cache.
+"""
+
+from __future__ import annotations
+
+import dataclasses as dc
+import fnmatch
+import os
+import shutil
+import time
+from pathlib import Path
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ToolHome:
+    """One tool's home: the variable naming it, where it goes, and where it used to sit."""
+
+    variable: str | None
+    """The variable the tool reads, or None where only one shell's rc file sets it.
+
+    Bash's `HISTFILE` is that case. zsh reads the same name for its own history, so it
+    is never exported.
+    """
+
+    place: Path
+    """What the variable names, relative to home."""
+
+    left: Path | None = None
+    """Where the tool kept its state with the variable unset, relative to home, or None
+    where nothing is left there to move."""
+
+    holds: Path | None = None
+    """Where the state from `left` goes, where that is not `place` itself.
+
+    minikube appends `.minikube` to a `MINIKUBE_HOME` that does not end in it.
+    """
+
+    written_again: tuple[str, ...] = ()
+    """The entries of `left` that its tool writes again, as globs: `*` for a cache, or a
+    default config in place of the one this repo deploys. Where the new place already
+    exists, `left` is removed only when every entry in it matches one."""
+
+    def destination(self, home: Path) -> Path:
+        return home / (self.holds or self.place)
+
+
+HOMES: tuple[ToolHome, ...] = (
+    ToolHome('GOPATH', Path('.local/share/go'), Path('go')),
+    ToolHome('GOMODCACHE', Path('.local/share/go/pkg/mod')),
+    ToolHome('CARGO_HOME', Path('.local/share/cargo'), Path('.cargo')),
+    ToolHome('RUSTUP_HOME', Path('.local/share/rustup'), Path('.rustup')),
+    ToolHome('NPM_CONFIG_CACHE', Path('.cache/npm'), Path('.npm'), written_again=('*',)),
+    ToolHome('DOCKER_CONFIG', Path('.config/docker'), Path('.docker')),
+    ToolHome('KUBECONFIG', Path('.config/kube')),
+    ToolHome('KUBECACHEDIR', Path('.cache/kube'), Path('.kube/cache'), written_again=('*',)),
+    ToolHome('IPYTHONDIR', Path('.config/ipython'), Path('.ipython')),
+    ToolHome('PARALLEL_HOME', Path('.config/parallel'), Path('.parallel')),
+    ToolHome('TENV_ROOT', Path('.local/share/tenv'), Path('.tenv')),
+    ToolHome('MINIKUBE_HOME', Path('.local/share/minikube'), Path('.minikube'), holds=Path('.local/share/minikube/.minikube')),
+    # atuin 18 reads `~/.atuin/config.toml` unless this is set, and writes a commented
+    # default there, so the deployed `~/.config/atuin/config.toml` went unread. Its
+    # history stays where atuin found it, and a `~/.atuin` holding a database stays.
+    ToolHome('ATUIN_CONFIG_DIR', Path('.config/atuin'), Path('.atuin'), written_again=('config.toml',)),
+    ToolHome(None, Path('.local/state/bash/history'), Path('.bash_history')),
+)
+
+
+def environment(home: Path | None = None) -> dict[str, str]:
+    """Each exported variable, naming its place under `home`."""
+    root = home or Path.home()
+    return {row.variable: str(root / row.place) for row in HOMES if row.variable}
+
+
+def place(variable: str, home: Path | None = None) -> Path:
+    """Where `variable`'s tool keeps its state under `home`."""
+    return Path(environment(home)[variable])
+
+
+def relative_place(variable: str) -> Path:
+    """What `variable` names, relative to home."""
+    return next(row.place for row in HOMES if row.variable == variable)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Moved:
+    """What the move did with one old home, as a line a person reads."""
+
+    left: Path
+    done: bool
+    said: str
+
+
+def pending(home: Path | None = None) -> list[ToolHome]:
+    """Each row whose old home, or the link the move left there, is still there."""
+    root = home or Path.home()
+    return [row for row in HOMES if row.left and ((root / row.left).exists() or (root / row.left).is_symlink())]
+
+
+def move_into_place(home: Path | None = None) -> list[Moved]:
+    """Move each old home that is still there to its place, and say what became of each."""
+    root = home or Path.home()
+    return [moved for row in pending(root) if (moved := moved_home(row, root))]
+
+
+def moved_home(row: ToolHome, home: Path) -> Moved | None:
+    """What became of one old home, or None for a link the move left that stays until the next boot."""
+    assert row.left is not None
+    old, new = home / row.left, row.destination(home)
+    if old.is_symlink():
+        return retired_link(old, new, home)
+    if new.exists() or new.is_symlink():
+        if not written_again(old, row.written_again):
+            return Moved(old, False, f'{tilde(old)} and {tilde(new)} both exist, so {tilde(old)} stays: remove it once nothing reads it')
+        remove(old)
+        old.symlink_to(new)
+        return Moved(
+            old, True, f'removed {tilde(old)}, because {tilde(new)} holds what its tool reads, and linked it there until the next boot'
+        )
+    try:
+        new.parent.mkdir(parents=True, exist_ok=True)
+        os.rename(old, new)
+    except OSError as refused:
+        return Moved(old, False, f'could not move {tilde(old)} to {tilde(new)}: {refused.strerror}')
+    old.symlink_to(new)
+    return Moved(old, True, f'moved {tilde(old)} to {tilde(new)}, and linked it there until the next boot')
+
+
+def retired_link(old: Path, new: Path, home: Path) -> Moved | None:
+    """Remove the link the move left, once the box has booted since it was made.
+
+    A link that leads anywhere else is somebody's own, so it stays.
+    """
+    if old.resolve() != new.resolve():
+        return Moved(old, False, f'{tilde(old)} is a link that does not lead to {tilde(new)}, so it stays')
+    if os.lstat(old).st_mtime >= booted_at():
+        return None
+    old.unlink()
+    remove_empty_parents(old, home)
+    return Moved(old, True, f'removed the link at {tilde(old)}, because every process on this box started after the move')
+
+
+def booted_at() -> float:
+    """When this box booted, as a Unix time, or infinity where the clock cannot say.
+
+    Linux's `CLOCK_BOOTTIME` and macOS's `CLOCK_MONOTONIC` each count from boot, sleep
+    included. Windows has neither, so a link the move left there stays.
+    """
+    if not hasattr(time, 'clock_gettime'):
+        return float('inf')
+    clock = getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC)
+    return time.time() - time.clock_gettime(clock)
+
+
+def written_again(old: Path, globs: tuple[str, ...]) -> bool:
+    """Whether every entry in `old` matches one of `globs`, so its tool writes each again."""
+    if not globs or not old.is_dir() or old.is_symlink():
+        return False
+    return all(any(fnmatch.fnmatch(entry, glob) for glob in globs) for entry in os.listdir(old))
+
+
+def remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def remove_empty_parents(path: Path, home: Path) -> None:
+    """Remove each directory above `path` that its removal left empty, stopping at `home`."""
+    for parent in path.parents:
+        if parent == home or home not in parent.parents:
+            return
+        try:
+            parent.rmdir()
+        except OSError:
+            return
+
+
+def tilde(path: Path) -> str:
+    home = Path.home()
+    return f'~/{path.relative_to(home)}' if path.is_relative_to(home) else str(path)

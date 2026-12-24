@@ -197,7 +197,7 @@ f() {
   # Always return control of the terminal to user (e.g. when opening GUIs).
   # The full command that was used will appear in your history just like any
   # other (N.B. to achieve this I write the shell's active history to
-  # ~/.bash_history)
+  # $HISTFILE)
   #
   # Usage:
   # f cd [OPTION]... (hit enter, choose path)
@@ -228,7 +228,7 @@ f() {
   fi
 
   # We want the command to show up in our bash history, so write the shell's
-  # active history to ~/.bash_history. Then we'll also add the command from
+  # active history to $HISTFILE. Then we'll also add the command from
   # fzf, then we'll load it all back into the shell's active history
   history -w
 
@@ -253,14 +253,14 @@ f() {
   # Grab the sanitized arguments
   arguments="$(cat /tmp/fzf_tmp)"
 
-  # Add the command with the sanitized arguments to our .bash_history
+  # Add the command with the sanitized arguments to the history file
   # shellcheck disable=SC2086 # unquoted on purpose: the three parts are one command line
-  echo $program$options$arguments >>~/.bash_history
+  echo $program$options$arguments >>"$HISTFILE"
 
-  # Reload the ~/.bash_history into the shell's active history
+  # Reload the history file into the shell's active history
   history -r
 
-  # EXECUTE THE LAST COMMAND IN ~/.bash_history #############################
+  # EXECUTE THE LAST COMMAND IN THE HISTORY FILE #############################
   fc -s -1
 
   # Clean up temporary variables

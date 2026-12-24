@@ -132,7 +132,7 @@ Run these on the restricted box, in order.
    file server's FileBrowser token.
 
    ```bash
-   rm -f ~/go/bin/ifiles
+   rm -f ~/.local/share/go/bin/ifiles
    rm -rf ~/.config/ifiles
    rm -f ~/.local/state/dotfiles/remote-hook-secret
    which -a ifiles   # prints nothing

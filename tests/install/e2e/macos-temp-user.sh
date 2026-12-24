@@ -235,7 +235,7 @@ STEP_START=$(date +%s)
 } 2>&1 | tee -a "$LOG_FILE"
 
 # Run test outside of tee subshell to capture result
-if sudo -u "$TEST_USER" bash -c "export PATH=\"/Users/$TEST_USER/go/bin:/Users/$TEST_USER/.local/bin:\$PATH\" && bash /Users/$TEST_USER/dotfiles/tests/test-all-apps.sh" 2>&1 | tee -a "$LOG_FILE"; then
+if sudo -u "$TEST_USER" bash -c "export PATH=\"/Users/$TEST_USER/.local/share/go/bin:/Users/$TEST_USER/.local/bin:\$PATH\" && bash /Users/$TEST_USER/dotfiles/tests/test-all-apps.sh" 2>&1 | tee -a "$LOG_FILE"; then
   STEP_STATUS+=("PASS")
 else
   STEP_STATUS+=("FAIL")

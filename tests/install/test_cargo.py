@@ -48,7 +48,7 @@ RELEASED_BINSTALL = 'https://github.com/cargo-bins/cargo-binstall/releases/lates
 @pytest.fixture
 def installed(home: Path) -> Path:
     """Where the binary goes. The directory is absent until something installs there."""
-    return home / '.cargo' / 'bin' / 'fd'
+    return home / '.local' / 'share' / 'cargo' / 'bin' / 'fd'
 
 
 @pytest.fixture
@@ -315,7 +315,8 @@ def test_offline_with_nothing_staged_says_where_it_looked(home: Path, staged: Pa
 def test_a_staged_archive_that_yields_no_binary_is_broken_rather_than_absent(home: Path, staged: Path, archive: bytes, kind: Kind) -> None:
     stage(staged, archive=archive)
     if kind is Kind.WRITE_FAILED:
-        (home / '.cargo').write_text('a file where the directory goes')
+        (home / '.local' / 'share').mkdir(parents=True, exist_ok=True)
+        (home / '.local' / 'share' / 'cargo').write_text('a file where the directory goes')
 
     result = cargo.install(FD, LINUX, offline=True, floor='', reinstall=False)
 
@@ -331,11 +332,11 @@ def test_a_staged_archive_that_yields_no_binary_is_broken_rather_than_absent(hom
 def test_cargo_binstall_is_downloaded_once_and_its_directory_put_on_path(
     home: Path, fake_bin: Path, tmp_path: Path, upstreams: FakeUpstreams, placed: bool
 ) -> None:
-    """A systemd unit's PATH has no `~/.cargo/bin`. Asked of PATH alone, every upgrade
+    """A systemd unit's PATH has no `~/.local/share/cargo/bin`. Asked of PATH alone, every upgrade
     downloads an unverified cargo-binstall over the one already there."""
     install_spy(fake_bin, tmp_path / 'record', name='cargo')
     upstreams.serve(RELEASED_BINSTALL, tarball('cargo-binstall'))
-    cargo_bin = home / '.cargo' / 'bin'
+    cargo_bin = home / '.local' / 'share' / 'cargo' / 'bin'
     if placed:
         cargo_bin.mkdir(parents=True)
         (cargo_bin / 'cargo-binstall').write_bytes(BINARY)
@@ -361,7 +362,7 @@ def test_cargo_binstall_is_built_from_source_when_its_release_cannot_be_had(
     assert cargo.install(FD, LINUX, offline=False, floor='', reinstall=False).ok
 
     assert recorded(tmp_path / 'record') == [['install', 'cargo-binstall'], BINSTALL]
-    assert str(home / '.cargo' / 'bin') in os.environ['PATH'].split(os.pathsep)
+    assert str(home / '.local' / 'share' / 'cargo' / 'bin') in os.environ['PATH'].split(os.pathsep)
 
 
 @pytest.mark.parametrize('cargo_present', [True, False], ids=['build-fails', 'no-cargo'])

@@ -144,7 +144,7 @@ Bitwarden, uBlock Origin Lite, UnTrap and Claude in Chrome. Google's update serv
 
 | Pattern | Declared in | Installer |
 | --- | --- | --- |
-| Go app | `packages.yml` `go_tools` | `providers/gotool.py` → `~/go/bin/` |
+| Go app | `packages.yml` `go_tools` | `providers/gotool.py` → `~/.local/share/go/bin/` |
 | Script app | `apps/common/` or `apps/<axis>/<value>/` | symlinked flat to `~/.local/bin/` by `TREES` in `symlinks/core.py` |
 | Personal CLI (theme, font) | a function in `providers/custom.py` | clone to `~/.local/share/<tool>/`, symlink the bin |
 | Python tool on a package index | `packages.yml` `uv_tools`, with `index:` naming a `uv_indexes` key, **and** one tool set or profile | `providers/uvtool.py` |

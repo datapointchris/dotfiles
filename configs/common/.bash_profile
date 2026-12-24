@@ -23,6 +23,14 @@ export INPUTRC="$XDG_CONFIG_HOME/readline/inputrc"
 
 [[ -f "$HOME/.env" ]] && source "$HOME/.env"
 
+# Each tool's home, as `KEY=value` lines the systemd user manager reads too. Read
+# before the PATH loops below, which name the bins under those homes.
+if [[ -r "$XDG_CONFIG_HOME/environment.d/tool-homes.conf" ]]; then
+  set -a
+  source "$XDG_CONFIG_HOME/environment.d/tool-homes.conf"
+  set +a
+fi
+
 # Prepended onto the PATH this shell was handed, and only where it does not
 # already carry the directory.
 #
@@ -42,7 +50,7 @@ export INPUTRC="$XDG_CONFIG_HOME/readline/inputrc"
 # A link is tested by where it leads. Arch links /sbin, /usr/sbin and /bin to
 # /usr/bin, so tested by name against a PATH carrying /usr/bin, all three would
 # land ahead of fnm, cargo and ~/.local/bin.
-for path_directory in /sbin /usr/sbin /bin /usr/bin /usr/local/bin "$HOME/.local/bin" "$HOME/bin" "$HOME/go/bin"; do
+for path_directory in /sbin /usr/sbin /bin /usr/bin /usr/local/bin "$HOME/.local/bin" "$HOME/bin" "$HOME/.local/share/go/bin"; do
   [[ -L "$path_directory" ]] && path_directory="$(cd -P -- "$path_directory" && pwd)"
   if [[ -d "$path_directory" && ":$PATH:" != *":$path_directory:"* ]]; then
     # The separator is conditional because an empty PATH would otherwise gain a
@@ -58,8 +66,8 @@ export PATH
 # Apple's bash 3.2 before brew's. So each directory .zshenv's PATH line names moves
 # back to the front, in that line's order, keeping every other entry.
 if [[ "$OSTYPE" == darwin* ]]; then
-  for path_directory in /usr/local/bin /opt/homebrew/sbin /opt/homebrew/bin /usr/local/go/bin "$HOME/go/bin" \
-    "$HOME/.cargo/bin" "$HOME/.local/bin" "$HOME/.local/share/npm/bin" "$HOME/.local/share/fnm/aliases/default/bin"; do
+  for path_directory in /usr/local/bin /opt/homebrew/sbin /opt/homebrew/bin /usr/local/go/bin "$HOME/.local/share/go/bin" \
+    "$HOME/.local/share/cargo/bin" "$HOME/.local/bin" "$HOME/.local/share/npm/bin" "$HOME/.local/share/fnm/aliases/default/bin"; do
     [[ -d "$path_directory" ]] || continue
     PATH=":$PATH:"
     PATH="${PATH//:"$path_directory":/:}"

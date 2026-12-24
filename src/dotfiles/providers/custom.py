@@ -869,7 +869,7 @@ def rust_analyzer(request: Request) -> Result:
 
     The toolchain is named because a bare `component add` acts on the active one,
     which inside a pinned repo is that repo's. The binary is run by its path in the
-    toolchain, because `~/.cargo/bin/rust-analyzer` is rustup's proxy and is there
+    toolchain, because `~/.local/share/cargo/bin/rust-analyzer` is rustup's proxy and is there
     whether or not the component is.
     """
     landed = Path(installed_path(request.entry.installed_path, request.target)).expanduser()

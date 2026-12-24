@@ -15,7 +15,7 @@
 `go run .` or `go build`, then pushed to GitHub. Fresh installs get the latest from
 GitHub.
 
-**Binary location**: `~/go/bin/`
+**Binary location**: `~/.local/share/go/bin/`
 
 ### 2. Shell Script Apps (Symlink Pattern)
 

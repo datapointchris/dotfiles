@@ -43,7 +43,7 @@ The `doit` on `PATH` is a Go binary from the repo's `cli/` releases, installed b
 `github_releases` row. It runs every verb, `tui` included, and its zsh completion autoloads like the
 other cobra tools'.
 
-The row's `supersedes` removes the Python package's uv tool and `~/go/bin/doit-tui` on a box that
+The row's `supersedes` removes the Python package's uv tool and `~/.local/share/go/bin/doit-tui` on a box that
 still has them, once the release is installed. `uv:doit` names the uv tool by its package. Its
 receipt lists only the `doit-python` script, so `uv tool uninstall doit` leaves the release's
 `doit` in place.

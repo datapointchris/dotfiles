@@ -35,7 +35,7 @@ version pin replacing something the OS updates for free.
 
 ### Tier 2: cargo-binstall (Rust Ecosystem)
 
-Rust CLI tools, into `~/.cargo/bin`. `cargo-binstall` downloads the release
+Rust CLI tools, into `~/.local/share/cargo/bin`. `cargo-binstall` downloads the release
 binary the project already published, where `cargo install` compiles the same
 code from source. That is the whole reason it is the default here.
 

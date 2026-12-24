@@ -24,6 +24,7 @@ from dotfiles import catalog
 from dotfiles import evidence as ev
 from dotfiles import paths
 from dotfiles import registry
+from dotfiles import tool_homes
 from dotfiles import versions
 from dotfiles.plan import DesiredItem
 from dotfiles.plan import Plan
@@ -47,6 +48,9 @@ UV_RUNTIME = 'uv'
 GONOSUMDB_VAR = 'GONOSUMDB'
 
 GO_ENV_ITEM = 'go-toolchain/module-env'
+
+GOPATH_ITEM = 'go-toolchain/gopath'
+"""The GOPATH in the Go env file, addressed apart for `GO_ENV_ITEM`'s reason."""
 """Addressed apart from `go-toolchain/go` so `perform` can tell the two apart.
 
 One item carrying two changes is the pattern `packages` already uses for a tool
@@ -107,6 +111,15 @@ class Observed:
 
     module_env_wanted: str = ''
     """What `GONOSUMDB` should be: `toolchain.gonosumdb` over the catalog's Go rows."""
+
+    gopath: str | None = None
+    """The GOPATH the Go env file names, Go's default where it names none, or None where there is no Go to ask.
+
+    Measured for `module_env`'s reason, and read from the file because the file is what
+    reaches a `go` that no shell started.
+    """
+
+    gopath_wanted: str = ''
 
     examined: tuple[Examined, ...] = ()
     """Every runtime that answered, keyed by the plan address `diff` uses.
@@ -181,6 +194,7 @@ class ToolchainsResource:
         # to the toolchain measured. Resolving a second one here is how the two
         # answers come from two different Go installs on a box carrying both.
         module_env = toolchain.go_env_setting(go_probe, GONOSUMDB_VAR) if go_probe else None
+        gopath = toolchain.go_env_file_setting(go_probe, 'GOPATH') if go_probe else None
 
         try:
             uv_pin, uv_unpinned = toolchain.pinned_uv(session.repo / paths.pre_commit_config().name), ''
@@ -199,6 +213,8 @@ class ToolchainsResource:
             python_pin=toolchain.pinned_python() if UV_RUNTIME in reported else None,
             module_env=module_env,
             module_env_wanted=toolchain.gonosumdb(session.catalog),
+            gopath=gopath,
+            gopath_wanted=str(tool_homes.place('GOPATH')),
             examined=tuple(examined),
         )
 
@@ -272,6 +288,19 @@ class ToolchainsResource:
                     observed=observed.module_env,
                 )
             )
+        if observed.gopath is not None and observed.gopath != observed.gopath_wanted:
+            changes.append(
+                Change(
+                    NAME,
+                    Stage.TOOLCHAIN,
+                    GOPATH_ITEM,
+                    Verdict.STALE,
+                    repair=Repair.AUTOMATIC,
+                    detail=f'the Go env file puts GOPATH at {observed.gopath}, so a go that no shell started installs there',
+                    advice=f'`go env -w GOPATH={observed.gopath_wanted}`, which an apply does for you',
+                    observed=observed.gopath,
+                )
+            )
         if observed.python_pin is not None and observed.python_pin != toolchain.DEFAULT_PYTHON:
             changes.append(
                 Change(
@@ -290,11 +319,13 @@ class ToolchainsResource:
     def perform(self, session: Session, change: Change, privilege: Escalates) -> Outcome:
         """Whichever version manager planned it installs it, or says why it cannot.
 
-        The module env and the Python pin install nothing, so they are the two
-        `registry.install` cannot answer for.
+        The Go env file's settings and the Python pin install nothing, so
+        `registry.install` cannot answer for them.
         """
         if change.item == GO_ENV_ITEM:
-            return Outcome.from_result(change, toolchain.set_go_env(toolchain.gonosumdb(session.catalog)))
+            return Outcome.from_result(change, toolchain.set_go_env({GONOSUMDB_VAR: toolchain.gonosumdb(session.catalog)}))
+        if change.item == GOPATH_ITEM:
+            return Outcome.from_result(change, toolchain.set_go_env({'GOPATH': str(tool_homes.place('GOPATH'))}))
         if change.item == UV_PYTHON_ITEM:
             return Outcome.from_result(change, toolchain.pin_default_python())
         return registry.install(session, change, privilege)

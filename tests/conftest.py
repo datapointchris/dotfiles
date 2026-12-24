@@ -53,6 +53,7 @@ from dotfiles import logging as dotfiles_logging
 from dotfiles import machine as machines  # noqa: E402
 from dotfiles import session as sessions  # noqa: E402
 from dotfiles import settings  # noqa: E402
+from dotfiles import tool_homes  # noqa: E402
 from dotfiles.privilege import Privilege  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -308,6 +309,20 @@ def no_caller_from_the_shell_running_the_suite(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_tool_home_from_the_desk_running_the_suite(monkeypatch):
+    """Clear each tool home a desk exports, and keep Go from fetching a toolchain.
+
+    `processes.run` then hands a child the homes under the test's own `$HOME`.
+    Inherited, `$CARGO_HOME` sends a stub rustup's `rustc` into the desk's own cargo
+    bin. A test reaches the real `/usr/local/go`, and a `go.work` above the checkout
+    asking for a newer Go made each such call download one into the test's module cache.
+    """
+    for name in tool_homes.environment():
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('GOTOOLCHAIN', 'local')
+
+
+@pytest.fixture(autouse=True)
 def a_blank_profile_and_a_data_home_of_its_own_for_every_test(monkeypatch, tmp_path_factory):
     """Clear `MACHINE`, give the default profile path a box that declares nothing, and a data home of its own.
 
@@ -401,7 +416,7 @@ def no_installing_on_this_machine(request, monkeypatch):
 
     Not caution. A provider converted while the fixture that stubs its installer
     named only its two predecessors, and the resulting `pytest tests/` reached
-    proxy.golang.org and rewrote `~/go/bin/task` — green, and indistinguishable
+    proxy.golang.org and rewrote `~/.local/share/go/bin/task` — green, and indistinguishable
     from a suite that had stubbed everything. The tier system already says which
     tests may reach the world; this is what makes the rest unable to.
 

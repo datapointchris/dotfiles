@@ -315,7 +315,7 @@ def npm_package_providing(path: Path) -> str:
 def removal_of(path: Path, manager: PackageManager, home: Path) -> Removal:
     """How to remove one copy of a binary, decided by where that copy sits.
 
-    The location is the evidence. A file in `~/go/bin` was put there by `go
+    The location is the evidence. A file in `~/.local/share/go/bin` was put there by `go
     install` whatever the OS manager says, and asking brew about it answers "no
     package owns this" — true, and useless to someone holding the file.
 

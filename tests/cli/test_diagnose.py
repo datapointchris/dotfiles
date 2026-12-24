@@ -52,16 +52,25 @@ BREW, APT, PACMAN = PackageManager.BREW, PackageManager.APT, PackageManager.PACM
 @pytest.mark.parametrize(
     ('binary', 'manager', 'asked', 'answer', 'removal'),
     [
-        pytest.param('~/go/bin/mytool', BREW, '', '', ('go', 'rm ~/go/bin/mytool', 'mytool'), id='go keeps no receipt'),
         pytest.param(
-            '~/.cargo/bin/fd',
+            '~/.local/share/go/bin/mytool', BREW, '', '', ('go', 'rm ~/.local/share/go/bin/mytool', 'mytool'), id='go keeps no receipt'
+        ),
+        pytest.param(
+            '~/.local/share/cargo/bin/fd',
             BREW,
             'cargo',
             'fd-find v10:\n    fd\nripgrep v14:\n    rg\n',
             ('cargo', 'cargo uninstall fd-find', 'fd-find'),
             id='crate',
         ),
-        pytest.param('~/.cargo/bin/stray', BREW, 'cargo', 'ripgrep v14:\n    rg\n', ('', 'rm ~/.cargo/bin/stray'), id='no crate'),
+        pytest.param(
+            '~/.local/share/cargo/bin/stray',
+            BREW,
+            'cargo',
+            'ripgrep v14:\n    rg\n',
+            ('', 'rm ~/.local/share/cargo/bin/stray'),
+            id='no crate',
+        ),
         pytest.param(
             '~/.local/bin/keep', BREW, 'uv', 'safekeep v0.4.0\n- keep\n', ('uv', 'uv tool uninstall safekeep', 'safekeep'), id='uv tool'
         ),

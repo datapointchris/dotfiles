@@ -44,6 +44,7 @@ from dotfiles import refusal
 from dotfiles import registry
 from dotfiles import runs
 from dotfiles import sinks
+from dotfiles import tool_homes
 from dotfiles import validate
 from dotfiles import vocabulary
 from dotfiles.event import Event
@@ -994,6 +995,11 @@ def walked_apply(
             requesting=requesting,
         ):
             return unstaged
+
+    # Before the measure pass, because a provider measured against an empty new
+    # home would plan a reinstall of every tool the old one still holds.
+    for moved in tool_homes.move_into_place():
+        (hint if moved.done else warn)(moved.said)
 
     planned = measured_walk(session, selection)
     if again := requested_bundle(session, planned, request_bundle):

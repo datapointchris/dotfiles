@@ -532,8 +532,8 @@ def test_what_a_build_stages_is_installed_offline_by_each_kind_s_own_provider(
     )
 
     assert [result.detail for result in installed if not result.ok] == []
-    assert (home / '.cargo' / 'bin' / 'rg').read_bytes() == RG_SCRIPT
-    assert (home / 'go' / 'bin' / 'task').read_bytes() == b'TASK'
+    assert (home / '.local' / 'share' / 'cargo' / 'bin' / 'rg').read_bytes() == RG_SCRIPT
+    assert (home / '.local' / 'share' / 'go' / 'bin' / 'task').read_bytes() == b'TASK'
     assert (home / 'winget' / 'rg.exe').read_bytes() == b'RG.EXE'
     assert ghrelease.resolve_tag(entry('github_releases', 'kustomize'), offline=True) == KUSTOMIZE_TAG
     assert ghrelease.bundle_version('monocli', ('script',)) == 'v0.9.0'

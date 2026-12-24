@@ -187,7 +187,7 @@ def test_the_set_tier_is_not_collected_when_nothing_may_install() -> None:
 
 
 def test_the_exec_path_leads_with_the_directories_an_install_writes_to() -> None:
-    """`~/.local/bin` carries uv and the CLI, `~/.cargo/bin` and `~/go/bin` the
+    """`~/.local/bin` carries uv and the CLI, `~/.local/share/cargo/bin` and `~/.local/share/go/bin` the
     tools. A command that cannot find `uv` reports the machine broken when only
     the harness was — which is exactly what happened to the duplicate detector,
     in the one bash step that forgot to export a PATH."""

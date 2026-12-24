@@ -142,9 +142,6 @@ export HOMEBREW_NO_AUTO_UPDATE=1
 # The selfupdate libraries read only the variable's presence, so a flag value cannot carry it.
 flag_enabled DOTFILES_SELF_UPDATE_CHECKS || export NO_AUTO_UPDATE=1
 
-# Tool directories
-export CARGO_HOME="$HOME/.cargo"
-
 # Declared here rather than beside the plugin loading further down, because the
 # PATH section reads it first and silently added nothing when it was still empty.
 ZSH_PLUGINS_DIR="$HOME/.config/zsh/plugins"
@@ -160,10 +157,8 @@ export XDG_BIN_HOME="$HOME/.local/bin"
 
 # Config locations
 export BASH_COMPLETION_USER_FILE="$XDG_CONFIG_HOME/bash-completion/bash_completion"
-export DOCKER_CONFIG="$XDG_CONFIG_HOME/docker"
 export INPUTRC="$XDG_CONFIG_HOME/readline/inputrc"
 export JUPYTER_CONFIG_DIR="$XDG_CONFIG_HOME/jupyter"
-export KUBECONFIG="$XDG_CONFIG_HOME/kube"
 export NPM_CONFIG_USERCONFIG="$XDG_CONFIG_HOME/npm/npmrc"
 export PGPASSFILE="$XDG_CONFIG_HOME/pg/pgpass"
 export PGSERVICEFILE="$XDG_CONFIG_HOME/pg/pg_service.conf"
@@ -180,7 +175,6 @@ export LESSHISTFILE="$XDG_STATE_HOME/less/history"
 
 # Cache locations
 export GEM_SPEC_CACHE="$XDG_CACHE_HOME/gem"
-export KUBECACHEDIR="$XDG_CACHE_HOME/kube"
 # PYTHONPYCACHEPREFIX stays unset. Its mirror of every source path never shrinks
 # when a checkout is removed, while an in-tree __pycache__ goes with its checkout.
 export TF_PLUGIN_CACHE_DIR="$XDG_CACHE_HOME/terraform/plugins"
@@ -454,7 +448,7 @@ log "Setup" "Completions"
 # also installed both would match, and nightly's _cargo lists flags the stable
 # cargo rejects. Apple's zsh searches /usr/local/share/zsh/site-functions and not
 # /opt/homebrew's, so brew's completions are named here for an Apple silicon Mac.
-fpath=("$ZSH_AUTOLOADED" ~/.rustup/toolchains/stable-*/share/zsh/site-functions(N) $HOMEBREW_PREFIX/share/zsh/site-functions(N) $fpath)
+fpath=("$ZSH_AUTOLOADED" "${RUSTUP_HOME:-$HOME/.rustup}"/toolchains/stable-*/share/zsh/site-functions(N) $HOMEBREW_PREFIX/share/zsh/site-functions(N) $fpath)
 
 # Initialize the Zsh completion system using a version-specific dump file.
 # The dump file stores the state of the completion system and is located in the XDG cache home.
@@ -668,13 +662,13 @@ fi
 # after that stopped being true — so no Mac shell could reach `go` at all.
 # Ahead of tier 3, so the repo's toolchain wins over a distro /usr/bin/go.
 add_path "/usr/local/go/bin"
-add_path "$HOME/go/bin"
+add_path "${GOPATH:-$HOME/go}/bin"
 
 # Tier 1: User tools (highest priority - added last, ends up first)
 add_path "$ZSH_PLUGINS_DIR/forgit/bin"
 add_path "$HOME/.local/bin"
 add_path "$HOME/.local/share/npm/bin"  # npm global packages
-add_path "$CARGO_HOME/bin"
+add_path "${CARGO_HOME:-$HOME/.cargo}/bin"
 
 # ------------------------------------------------------------------ #
 # TERMINAL APPS

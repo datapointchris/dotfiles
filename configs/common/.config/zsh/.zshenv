@@ -19,7 +19,21 @@
 #
 # Held to toolchain.TOOL_PATH_DIRS by tests/cli/test_apply.py, which is the only
 # thing that stops this line and that tuple drifting apart again.
-export PATH="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local/share/npm/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/go/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"
+export PATH="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local/share/npm/bin:$HOME/.local/bin:$HOME/.local/share/cargo/bin:$HOME/.local/share/go/bin:/usr/local/go/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"
+
+# Each tool's home under the XDG directories, from the file the systemd user manager
+# reads too, so a shell and a unit agree. Exported over whatever the parent passed,
+# because a tmux server started before the move still hands every pane the old homes.
+if [[ -r "$HOME/.config/environment.d/tool-homes.conf" ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "$HOME/.config/environment.d/tool-homes.conf"
+  set +a
+fi
+
+# terraform checks for a new release on each run, and keeps that check in
+# ~/.terraform.d, which no variable moves.
+export CHECKPOINT_DISABLE=1
 
 # The prefix this Mac's brew is under, which .zshrc builds the GNU tools' paths and
 # brew's completion directory from.
@@ -34,13 +48,12 @@ if [[ -z "${HOMEBREW_PREFIX:-}" ]]; then
 fi
 
 # Absolute, so a command run with HOME pointed at a scratch directory still shares
-# these caches instead of downloading and compiling everything again. -modcacherw
-# keeps a module cache deletable, because Go otherwise leaves it read-only and
-# nothing cleaning a temporary directory can remove it. -trimpath keeps a
-# package's directory out of its build cache key, so every worktree of a commit
-# shares one compile instead of caching its own. Stack traces then name files by
-# module path rather than absolute path.
-export GOMODCACHE="${GOMODCACHE:-$HOME/go/pkg/mod}"
+# this cache instead of compiling everything again. tool-homes.conf names the module
+# cache, with GOPATH. -modcacherw keeps a module cache deletable, because Go
+# otherwise leaves it read-only and nothing cleaning a temporary directory can
+# remove it. -trimpath keeps a package's directory out of its build cache key, so
+# every worktree of a commit shares one compile instead of caching its own. Stack
+# traces then name files by module path rather than absolute path.
 export GOCACHE="${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}"
 export GOFLAGS="${GOFLAGS:--modcacherw -trimpath}"
 

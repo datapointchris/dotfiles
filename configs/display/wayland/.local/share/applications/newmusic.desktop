@@ -2,7 +2,7 @@
 Name=New Music
 Comment=YouTube new music playlist
 # The launcher drops stderr. systemd-cat keeps it in the journal, renderer restarts included.
-Exec=systemd-cat -t webviewrs-newmusic /home/chris/.cargo/bin/webviewrs -n newmusic -t "New Music" --dark "https://www.youtube.com/playlist?list=PLFvEt5egiBHf1Tt2YOMSoqR2hg1s74YIF"
+Exec=systemd-cat -t webviewrs-newmusic /home/chris/.local/share/cargo/bin/webviewrs -n newmusic -t "New Music" --dark "https://www.youtube.com/playlist?list=PLFvEt5egiBHf1Tt2YOMSoqR2hg1s74YIF"
 Icon=audio-x-generic
 Terminal=false
 Type=Application

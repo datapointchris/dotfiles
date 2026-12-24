@@ -135,7 +135,8 @@ def stub(directory: Path, name: str, prints: str | None = None, *, go_env: str =
     """
     target = directory / name
     answer = prints if prints is not None else VERSIONS[name]
-    target.write_text(f'#!/bin/sh\n[ "$1" = env ] && {{ printf "%s\\n" "{go_env}"; exit 0; }}\nprintf "%s\\n" "{answer}"\n')
+    gopath = '[ "$1" = env ] && [ "$2" = GOPATH ] && { printf "%s\\n" "$HOME/.local/share/go"; exit 0; }\n'
+    target.write_text(f'#!/bin/sh\n{gopath}[ "$1" = env ] && {{ printf "%s\\n" "{go_env}"; exit 0; }}\nprintf "%s\\n" "{answer}"\n')
     target.chmod(target.stat().st_mode | stat.S_IEXEC)
     return target
 

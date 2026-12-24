@@ -540,7 +540,7 @@ def test_the_registered_go_toolchain_names_the_path_everything_else_names() -> N
 
 
 def test_rust_is_answered_by_the_cargo_bin_rustup_installs_into(tmp_path, monkeypatch) -> None:
-    """A `rustc` on PATH is not evidence, and one in `~/.cargo/bin` is wherever PATH
+    """A `rustc` on PATH is not evidence, and one in `~/.local/share/cargo/bin` is wherever PATH
     points."""
     shadowing = tmp_path / 'bin'
     shadowing.mkdir()

@@ -44,7 +44,11 @@ unset layer_file
 
 # Guarded: rustup writes this, dotfiles never deploys it, so its absence says
 # nothing about whether this machine is converged.
-[[ -f "$HOME/.cargo/env" ]] && source "$HOME/.cargo/env"
+[[ -f "${CARGO_HOME:-$HOME/.cargo}/env" ]] && source "${CARGO_HOME:-$HOME/.cargo}/env"
+
+# Bash's history file, set here and never exported, so zsh keeps its own.
+HISTFILE="${XDG_STATE_HOME:-$HOME/.local/state}/bash/history"
+[[ -d "${HISTFILE%/*}" ]] || mkdir -p "${HISTFILE%/*}"
 
 command -v zoxide >/dev/null 2>&1 && eval "$(zoxide init bash)"
 command -v fzf >/dev/null 2>&1 && eval "$(fzf --bash)"
