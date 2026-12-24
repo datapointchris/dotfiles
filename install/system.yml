@@ -68,6 +68,13 @@ systemd_units:
     enabled: true
     active: true
 
+  # The package installs this unit disabled. At boot it deletes each kept modules
+  # directory whose kernel is not the running one.
+  - name: linux-modules-cleanup.service
+    description: Deletes kept kernel modules that the running kernel does not use, at boot
+    requires_package: kernel-modules-hook
+    enabled: true
+
   # The first user unit this repo declares, and the first row here whose write
   # needs no root. `display_stack: wayland` matches the one directory that
   # deploys the unit file; `requires_package: ntfy` cannot be used, because that

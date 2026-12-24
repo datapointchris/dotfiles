@@ -48,6 +48,13 @@ system_packages:
     pacman: nfs-utils
     description: The NFS client, which mounts a network file share
 
+  # A kernel upgrade deletes the running kernel's modules, so a module first
+  # needed before the next boot fails to load: mount.nfs then answers "No such
+  # device". The hook keeps the running kernel's modules until that boot.
+  - name: kernel-modules-hook
+    pacman: kernel-modules-hook
+    description: Keeps the running kernel's modules loadable after a kernel upgrade, until the next boot
+
   - name: ca-certificates
     apt: ca-certificates
     pacman: ca-certificates
