@@ -1030,7 +1030,7 @@ user_timers:
   # Go never trims its module cache. On that desk, 1,732 versions of the user's
   # own modules held 29 GB on 2026-12-24, counted with du over the cache.
   - name: go-module-cache-trim
-    description: Delete the cached versions of the modules GOPRIVATE names that were downloaded over 14 days ago
+    description: Delete the cached versions of private Go modules that were downloaded over 14 days ago
     argv: [go-module-cache-trim]
     every: 1d
     excludes_os_family: windows
