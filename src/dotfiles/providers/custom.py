@@ -482,7 +482,21 @@ def awscli(request: Request) -> Result:
 
     if not completed.ok:
         return Result(False, f"aws's own installer exited {completed.returncode}", kind=Kind.COMMAND_FAILED)
+    remove_superseded_awscli_versions(local_dir() / 'aws-cli' / 'v2')
     return confirm_on_path('awscli', request.entry.executable)
+
+
+def remove_superseded_awscli_versions(versions: Path) -> None:
+    """Delete each version beside the one `current` names, because `aws/install --update` keeps every old one.
+
+    Each version is a whole bundled Python, about 270 MB, and the installer never removes one.
+    """
+    current = (versions / 'current').resolve()
+    if not current.is_dir():
+        return
+    for version in versions.iterdir():
+        if not version.is_symlink() and version.is_dir() and version.resolve() != current:
+            shutil.rmtree(version, ignore_errors=True)
 
 
 MOUNT_S3_ARCHES = {'x86_64': 'x86_64', 'arm64': 'arm64'}
