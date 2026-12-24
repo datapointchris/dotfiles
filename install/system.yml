@@ -1014,11 +1014,22 @@ user_timers:
     opt_in: true
 
   # Go's own trim keeps five days of builds. On a desk where sessions rebuild one
-  # repo all day, five days of builds filled a 490 GB /home.
+  # repo all day, five days of builds filled a 490 GB /home. A single day of
+  # builds still reached 112 GB there on 2026-12-24, measured by this timer's run
+  # reports, so the cap follows the day-old pass.
   - name: go-build-cache-trim
-    description: Delete the Go build cache entries that no build has used for a day
+    description: Delete the Go build cache entries that no build has used for a day, then the least recently used past 50 GiB
     argv: [go-build-cache-trim]
     every: 1h
+    excludes_os_family: windows
+    opt_in: true
+
+  # Go never trims its module cache. On that desk, 1,732 versions of the user's
+  # own modules held 29 GB on 2026-12-24, counted with du over the cache.
+  - name: go-module-cache-trim
+    description: Delete the cached versions of the modules GOPRIVATE names that were downloaded over 14 days ago
+    argv: [go-module-cache-trim]
+    every: 1d
     excludes_os_family: windows
     opt_in: true
 

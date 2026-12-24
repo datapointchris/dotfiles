@@ -1,20 +1,38 @@
 #!/usr/bin/env bash
-# Delete the Go build cache entries that no build has used for a day.
+# Delete the Go build cache entries that no build has used for a day, then the
+# least recently used entries until the cache fits under a size cap.
 #
-#   go-build-cache-trim
+#   go-build-cache-trim [--max-gib <n>]    the cap defaults to 50 GiB
 #
 # Go trims its own cache once a day of entries unused for five days, and no
-# setting changes that limit. A repo rebuilt all day by several sessions keeps
-# five days of builds that way, which can fill a disk. While builds use an
-# entry, Go refreshes its modification time at most once an hour. So a day
-# keeps every dependency in use, and drops only the builds of old revisions.
+# setting changes that limit or caps the size. While builds use an entry, Go
+# refreshes its modification time at most once an hour. So a day keeps every
+# dependency in use, and drops only the builds of old revisions. Sessions that
+# build many revisions in one day can still fill a disk. The cap then deletes the
+# oldest modification times first, so the least recently used entries go first,
+# accurate to the hour.
 #
 # Only the entry files, <hash>-a and <hash>-d, are deleted. A missing entry is
 # a cache miss to Go, so a build running beside this rebuilds what it lacks.
 #
-# Prints one JSON object, which the timer's run report keeps: the entries
-# deleted and the cache's size before and after, in KiB.
+# Prints one JSON object, which the timer's run report keeps: the entries each
+# pass deleted, the cap, and the cache's size before and after, in KiB.
 set -euo pipefail
+
+max_gib=50
+while (($#)); do
+  case $1 in
+    --max-gib)
+      max_gib="${2:?--max-gib needs a number of GiB}"
+      shift 2
+      ;;
+    *)
+      printf 'go-build-cache-trim: unknown argument %s\n' "$1" >&2
+      exit 2
+      ;;
+  esac
+done
+max_kib=$((max_gib * 1024 * 1024))
 
 cache="$(go env GOCACHE)"
 # `go env` prints "off" where caching is disabled. Go writes README into every
@@ -26,6 +44,28 @@ fi
 
 before_kib="$(du -sk "$cache" | cut -f1)"
 deleted="$(find "$cache" -type f -name '*-[ad]' -mtime +0 -print -delete | wc -l | tr -d ' ')"
+day_kib="$(du -sk "$cache" | cut -f1)"
+
+deleted_over_cap=0
+if ((day_kib > max_kib)); then
+  # GNU stat formats with -c and BSD stat with -f. Both count %b in 512-byte
+  # blocks, so two blocks make a KiB.
+  if stat -c '%Y' "$cache" >/dev/null 2>&1; then
+    stat_format=(-c '%Y %b %n')
+  else
+    stat_format=(-f '%m %b %N')
+  fi
+  doomed="$(mktemp)"
+  trap 'rm -f "$doomed"' EXIT
+  # A build or Go's own trim can delete an entry between find and stat.
+  { find "$cache" -type f -name '*-[ad]' -exec stat "${stat_format[@]}" {} + 2>/dev/null || true; } \
+    | sort -n \
+    | awk -v excess="$((day_kib - max_kib))" 'freed < excess { freed += $2 / 2; print $3 }' >"$doomed"
+  deleted_over_cap="$(wc -l <"$doomed" | tr -d ' ')"
+  xargs rm -f <"$doomed"
+fi
+
 after_kib="$(du -sk "$cache" | cut -f1)"
-printf '{"summary": "deleted %d entries unused for a day, %d MiB freed, %d MiB left", "cache": "%s", "deleted": %d, "before_kib": %d, "after_kib": %d}\n' \
-  "$deleted" $(((before_kib - after_kib) / 1024)) $((after_kib / 1024)) "$cache" "$deleted" "$before_kib" "$after_kib"
+printf '{"summary": "deleted %d entries unused for a day and %d more to fit under %d GiB, %d MiB freed, %d MiB left", "cache": "%s", "deleted": %d, "deleted_over_cap": %d, "max_kib": %d, "before_kib": %d, "after_kib": %d}\n' \
+  "$deleted" "$deleted_over_cap" "$max_gib" $(((before_kib - after_kib) / 1024)) $((after_kib / 1024)) \
+  "$cache" "$deleted" "$deleted_over_cap" "$max_kib" "$before_kib" "$after_kib"

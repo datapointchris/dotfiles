@@ -66,6 +66,7 @@ uv_tools:
 
 user_timers:
   - go-build-cache-trim  # Go's own trim keeps five days of builds
+  - go-module-cache-trim  # Go never trims its module cache
 
 logged_in_clis:
   - aws
