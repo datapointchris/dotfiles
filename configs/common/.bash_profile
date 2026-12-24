@@ -50,7 +50,7 @@ fi
 # A link is tested by where it leads. Arch links /sbin, /usr/sbin and /bin to
 # /usr/bin, so tested by name against a PATH carrying /usr/bin, all three would
 # land ahead of fnm, cargo and ~/.local/bin.
-for path_directory in /sbin /usr/sbin /bin /usr/bin /usr/local/bin "$HOME/.local/bin" "$HOME/bin" "$HOME/.local/share/go/bin"; do
+for path_directory in /sbin /usr/sbin /bin /usr/bin /usr/local/bin "$HOME/.local/bin" "$HOME/bin" "$GOPATH/bin"; do
   [[ -L "$path_directory" ]] && path_directory="$(cd -P -- "$path_directory" && pwd)"
   if [[ -d "$path_directory" && ":$PATH:" != *":$path_directory:"* ]]; then
     # The separator is conditional because an empty PATH would otherwise gain a
@@ -66,8 +66,8 @@ export PATH
 # Apple's bash 3.2 before brew's. So each directory .zshenv's PATH line names moves
 # back to the front, in that line's order, keeping every other entry.
 if [[ "$OSTYPE" == darwin* ]]; then
-  for path_directory in /usr/local/bin /opt/homebrew/sbin /opt/homebrew/bin /usr/local/go/bin "$HOME/.local/share/go/bin" \
-    "$HOME/.local/share/cargo/bin" "$HOME/.local/bin" "$HOME/.local/share/npm/bin" "$HOME/.local/share/fnm/aliases/default/bin"; do
+  for path_directory in /usr/local/bin /opt/homebrew/sbin /opt/homebrew/bin /usr/local/go/bin "$GOPATH/bin" \
+    "$CARGO_HOME/bin" "$HOME/.local/bin" "$HOME/.local/share/npm/bin" "$HOME/.local/share/fnm/aliases/default/bin"; do
     [[ -d "$path_directory" ]] || continue
     PATH=":$PATH:"
     PATH="${PATH//:"$path_directory":/:}"

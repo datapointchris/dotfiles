@@ -42,9 +42,20 @@ unset layer_file
 # that restore, and `dotfiles check` is what reports it rather than this line.
 [[ -f "$DOTFILES_SHELL_DIR/local.sh" ]] && source "$DOTFILES_SHELL_DIR/local.sh"
 
-# Guarded: rustup writes this, dotfiles never deploys it, so its absence says
-# nothing about whether this machine is converged.
-[[ -f "${CARGO_HOME:-$HOME/.cargo}/env" ]] && source "${CARGO_HOME:-$HOME/.cargo}/env"
+# Each tool's home, from the file the systemd user manager reads too. Here as well as
+# in .bash_profile, because a bash that is neither a login shell nor a child of zsh
+# reads only this file.
+if [[ -r "${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/tool-homes.conf" ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/tool-homes.conf"
+  set +a
+fi
+
+# cargo's bin, named from CARGO_HOME rather than through the `env` file rustup
+# writes, because that file keeps the path rustup installed into. A home the
+# move carried keeps the old path in it.
+[[ -n "${CARGO_HOME:-}" && ":$PATH:" != *":$CARGO_HOME/bin:"* ]] && PATH="$CARGO_HOME/bin:$PATH"
 
 # Bash's history file, set here and never exported, so zsh keeps its own.
 HISTFILE="${XDG_STATE_HOME:-$HOME/.local/state}/bash/history"

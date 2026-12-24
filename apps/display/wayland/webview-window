@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# webview-window - Open one web address in its own webviewrs window.
+#
+# Usage: webview-window <name> <title> <url>
+#
+# Every desktop entry that opens a site as an app runs this, rather than naming
+# webviewrs by its path. That path is under CARGO_HOME, and a Desktop Entry
+# expands no variable. The compositor also starts an entry from a process that
+# may never have read a shell profile, so this reads the file that sets
+# CARGO_HOME itself.
+
+set -euo pipefail
+
+homes="${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/tool-homes.conf"
+if [[ -r "$homes" ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "$homes"
+  set +a
+fi
+
+[[ $# -eq 3 ]] || {
+  echo "usage: webview-window <name> <title> <url>" >&2
+  exit 2
+}
+name=$1 title=$2 url=$3
+
+webview=("${CARGO_HOME:?nothing set CARGO_HOME; $homes sets it}/bin/webviewrs" -n "$name" -t "$title" --dark "$url")
+
+# The app menu drops stderr. systemd-cat keeps it in the journal, renderer restarts included.
+[[ -t 2 ]] && exec "${webview[@]}"
+exec systemd-cat -t "webviewrs-$name" "${webview[@]}"

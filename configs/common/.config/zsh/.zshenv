@@ -1,4 +1,14 @@
 # shellcheck shell=bash
+# Each tool's home under the XDG directories, from the file the systemd user manager
+# reads too, so a shell and a unit agree. Exported over whatever the parent passed,
+# because a tmux server started before the move still hands every pane the old homes.
+if [[ -r "$HOME/.config/environment.d/tool-homes.conf" ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "$HOME/.config/environment.d/tool-homes.conf"
+  set +a
+fi
+
 # Minimal PATH for non-interactive shells (SSH commands, cron, scripts).
 # Full PATH setup with logging and platform branching is in .zshrc.
 #
@@ -17,19 +27,10 @@
 # /opt/homebrew is Homebrew's prefix on Apple silicon, and no macOS default PATH
 # names it, where Intel's /usr/local/bin is on every one.
 #
-# Held to toolchain.TOOL_PATH_DIRS by tests/cli/test_apply.py, which is the only
-# thing that stops this line and that tuple drifting apart again.
-export PATH="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local/share/npm/bin:$HOME/.local/bin:$HOME/.local/share/cargo/bin:$HOME/.local/share/go/bin:/usr/local/go/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"
-
-# Each tool's home under the XDG directories, from the file the systemd user manager
-# reads too, so a shell and a unit agree. Exported over whatever the parent passed,
-# because a tmux server started before the move still hands every pane the old homes.
-if [[ -r "$HOME/.config/environment.d/tool-homes.conf" ]]; then
-  set -a
-  # shellcheck source=/dev/null
-  source "$HOME/.config/environment.d/tool-homes.conf"
-  set +a
-fi
+# The cargo and Go bins come from the homes the file above set. Held to
+# toolchain.TOOL_PATH_DIRS by tests/cli/test_apply.py, which is the only thing that
+# stops this line and that tuple drifting apart again.
+export PATH="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local/share/npm/bin:$HOME/.local/bin:$CARGO_HOME/bin:$GOPATH/bin:/usr/local/go/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"
 
 # terraform checks for a new release on each run, and keeps that check in
 # ~/.terraform.d, which no variable moves.
