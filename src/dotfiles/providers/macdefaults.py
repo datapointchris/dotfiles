@@ -141,8 +141,19 @@ def apply_default(entry: catalog.MacosDefault) -> Result:
 
     written = run(command, output=Output.QUIET)
     if not written.ok:
-        return Result(False, f'{entry.name}: {written.transcript.strip()}', kind=Kind.COMMAND_FAILED)
+        said = written.transcript.strip()
+        hint = PROTECTED_DOMAIN_HINT if PROTECTED_DOMAIN in said else ''
+        return Result(False, f'{entry.name}: {said}{hint}', kind=Kind.COMMAND_FAILED)
     return Result(True, f'{entry.name} set to {entry.value}', kind=Kind.APPLIED)
+
+
+PROTECTED_DOMAIN = 'Could not write domain'
+"""What `defaults` prints when macOS privacy protection refuses a write, as for Safari's container and accessibility."""
+
+PROTECTED_DOMAIN_HINT = (
+    ' — this usually needs Full Disk Access for the app running dotfiles: System Settings → Privacy & Security'
+    ' → Full Disk Access, then reopen it and apply again'
+)
 
 
 QUIT = False

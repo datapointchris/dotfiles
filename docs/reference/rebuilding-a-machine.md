@@ -88,6 +88,13 @@ first launch otherwise:
 softwareupdate --install-rosetta --agree-to-license
 ```
 
+It needs no sudo.
+
+Give the terminal app Full Disk Access in *System Settings → Privacy & Security →
+Full Disk Access*, then reopen it. macOS protects Safari's container and
+`com.apple.universalaccess`, so without the grant every Safari row and both
+accessibility rows fail with `Could not write domain`. No command can grant it.
+
 Homebrew lands in `/opt/homebrew` on Apple Silicon and `/usr/local` on Intel.
 `.zshenv` names both and exports `HOMEBREW_PREFIX` as whichever holds `brew`. The
 Terminal window that ran the first apply predates that file, so open a new one
