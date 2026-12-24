@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Delete the cached versions of private Go modules that were downloaded more
-# than two weeks ago.
+# than two weeks ago, and the module index files that nothing reads any more.
 #
 #   go-module-cache-trim [--days <n>]    the window defaults to 14 days
 #
@@ -16,8 +16,15 @@
 # them, though, which leaves every version looking read. A build that needs a
 # deleted version downloads it again.
 #
-# Prints one JSON object, which the timer's run report keeps: the versions
-# deleted and the KiB they held.
+# gopls and goimports index the module cache in goimports/ under the user cache
+# directory. Each update writes a new index-<v>-<n> file, then points that
+# module cache's index-name-<v>-<hash> file at it, and nothing deletes the index
+# it replaced. Only a file that a pointer names is read, so the others go once
+# they are a day old. The day spares an index written just before its pointer
+# moves.
+#
+# Prints one JSON object, which the timer's run report keeps: the versions and
+# index files deleted, and the KiB they held.
 set -euo pipefail
 
 days=14
@@ -34,69 +41,99 @@ while (($#)); do
   esac
 done
 
+# Where Go's os.UserCacheDir puts it: Library/Caches on macOS, the XDG cache
+# directory elsewhere.
+if [[ $(uname -s) == Darwin ]]; then
+  index_dir="$HOME/Library/Caches/goimports"
+else
+  index_dir="${XDG_CACHE_HOME:-$HOME/.cache}/goimports"
+fi
+index_deleted=0
+index_freed_kib=0
+if [[ -d $index_dir ]]; then
+  # A pointer holds one file name with no trailing newline.
+  named=""
+  for pointer in "$index_dir"/index-name-*; do
+    if [[ -f $pointer ]]; then
+      named+="$(cat "$pointer")"$'\n'
+    fi
+  done
+  for index in "$index_dir"/index-[0-9]*; do
+    [[ -f $index ]] || continue
+    if grep -qxF "$(basename "$index")" <<<"$named" || [[ -z $(find "$index" -mtime +0) ]]; then
+      continue
+    fi
+    index_freed_kib=$((index_freed_kib + $(du -sk "$index" | cut -f1)))
+    rm -f "$index"
+    index_deleted=$((index_deleted + 1))
+  done
+fi
+
 modcache="$(go env GOMODCACHE)"
 # GONOPROXY and GONOSUMDB default to GOPRIVATE, and either can be set alone.
 patterns="$(go env GOPRIVATE GONOPROXY GONOSUMDB | paste -sd, - | sed -e 's/,,*/,/g' -e 's/^,//' -e 's/,$//')"
 download="$modcache/cache/download"
+skipped=""
 if [[ -z $patterns ]]; then
-  printf '{"summary": "GOPRIVATE, GONOPROXY and GONOSUMDB name no modules", "modcache": "%s"}\n' "$modcache"
-  exit 0
+  skipped="GOPRIVATE, GONOPROXY and GONOSUMDB name no modules; "
+elif [[ ! -d $download ]]; then
+  skipped="no Go module cache at $modcache; "
 fi
-if [[ ! -d $download ]]; then
-  printf '{"summary": "no Go module cache at %s", "modcache": "%s"}\n' "$modcache" "$modcache"
-  exit 0
-fi
-
-# Each setting holds comma-separated globs, each matched against as many leading
-# elements of a module path as the glob has. The cache spells each uppercase
-# letter as ! and its lowercase, so each glob is spelled that way too, then
-# turned into a regex whose * and ? stop at a slash, as Go's path.Match does.
-regexes=()
-element_counts=()
-IFS=, read -ra globs <<<"$patterns"
-for glob in "${globs[@]}"; do
-  [[ -n $glob ]] || continue
-  regexes+=("^$(printf '%s' "$glob" \
-    | sed -e 's/[[:upper:]]/!&/g' -e 's/[.+(){}|^$]/\\&/g' -e 's|\*|[^/]*|g' -e 's|?|[^/]|g' \
-    | tr '[:upper:]' '[:lower:]')\$")
-  element_counts+=($(($(printf '%s' "$glob" | tr -cd / | wc -c) + 1)))
-done
-
-named_by_goprivate() {
-  local path=$1 i
-  for i in "${!regexes[@]}"; do
-    [[ $(printf '%s' "$path" | cut -d/ -f1-"${element_counts[$i]}") =~ ${regexes[$i]} ]] && return 0
-  done
-  return 1
-}
 
 deleted=0
 freed_kib=0
-while IFS= read -r versions_dir; do
-  path="${versions_dir#"$download"/}"
-  path="${path%/@v}"
-  named_by_goprivate "$path" || continue
-  for mod_file in "$versions_dir"/*.mod; do
-    [[ -f $mod_file ]] || continue
-    version="$(basename "$mod_file" .mod)"
-    tree="$modcache/$path@$version"
-    [[ -z $(find "$mod_file" -mtime -"$days") ]] || continue
-
-    downloads=("$versions_dir/$version".{info,mod,zip,ziphash,lock})
-    for file in "${downloads[@]}" "$tree"; do
-      if [[ -e $file ]]; then
-        freed_kib=$((freed_kib + $(du -sk "$file" | cut -f1)))
-      fi
-    done
-    # Go writes the extracted tree read-only unless GOFLAGS has -modcacherw.
-    if [[ -d $tree ]]; then
-      chmod -R u+w "$tree"
-      rm -rf "$tree"
-    fi
-    rm -f "${downloads[@]}"
-    deleted=$((deleted + 1))
+if [[ -z $skipped ]]; then
+  # Each setting holds comma-separated globs, each matched against as many
+  # leading elements of a module path as the glob has. The cache spells each
+  # uppercase letter as ! and its lowercase, so each glob is spelled that way
+  # too, then turned into a regex whose * and ? stop at a slash, as Go's
+  # path.Match does.
+  regexes=()
+  element_counts=()
+  IFS=, read -ra globs <<<"$patterns"
+  for glob in "${globs[@]}"; do
+    [[ -n $glob ]] || continue
+    regexes+=("^$(printf '%s' "$glob" \
+      | sed -e 's/[[:upper:]]/!&/g' -e 's/[.+(){}|^$]/\\&/g' -e 's|\*|[^/]*|g' -e 's|?|[^/]|g' \
+      | tr '[:upper:]' '[:lower:]')\$")
+    element_counts+=($(($(printf '%s' "$glob" | tr -cd / | wc -c) + 1)))
   done
-done < <(find "$download" -type d -name '@v' -prune)
 
-printf '{"summary": "deleted %d versions of private modules downloaded over %d days ago, %d MiB freed", "modcache": "%s", "patterns": "%s", "days": %d, "deleted": %d, "freed_kib": %d}\n' \
-  "$deleted" "$days" $((freed_kib / 1024)) "$modcache" "$patterns" "$days" "$deleted" "$freed_kib"
+  named_by_goprivate() {
+    local path=$1 i
+    for i in "${!regexes[@]}"; do
+      [[ $(printf '%s' "$path" | cut -d/ -f1-"${element_counts[$i]}") =~ ${regexes[$i]} ]] && return 0
+    done
+    return 1
+  }
+
+  while IFS= read -r versions_dir; do
+    path="${versions_dir#"$download"/}"
+    path="${path%/@v}"
+    named_by_goprivate "$path" || continue
+    for mod_file in "$versions_dir"/*.mod; do
+      [[ -f $mod_file ]] || continue
+      version="$(basename "$mod_file" .mod)"
+      tree="$modcache/$path@$version"
+      [[ -z $(find "$mod_file" -mtime -"$days") ]] || continue
+
+      downloads=("$versions_dir/$version".{info,mod,zip,ziphash,lock})
+      for file in "${downloads[@]}" "$tree"; do
+        if [[ -e $file ]]; then
+          freed_kib=$((freed_kib + $(du -sk "$file" | cut -f1)))
+        fi
+      done
+      # Go writes the extracted tree read-only unless GOFLAGS has -modcacherw.
+      if [[ -d $tree ]]; then
+        chmod -R u+w "$tree"
+        rm -rf "$tree"
+      fi
+      rm -f "${downloads[@]}"
+      deleted=$((deleted + 1))
+    done
+  done < <(find "$download" -type d -name '@v' -prune)
+fi
+
+printf '{"summary": "%sdeleted %d versions of private modules downloaded over %d days ago and %d module index files no pointer names, %d MiB freed", "modcache": "%s", "patterns": "%s", "days": %d, "deleted": %d, "freed_kib": %d, "index_dir": "%s", "index_deleted": %d, "index_freed_kib": %d}\n' \
+  "$skipped" "$deleted" "$days" "$index_deleted" $(((freed_kib + index_freed_kib) / 1024)) \
+  "$modcache" "$patterns" "$days" "$deleted" "$freed_kib" "$index_dir" "$index_deleted" "$index_freed_kib"

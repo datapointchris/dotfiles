@@ -1028,9 +1028,10 @@ user_timers:
     opt_in: true
 
   # Go never trims its module cache. On that desk, 1,732 versions of the user's
-  # own modules held 29 GB on 2026-12-24, counted with du over the cache.
+  # own modules held 29 GB on 2026-12-24, counted with du over the cache. Beside
+  # it, 248 replaced module index files held 6 GB, counted with ls the same day.
   - name: go-module-cache-trim
-    description: Delete the cached versions of private Go modules that were downloaded over 14 days ago
+    description: Delete the cached versions of private Go modules downloaded over 14 days ago, and the module index files no pointer names
     argv: [go-module-cache-trim]
     every: 1d
     excludes_os_family: windows
