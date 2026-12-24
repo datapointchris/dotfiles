@@ -101,17 +101,24 @@ class AsRoot:
     def write(self, path: Path, content: str, mode: str) -> Result:
         """Staged as this user, then installed as root.
 
-        `install -D` rather than `mkdir` plus a redirect: it creates the parent
-        directory, copies the content and sets the mode in one privileged call, so
-        there is no shell for the content to be quoted through and no window where
-        the file exists with the wrong mode. The bash it replaces needed `sudo
-        mkdir` and `sudo tee` and a heredoc whose backslashes had to survive two
+        `install` rather than a redirect: it copies the content and sets the mode in
+        one privileged call, so there is no shell for the content to be quoted
+        through and no window where the file exists with the wrong mode. The bash it
+        replaces needed `sudo tee` and a heredoc whose backslashes had to survive two
         levels of expansion.
+
+        Only `-m` is passed, because a fresh Mac runs the BSD `install`, where GNU's
+        `-D` takes an argument and the call fails. A missing parent gets its own
+        `mkdir -p` instead.
         """
+        if not path.parent.is_dir():
+            made = self.privilege.run(['mkdir', '-p', str(path.parent)], reason=f'create {path.parent}')
+            if not made.ok:
+                return Result(False, f'could not create {path.parent}: {made.transcript.strip()}', kind=Kind.WRITE_FAILED)
         staged = Path(tempfile.mkstemp(prefix='dotfiles-managed-')[1])
         try:
             staged.write_text(content)
-            installed = self.privilege.run(['install', '-D', '-m', mode, str(staged), str(path)], reason=f'write {path}')
+            installed = self.privilege.run(['install', '-m', mode, str(staged), str(path)], reason=f'write {path}')
         finally:
             staged.unlink(missing_ok=True)
 
