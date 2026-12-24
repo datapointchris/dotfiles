@@ -68,7 +68,7 @@ systemd = true
 Systemd takes effect after `wsl --shutdown` from Windows and needs WSL 0.67.6 or newer. Nothing in
 the installer supports this path.
 
-## Arch prunes weekly and caps the build cache
+## Arch prunes daily and caps the build cache
 
 Docker never deletes an image, a build layer or a volume on its own, so a development machine
 fills its root filesystem with test images, per-branch tags and build cache. Two declarations in
@@ -79,9 +79,11 @@ its default cap is a share of the disk too large ever to trim on a workstation r
 high on purpose: an evicted layer is rebuilt on the next build, so a tight cap costs build time in
 exactly the loop the cache exists for.
 
-A weekly `docker-prune.timer` removes what the cap leaves behind: images, stopped containers and
-build cache unused for a week, then every anonymous volume no container references. Named volumes
-hold development databases, so `docker volume prune` runs without `--all` and never reaches them.
+Each day, `docker-prune.timer` removes what the cap leaves behind. It removes the images, stopped
+containers and build cache that went unused for a week. It then removes every anonymous volume
+that no container references. Anonymous volumes arrive by the hundred on a busy day, and a weekly
+run would keep a week of them on the root filesystem. Named volumes hold development databases, so
+`docker volume prune` runs without `--all` and never reaches them.
 The `until` filter means different things per object: last use for build cache, but the upstream
 build date for an image. So an image nothing runs is removed once it is a week old, however
 recently it was pulled, and is pulled again on next use.

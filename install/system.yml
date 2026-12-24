@@ -213,16 +213,19 @@ managed_files:
       ExecStart=/usr/bin/docker system prune --all --force --filter until=168h
       ExecStart=/usr/bin/docker volume prune --force
 
+  # Daily, because unattached anonymous volumes pile up between runs: a desk made
+  # 253 in one day on 2026-12-23, counted by `docker volume inspect` creation
+  # dates. The week that `until` keeps still applies to everything else.
   - name: docker-prune-timer
-    description: Runs docker-prune weekly
+    description: Runs docker-prune daily
     requires_package: docker
     path: /etc/systemd/system/docker-prune.timer
     content: |
       [Unit]
-      Description=Weekly Docker prune
+      Description=Daily Docker prune
 
       [Timer]
-      OnCalendar=weekly
+      OnCalendar=daily
       Persistent=true
       RandomizedDelaySec=1h
 
