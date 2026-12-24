@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/datapointchris/dotfiles/schemas/worktree-forest-push.schema.json",
+  "title": "worktree forest push --json",
+  "description": "What `worktree forest push --json` prints on stdout: each workforest member it pushed, in require order, with the go.mod pins it committed first, and the member it stopped at. It prints on a refusal too, so a caller sees which members reached origin.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "root", "members", "refused"],
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "The version of this shape. A change a reader of version 1 would misread raises it."
+    },
+    "root": {
+      "type": ["string", "null"],
+      "description": "The forest's root as an absolute path. Null where the run refused before finding one."
+    },
+    "members": {
+      "type": "array",
+      "description": "Each member pushed, in the order pushed, libraries first.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["member", "branch", "head", "pinned"],
+        "properties": {
+          "member": {"type": "string", "description": "The member's directory name under the root."},
+          "branch": {"type": "string", "description": "The branch pushed, under its own name on origin."},
+          "head": {"type": "string", "description": "The commit the branch held when pushed, any pin commit included."},
+          "pinned": {
+            "type": "array",
+            "description": "Each requirement this run pinned and committed before the push. Empty where none needed a pin, or each already pointed at its commit.",
+            "items": {"$ref": "#/$defs/pin"}
+          }
+        }
+      }
+    },
+    "refused": {
+      "description": "Why the run stopped, or null where it pushed every member.",
+      "oneOf": [{"type": "null"}, {"$ref": "#/$defs/refusal"}]
+    }
+  },
+  "$defs": {
+    "pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module", "commit"],
+      "properties": {
+        "module": {"type": "string", "description": "The Go module path the go.mod now requires at commit."},
+        "commit": {"type": "string", "description": "The sibling commit the module is pinned to."}
+      }
+    },
+    "refusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["member", "reason", "hints", "fault"],
+      "properties": {
+        "member": {"type": ["string", "null"], "description": "The member the run stood on when it refused, or null where the refusal is about the whole forest."},
+        "reason": {"type": "string", "description": "The refusal as stderr prints it, for a person."},
+        "hints": {"type": "array", "description": "What stderr prints after the reason to unblock it.", "items": {"type": "string"}},
+        "fault": {"type": ["string", "null"], "description": "The refusal's kind as a stable key, where the refusal names one."}
+      }
+    }
+  }
+}

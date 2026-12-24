@@ -103,6 +103,7 @@ on the ASCII unit separator to stop `read` from eating empty fields.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import difflib
 import functools
@@ -116,8 +117,10 @@ import sys
 import tempfile
 import time
 import tomllib
+from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
+from dataclasses import field
 from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
@@ -401,9 +404,10 @@ class Fault(StrEnum):
     FOOTPRINT_INVALID = 'footprint_invalid'
     NOT_A_FOREST = 'not_a_forest'
     NO_SUCH_MEMBER = 'no_such_member'
+    NO_SUCH_COMMIT = 'no_such_commit'
 
 
-USAGE_FAULTS = frozenset({Fault.PORT_REFUSED, Fault.FOOTPRINT_INVALID, Fault.NOT_A_FOREST, Fault.NO_SUCH_MEMBER})
+USAGE_FAULTS = frozenset({Fault.PORT_REFUSED, Fault.FOOTPRINT_INVALID, Fault.NOT_A_FOREST, Fault.NO_SUCH_MEMBER, Fault.NO_SUCH_COMMIT})
 """Refusals a caller could have avoided, which exit 2 rather than 1.
 
 Only a different argument fixes one, and 1 says there is no argument to try."""
@@ -608,7 +612,7 @@ ECHO = True
 
 # The commands that change nothing, so have nothing to announce.
 READS = frozenset({'list', 'show', 'choose'})
-FOREST_READS = frozenset({'show', 'order'})
+FOREST_READS = frozenset({'show', 'order', 'pins'})
 
 
 def set_echo(enabled: bool) -> None:
@@ -3223,16 +3227,121 @@ def cmd_forest_show(argument: str | None) -> int:
     return 0
 
 
-def cmd_forest_order(argument: str | None) -> int:
+FOREST_RECORD_SCHEMA_VERSION = 1
+"""The `schema_version` of what `forest order`, `pins`, `push` and `land` print under --json.
+
+`schemas/worktree-forest-<verb>.schema.json` holds each shape, and the forest tests
+validate real output against it."""
+
+
+def print_record(record: dict[str, Any]) -> None:
+    OUT.print(json.dumps(record, indent=2), markup=False, highlight=False)
+
+
+def requirement_record(edge: Requirement) -> dict[str, Any]:
+    """One requirement as `order --json` and `pins --json` print it. A pyproject.toml names no version, so its is ''."""
+    return {
+        'member': edge.member,
+        'manifest': edge.manifest,
+        'sibling': edge.sibling,
+        'module': edge.module,
+        'language': 'go' if edge.go else 'python',
+        'version': edge.version,
+        'declared_in': edge.declared_in,
+        'nested': list(edge.nested),
+    }
+
+
+def cmd_forest_order(argument: str | None, as_json: bool) -> int:
     root = require_forest(argument)
     footprint = read_footprint(root)
     edges = requirements(read_manifests(root, footprint))
-    for edge in edges:
-        say_info(f'{edge.member} requires {edge.sibling}: {edge.member}/{edge.manifest} names {edge.module}')
-    if not edges:
-        say_info("No go.mod or pyproject.toml joins two members, so this is the footprint's order")
-    for member in in_require_order(footprint, edges):
+    if not as_json:
+        for edge in edges:
+            say_info(f'{edge.member} requires {edge.sibling}: {edge.member}/{edge.manifest} names {edge.module}')
+        if not edges:
+            say_info("No go.mod or pyproject.toml joins two members, so this is the footprint's order")
+    order = in_require_order(footprint, edges)
+    if as_json:
+        print_record(
+            {
+                'schema_version': FOREST_RECORD_SCHEMA_VERSION,
+                'root': str(root),
+                'members': [member.name for member in order],
+                'requirements': [requirement_record(edge) for edge in edges],
+            }
+        )
+        return 0
+    for member in order:
         OUT.print(member.name, markup=False, highlight=False)
+    return 0
+
+
+def against_pair(text: str) -> tuple[str, str]:
+    """One `--against <member>=<commit>`, split at its first `=`."""
+    member, equals, commit = text.partition('=')
+    if not (equals and member and commit):
+        raise argparse.ArgumentTypeError(f'{text!r} is not <member>=<commit>')
+    return member, commit
+
+
+def branch_head(path: Path) -> str:
+    """The commit a member's branch holds, or HEAD's where nothing names a branch."""
+    branch, _ = held_branch(path)
+    return git(path, 'rev-parse', 'HEAD' if branch == 'HEAD' else f'refs/heads/{branch}')
+
+
+def cmd_forest_pins(argument: str | None, against: Sequence[tuple[str, str]], as_json: bool) -> int:
+    """Each Go requirement between members, the sibling commit its version names, and whether the module's source differs.
+
+    The source is compared with the commit `--against` names for that sibling, else with
+    the sibling branch's head, which `forest push` pins to. It is the test
+    `module_differs_from_required` makes for push and land, so a caller deciding whether a
+    pin trails a library reads that test's answer rather than porting it.
+    """
+    root = require_forest(argument)
+    footprint = read_footprint(root)
+    known = [member.name for member in footprint.members]
+    named = dict(against)
+    if unknown := sorted(set(named) - set(known)):
+        raise Refused(f'{", ".join(unknown)}: no such member here', f'The members are {", ".join(known)}', fault=Fault.NO_SUCH_MEMBER)
+    edges = [edge for edge in requirements(read_manifests(root, footprint)) if edge.go]
+    compared: dict[str, str] = {}
+    for sibling in sorted({edge.sibling for edge in edges}):
+        if sibling not in named:
+            compared[sibling] = branch_head(root / sibling)
+            continue
+        commit = git_optional(root / sibling, 'rev-parse', '--verify', '--quiet', f'{named[sibling]}^{{commit}}')
+        if commit is None:
+            raise Refused(
+                f'{sibling}: git there cannot name {named[sibling]} as a commit',
+                f'Fetch it into {display_path(root / sibling)}, or name a commit that member holds',
+                fault=Fault.NO_SUCH_COMMIT,
+            )
+        compared[sibling] = commit
+    pins = [
+        requirement_record(edge)
+        | {
+            'required_commit': required_commit(root / edge.sibling, edge),
+            'compared_with': compared[edge.sibling],
+            'differs': module_differs_from_required(root / edge.sibling, edge, compared[edge.sibling]),
+        }
+        for edge in edges
+    ]
+    if as_json:
+        print_record({'schema_version': FOREST_RECORD_SCHEMA_VERSION, 'root': str(root), 'pins': pins})
+        return 0
+    if not pins:
+        say_info('No go.mod in one member requires a module another member declares, so the forest holds no pin')
+        return 0
+    rows = [('MEMBER', 'MANIFEST', 'MODULE', 'VERSION', 'COMPARED WITH', 'DIFFERS')]
+    for found in pins:
+        compared_with = f'{found["sibling"]} {found["compared_with"][:12]}'
+        rows.append(
+            (found['member'], found['manifest'], found['module'], found['version'], compared_with, 'yes' if found['differs'] else 'no')
+        )
+    for line in aligned(rows):
+        OUT.print(line, markup=False, highlight=False)
     return 0
 
 
@@ -3385,36 +3494,97 @@ def pin(path: Path, edge: Requirement, sha: str, verb: str) -> bool:
     return True
 
 
-def cmd_forest_push(argument: str | None) -> int:
+@dataclass
+class ForestRun:
+    """What one `forest push` or `forest land` did, as its --json record prints it.
+
+    `acting_on` is the member the verb stands on, so a refusal names it. `fields` holds
+    what one verb's record adds to the members and the refusal."""
+
+    root: Path | None = None
+    members: list[dict[str, Any]] = field(default_factory=list)
+    acting_on: str | None = None
+    refused: dict[str, Any] | None = None
+    fields: dict[str, Any] = field(default_factory=dict)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            'schema_version': FOREST_RECORD_SCHEMA_VERSION,
+            'root': None if self.root is None else str(self.root),
+            'members': self.members,
+            **self.fields,
+            'refused': self.refused,
+        }
+
+
+@contextlib.contextmanager
+def recorded(as_json: bool, **fields: Any) -> Iterator[ForestRun]:
+    """Print the run's record once the verb ends or refuses, where --json asked for it.
+
+    The record prints on a refusal too, because a caller needs to know which members
+    the run reached before it stopped. A crash prints none: its traceback is all there is.
+    """
+    run = ForestRun(fields=fields)
+    try:
+        yield run
+    except Refused as refusal:
+        run.refused = {
+            'member': run.acting_on,
+            'reason': refusal.reason,
+            'hints': list(refusal.hints),
+            'fault': None if refusal.fault is None else refusal.fault.value,
+        }
+        if as_json:
+            print_record(run.as_json())
+        raise
+    if as_json:
+        print_record(run.as_json())
+
+
+def pins_said(pinned: Sequence[dict[str, str]]) -> str:
+    return ', '.join(f'{found["module"]} to {found["commit"][:12]}' for found in pinned)
+
+
+def cmd_forest_push(argument: str | None, as_json: bool) -> int:
     """Pin each Go member to the head of each sibling that `needs_pin` names, then push every branch, libraries first.
 
     Every other requirement stays as it is. Pinning it would move the member onto
     whatever the sibling's default branch holds, a bump that nothing in the change
     asked for.
     """
-    root = require_forest(argument)
-    footprint = read_footprint(root)
-    edges = requirements(read_manifests(root, footprint))
-    order = in_require_order(footprint, edges)
-    branches = {member.name: standing_branch(root, member) for member in order}
-    if any(edge.go for edge in edges):
-        require_tool('go', 'A Go member is pinned to each sibling it requires with `go get`')
+    with recorded(as_json) as run:
+        root = run.root = require_forest(argument)
+        footprint = read_footprint(root)
+        edges = requirements(read_manifests(root, footprint))
+        order = in_require_order(footprint, edges)
+        branches = {}
+        for member in order:
+            run.acting_on = member.name
+            branches[member.name] = standing_branch(root, member)
+        run.acting_on = None
+        if any(edge.go for edge in edges):
+            require_tool('go', 'A Go member is pinned to each sibling it requires with `go get`')
 
-    for member in order:
-        path, branch = branches[member.name]
-        pinned = []
-        for edge in (edge for edge in edges if edge.member == member.name and edge.go):
-            sibling, sibling_branch = branches[edge.sibling]
-            sha = git(sibling, 'rev-parse', f'refs/heads/{sibling_branch}')
-            if needs_pin(sibling, f'refs/heads/{sibling_branch}', path, f'refs/heads/{branch}', edge) and pin(path, edge, sha, 'push'):
-                pinned.append(f'{edge.module} to {sha[:12]}')
-        pushed = git_effect(path, 'push', '--quiet', '--set-upstream', 'origin', branch)
-        if pushed.returncode != 0:
-            raise Refused(
-                f'{member.name}: pushing {branch} failed\n{git_said(pushed)}',
-                'Each member before it in require order is pushed. Fix what git says, then push again',
+        for member in order:
+            run.acting_on = member.name
+            path, branch = branches[member.name]
+            pinned = []
+            for edge in (edge for edge in edges if edge.member == member.name and edge.go):
+                sibling, sibling_branch = branches[edge.sibling]
+                sha = git(sibling, 'rev-parse', f'refs/heads/{sibling_branch}')
+                if needs_pin(sibling, f'refs/heads/{sibling_branch}', path, f'refs/heads/{branch}', edge) and pin(path, edge, sha, 'push'):
+                    pinned.append({'module': edge.module, 'commit': sha})
+            pushed = git_effect(path, 'push', '--quiet', '--set-upstream', 'origin', branch)
+            if pushed.returncode != 0:
+                raise Refused(
+                    f'{member.name}: pushing {branch} failed\n{git_said(pushed)}',
+                    'Each member before it in require order is pushed. Fix what git says, then push again',
+                )
+            run.members.append(
+                {'member': member.name, 'branch': branch, 'head': git(path, 'rev-parse', f'refs/heads/{branch}'), 'pinned': pinned}
             )
-        say_ok(f'{member.name}: ' + (f'pinned {", ".join(pinned)}, then ' if pinned else '') + f'pushed {branch}')
+            say_ok(f'{member.name}: ' + (f'pinned {pins_said(pinned)}, then ' if pinned else '') + f'pushed {branch}')
+        run.acting_on = None
     return 0
 
 
@@ -3426,7 +3596,7 @@ def work_landed(path: Path) -> bool | None:
     return landed(path, base, 'HEAD' if branch == 'HEAD' else f'refs/heads/{branch}')
 
 
-def repin_to_landed(root: Path, path: Path, edges: Sequence[Requirement]) -> list[str]:
+def repin_to_landed(root: Path, path: Path, edges: Sequence[Requirement]) -> list[dict[str, str]]:
     """Pin each Go requirement of one member that `needs_pin` names to its library's landed default branch.
 
     The library has landed, so its default branch holds the work. Pinned there, the
@@ -3443,11 +3613,11 @@ def repin_to_landed(root: Path, path: Path, edges: Sequence[Requirement]) -> lis
         require_tool('go', 'A Go member is pinned to each library it requires with `go get`')
         landed_at = fetch_base(sibling, default_branch(sibling))
         if pin(path, edge, landed_at, 'land'):
-            pinned.append(f'{edge.module} to {landed_at[:12]}')
+            pinned.append({'module': edge.module, 'commit': landed_at})
     return pinned
 
 
-def cmd_forest_land(names: Sequence[str]) -> int:
+def cmd_forest_land(names: Sequence[str], as_json: bool) -> int:
     """Land each named member, or every one, in require order, and remove the forest once the last has landed.
 
     A member waits for every member it requires, because a library merges before the
@@ -3459,68 +3629,87 @@ def cmd_forest_land(names: Sequence[str]) -> int:
     with no commit of its own keeps the forest standing too, because its work is
     still to come. Landing every member counts it as done.
     """
-    root = require_forest(None)
-    footprint = read_footprint(root)
-    require_git_floor(root)
-    known = [member.name for member in footprint.members]
-    if unknown := [name for name in names if name not in known]:
-        raise Refused(f'{", ".join(unknown)}: no such member here', f'The members are {", ".join(known)}', fault=Fault.NO_SUCH_MEMBER)
-    edges = requirements(read_manifests(root, footprint))
-    order = in_require_order(footprint, edges)
-    for member in footprint.members:
-        require_member_standing(root, member)
+    with recorded(as_json, waiting=[], unstarted=[], removed=False) as run:
+        root = run.root = require_forest(None)
+        footprint = read_footprint(root)
+        require_git_floor(root)
+        known = [member.name for member in footprint.members]
+        if unknown := [name for name in names if name not in known]:
+            raise Refused(f'{", ".join(unknown)}: no such member here', f'The members are {", ".join(known)}', fault=Fault.NO_SUCH_MEMBER)
+        edges = requirements(read_manifests(root, footprint))
+        order = in_require_order(footprint, edges)
+        for member in footprint.members:
+            run.acting_on = member.name
+            require_member_standing(root, member)
+        run.acting_on = None
 
-    done: set[str] = set()
-    for member in order:
-        if names and member.name not in names:
-            continue
-        path = root / member.name
-        base = default_branch(path)
-        branch = resume_landing(path, base)
-        if dirty := git(path, 'status', '--porcelain'):
-            raise Refused(
-                f'{member.name} has uncommitted changes, so nothing more lands\n{dirty}',
-                "Commit them, then run 'worktree forest land' again",
-            )
-        held = work_landed(path)
-        if held is None:
-            raise Refused(
-                f'git could not say whether the work in {member.name} is already on origin/{base}', "Run 'worktree forest land' again"
-            )
-        if held:
-            say_info(f'{member.name}: already on origin/{base}')
-            done.add(member.name)
-            continue
-        for edge in (edge for edge in edges if edge.member == member.name):
-            if edge.sibling not in done and work_landed(root / edge.sibling) is not True:
+        done: set[str] = set()
+        for member in order:
+            if names and member.name not in names:
+                continue
+            run.acting_on = member.name
+            path = root / member.name
+            base = default_branch(path)
+            branch = resume_landing(path, base)
+            if dirty := git(path, 'status', '--porcelain'):
                 raise Refused(
-                    f'{member.name} requires {edge.sibling}, whose work is not on its default branch yet: '
-                    f'{member.name}/{edge.manifest} names {edge.module}',
-                    f"Land {edge.sibling} first with 'worktree forest land {edge.sibling}', "
-                    "or every member in order with 'worktree forest land'",
+                    f'{member.name} has uncommitted changes, so nothing more lands\n{dirty}',
+                    "Commit them, then run 'worktree forest land' again",
                 )
-            done.add(edge.sibling)
-        if pinned := repin_to_landed(root, path, [edge for edge in edges if edge.member == member.name]):
-            say_ok(f'{member.name}: pinned {", ".join(pinned)}')
-        owner = primary_checkout(path) or path
-        result = land_branch(path, branch, base, repo_name(owner))
-        if result.merge:
-            return_to_branch(path, branch)
-        how = f'merged as {result.sha}' if result.merge else f'at {result.sha}'
-        say_ok(f'{member.name}: landed {result.commits} commit(s) on {base}, {how}')
-        done.add(member.name)
+            held = work_landed(path)
+            if held is None:
+                raise Refused(
+                    f'git could not say whether the work in {member.name} is already on origin/{base}', "Run 'worktree forest land' again"
+                )
+            if held:
+                say_info(f'{member.name}: already on origin/{base}')
+                run.members.append(
+                    {'member': member.name, 'outcome': 'already_landed', 'commits': None, 'commit': None, 'merge': None, 'pinned': []}
+                )
+                done.add(member.name)
+                continue
+            for edge in (edge for edge in edges if edge.member == member.name):
+                if edge.sibling not in done and work_landed(root / edge.sibling) is not True:
+                    raise Refused(
+                        f'{member.name} requires {edge.sibling}, whose work is not on its default branch yet: '
+                        f'{member.name}/{edge.manifest} names {edge.module}',
+                        f"Land {edge.sibling} first with 'worktree forest land {edge.sibling}', "
+                        "or every member in order with 'worktree forest land'",
+                    )
+                done.add(edge.sibling)
+            if pinned := repin_to_landed(root, path, [edge for edge in edges if edge.member == member.name]):
+                say_ok(f'{member.name}: pinned {pins_said(pinned)}')
+            owner = primary_checkout(path) or path
+            result = land_branch(path, branch, base, repo_name(owner))
+            if result.merge:
+                return_to_branch(path, branch)
+            how = f'merged as {result.sha}' if result.merge else f'at {result.sha}'
+            say_ok(f'{member.name}: landed {result.commits} commit(s) on {base}, {how}')
+            run.members.append(
+                {
+                    'member': member.name,
+                    'outcome': 'landed',
+                    'commits': result.commits,
+                    'commit': result.sha,
+                    'merge': result.merge,
+                    'pinned': pinned,
+                }
+            )
+            done.add(member.name)
+        run.acting_on = None
 
-    standing = [member.name for member in footprint.members if member.name not in done]
-    waiting = [name for name in standing if work_landed(root / name) is not True]
-    unstarted = [name for name in standing if names and name not in waiting and holds_no_work(root / name)]
-    if waiting or unstarted:
-        reasons = [f'{", ".join(waiting)} has not landed yet'] if waiting else []
-        reasons += [f'{", ".join(unstarted)} holds no work yet'] if unstarted else []
-        say_info(f'Kept every tree, because {" and ".join(reasons)}')
-        if unstarted and not waiting:
-            say_info("'worktree forest land' with no member counts that as done, and removes the forest")
-        return 0
-    finish_forest(root, footprint)
+        standing = [member.name for member in footprint.members if member.name not in done]
+        waiting = [name for name in standing if work_landed(root / name) is not True]
+        unstarted = [name for name in standing if names and name not in waiting and holds_no_work(root / name)]
+        run.fields.update(waiting=waiting, unstarted=unstarted)
+        if waiting or unstarted:
+            reasons = [f'{", ".join(waiting)} has not landed yet'] if waiting else []
+            reasons += [f'{", ".join(unstarted)} holds no work yet'] if unstarted else []
+            say_info(f'Kept every tree, because {" and ".join(reasons)}')
+            if unstarted and not waiting:
+                say_info("'worktree forest land' with no member counts that as done, and removes the forest")
+            return 0
+        run.fields['removed'] = finish_forest(root, footprint)
     return 0
 
 
@@ -3531,10 +3720,11 @@ def holds_no_work(path: Path) -> bool:
     return git(path, 'rev-parse', ref) == fork_point(path, ref)
 
 
-def finish_forest(root: Path, footprint: Footprint) -> None:
+def finish_forest(root: Path, footprint: Footprint) -> bool:
     """Remove every member once all have landed, delete each branch `forest push` left on origin, and catch each checkout up.
 
     Each pushed branch is deleted from origin with its tree, once every member has landed.
+    It answers whether the root went, which it does only once no member stands.
     """
     for member, path, owner in standing_members(root, footprint):
         name = member.name
@@ -3550,8 +3740,10 @@ def finish_forest(root: Path, footprint: Footprint) -> None:
         if pushed and git_effect(owner, 'push', '--quiet', 'origin', '--delete', branch).returncode != 0:
             say_warning(f'{name}: origin still holds {branch}, which forest push sent there')
         catch_up_checkout(owner, base)
-    if not standing_members(root, footprint):
-        remove_root(root)
+    if standing_members(root, footprint):
+        return False
+    remove_root(root)
+    return True
 
 
 def cmd_forest_drop(force: bool) -> int:
@@ -3809,14 +4001,19 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
             f'With no --at, a root is $WORKTREE_ROOT/{FORESTS}/<slug>. A root --at places elsewhere is linked\n'
             "there by its slug. 'list' and 'show' read each member as an ordinary worktree. 'sweep' removes a\n"
             "forest's members only once every one is finished. Inside a member, 'land' and 'drop' refuse and\n"
-            "name the forest verb. 'show', 'push' and 'order' act on the forest you stand in, or the one a path\n"
-            "names. 'land' and 'drop' act on the forest you stand in."
+            "name the forest verb. 'show', 'order', 'pins' and 'push' act on the forest you stand in, or the one a\n"
+            "path names. 'land' and 'drop' act on the forest you stand in.\n"
+            '\n'
+            "'order', 'pins', 'push' and 'land' take --json, which prints one record on stdout. 'push' and 'land'\n"
+            'print it on a refusal too, naming the member that refused. dotfiles keeps each shape as\n'
+            'schemas/worktree-forest-<verb>.schema.json.'
         ),
         epilog=(
             'Examples:\n'
             '  worktree forest new fix-peers --footprint fp.json   a worktree per member; prints the root\n'
             '  worktree forest show                                each member: branch, ahead, state, pushed\n'
             '  worktree forest order                               the members, libraries first\n'
+            "  worktree forest pins --against lib=<sha> --json     whether each Go pin's module differs from lib at sha\n"
             '  worktree forest push                                pin Go members to their siblings, push each\n'
             '  worktree forest land                                land each member in order, then remove it all\n'
             '  worktree forest drop                                remove every member and the root, unlanded'
@@ -3860,6 +4057,7 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
         ),
     )
     push.add_argument('root', nargs='?', help=root_help)
+    push.add_argument('--json', action='store_true', dest='as_json', help='each member pushed, its pins, and the member refused')
 
     order = verbs.add_parser(
         'order',
@@ -3867,10 +4065,38 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
         help='the members in go.mod and pyproject.toml require order, libraries first',
         description=(
             'Print the members one per line, each after every member it requires through a go.mod or a pyproject.toml, '
-            "and otherwise in the footprint's order. Each requirement found is named on stderr."
+            "and otherwise in the footprint's order. Each requirement found is named on stderr. "
+            '--json prints the members in order and each requirement with its version, the sibling manifest '
+            'declaring the module, and each module nested below that one.'
         ),
     )
     order.add_argument('root', nargs='?', help=root_help)
+    order.add_argument(
+        '--json', action='store_true', dest='as_json', help='the members in order and each requirement, for a script to read'
+    )
+
+    pins = verbs.add_parser(
+        'pins',
+        parents=[read_quiet],
+        help="whether each Go pin's module differs from its sibling's work",
+        description=(
+            'For each go.mod in one member requiring a module another member declares: the version it requires, the '
+            "sibling commit that version names, and whether the module's source differs between that commit and a "
+            "compared one. The source is the module's own directory, less each module nested in it. A version git "
+            "cannot name counts as differing. The compared commit is the sibling branch's head, which 'forest push' "
+            'pins to, unless --against names another.'
+        ),
+    )
+    pins.add_argument('root', nargs='?', help=root_help)
+    pins.add_argument(
+        '--against',
+        action='append',
+        default=[],
+        type=against_pair,
+        metavar='MEMBER=COMMIT',
+        help="compare that member's modules with COMMIT rather than its branch head; repeats, one per member",
+    )
+    pins.add_argument('--json', action='store_true', dest='as_json', help='each pin as a record, for a script to read')
 
     land = verbs.add_parser(
         'land',
@@ -3887,6 +4113,9 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
         ),
     )
     land.add_argument('members', nargs='*', metavar='member', help='a member to land; none lands every member')
+    land.add_argument(
+        '--json', action='store_true', dest='as_json', help='each member landed, its pins, the members kept waiting, and the member refused'
+    )
 
     drop = verbs.add_parser(
         'drop',
@@ -3953,11 +4182,13 @@ def dispatch_forest(args: argparse.Namespace) -> int:
         case 'show':
             return cmd_forest_show(args.root)
         case 'push':
-            return cmd_forest_push(args.root)
+            return cmd_forest_push(args.root, args.as_json)
         case 'order':
-            return cmd_forest_order(args.root)
+            return cmd_forest_order(args.root, args.as_json)
+        case 'pins':
+            return cmd_forest_pins(args.root, args.against, args.as_json)
         case 'land':
-            return cmd_forest_land(args.members)
+            return cmd_forest_land(args.members, args.as_json)
         case 'drop':
             return cmd_forest_drop(args.force)
         case _:

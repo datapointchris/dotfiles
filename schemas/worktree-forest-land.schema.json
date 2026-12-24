@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/datapointchris/dotfiles/schemas/worktree-forest-land.schema.json",
+  "title": "worktree forest land --json",
+  "description": "What `worktree forest land --json` prints on stdout: each workforest member it landed or found already landed, in require order, the members that kept the forest standing, whether the forest was removed, and the member it stopped at. It prints on a refusal too, so a caller sees which members landed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "root", "members", "waiting", "unstarted", "removed", "refused"],
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "The version of this shape. A change a reader of version 1 would misread raises it."
+    },
+    "root": {
+      "type": ["string", "null"],
+      "description": "The forest's root as an absolute path. Null where the run refused before finding one."
+    },
+    "members": {
+      "type": "array",
+      "description": "Each member this run reached, in require order. A member the run was not asked to land is left out.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["member", "outcome", "commits", "commit", "merge", "pinned"],
+        "properties": {
+          "member": {"type": "string", "description": "The member's directory name under the root."},
+          "outcome": {
+            "description": "What happened to the member's work.",
+            "oneOf": [
+              {"const": "landed", "description": "This run put the member's branch onto its default branch on origin."},
+              {"const": "already_landed", "description": "origin's default branch already held the member's work, so nothing was pushed."}
+            ]
+          },
+          "commits": {"type": ["integer", "null"], "description": "How many commits landed. Null where the work was already landed."},
+          "commit": {"type": ["string", "null"], "description": "The default branch's new head: the branch tip on a fast-forward, the merge commit otherwise. Null where the work was already landed."},
+          "merge": {"type": ["boolean", "null"], "description": "Whether the landing was a merge, because the default branch had moved. Null where the work was already landed."},
+          "pinned": {
+            "type": "array",
+            "description": "Each requirement pinned to its library's landed default branch before the member landed.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["module", "commit"],
+              "properties": {
+                "module": {"type": "string", "description": "The Go module path the go.mod now requires at commit."},
+                "commit": {"type": "string", "description": "The library's landed default-branch commit the module is pinned to."}
+              }
+            }
+          }
+        }
+      }
+    },
+    "waiting": {
+      "type": "array",
+      "description": "Each member whose work is not on its default branch yet, so every tree stays.",
+      "items": {"type": "string"}
+    },
+    "unstarted": {
+      "type": "array",
+      "description": "Where members were named, each other member still at the commit the forest cut it from, which keeps every tree too.",
+      "items": {"type": "string"}
+    },
+    "removed": {
+      "type": "boolean",
+      "description": "Whether the run removed every member tree and the root, which it does once the last member lands."
+    },
+    "refused": {
+      "description": "Why the run stopped, or null where it did not.",
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["member", "reason", "hints", "fault"],
+          "properties": {
+            "member": {"type": ["string", "null"], "description": "The member the run stood on when it refused, or null where the refusal is about the whole forest."},
+            "reason": {"type": "string", "description": "The refusal as stderr prints it, for a person."},
+            "hints": {"type": "array", "description": "What stderr prints after the reason to unblock it.", "items": {"type": "string"}},
+            "fault": {"type": ["string", "null"], "description": "The refusal's kind as a stable key, where the refusal names one."}
+          }
+        }
+      ]
+    }
+  }
+}

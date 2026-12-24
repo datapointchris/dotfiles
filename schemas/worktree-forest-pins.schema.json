@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/datapointchris/dotfiles/schemas/worktree-forest-pins.schema.json",
+  "title": "worktree forest pins --json",
+  "description": "What `worktree forest pins --json` prints on stdout: each go.mod in one workforest member requiring a module another member declares, the sibling commit its version names, and whether the module's source differs from a compared commit. It is the test `forest push` and `forest land` make before they pin. A refusal prints nothing here, and its reason goes to stderr.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "root", "pins"],
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "The version of this shape. A change a reader of version 1 would misread raises it."
+    },
+    "root": {
+      "type": "string",
+      "description": "The forest's root: the directory holding its .footprint.json, as an absolute path."
+    },
+    "pins": {
+      "type": "array",
+      "description": "One record per Go requirement between members. Empty where no go.mod joins two members.",
+      "items": {"$ref": "#/$defs/pin"}
+    }
+  },
+  "$defs": {
+    "pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "member",
+        "manifest",
+        "sibling",
+        "module",
+        "language",
+        "version",
+        "declared_in",
+        "nested",
+        "required_commit",
+        "compared_with",
+        "differs"
+      ],
+      "properties": {
+        "member": {"type": "string", "description": "The member whose go.mod requires the module."},
+        "manifest": {"type": "string", "description": "The requiring go.mod, relative to the member's root."},
+        "sibling": {"type": "string", "description": "The member declaring the module."},
+        "module": {"type": "string", "description": "The Go module path required."},
+        "language": {"const": "go", "description": "Always go, because only a go.mod is pinned."},
+        "version": {"type": "string", "description": "The version the go.mod requires the module at: a pseudo-version or a release tag."},
+        "declared_in": {"type": "string", "description": "The sibling's go.mod declaring the module, relative to the sibling's root."},
+        "nested": {
+          "type": "array",
+          "description": "Each directory inside the module's directory holding a go.mod of its own, whose files are no part of the module.",
+          "items": {"type": "string"}
+        },
+        "required_commit": {
+          "type": ["string", "null"],
+          "description": "The sibling commit the version names: the one a pseudo-version ends in, or the one its release tag points at. Null where git in the sibling cannot name it."
+        },
+        "compared_with": {
+          "type": "string",
+          "description": "The sibling commit the module's source is compared with: the one --against named for this sibling, else the sibling branch's head."
+        },
+        "differs": {
+          "type": "boolean",
+          "description": "Whether the module's own directory, less each nested module, differs between required_commit and compared_with. True where required_commit is null."
+        }
+      }
+    }
+  }
+}

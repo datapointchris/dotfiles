@@ -5,7 +5,8 @@ builds them. Go modules resolve with no proxy: git's `insteadOf` maps the module
 onto the directory holding the origins, so `go get <module>@<sha>` fetches a branch
 someone just pushed there. Every footprint a test writes is checked against
 `worktree-forest-footprint.schema.json` first, so the schema and the tool's own check
-answer the same files.
+answer the same files. Every --json record a test reads is validated against its verb's
+`schemas/worktree-forest-<verb>.schema.json`, so a shape and its schema cannot drift.
 
 Run with: pytest tests/apps/test_worktree_forest.py
 """
@@ -30,6 +31,9 @@ REPO = Path(__file__).resolve().parents[2]
 WORKTREE = REPO / 'apps' / 'common' / 'worktree'
 SCHEMA_FILE = REPO / 'apps' / 'common' / 'worktree-forest-footprint.schema.json'
 SCHEMA = json.loads(SCHEMA_FILE.read_text())
+RECORD_SCHEMAS = {
+    verb: json.loads((REPO / 'schemas' / f'worktree-forest-{verb}.schema.json').read_text()) for verb in ('order', 'pins', 'push', 'land')
+}
 
 for variable in subprocess.run(['git', 'rev-parse', '--local-env-vars'], capture_output=True, text=True, check=True).stdout.split():
     os.environ.pop(variable, None)
@@ -77,6 +81,14 @@ class Rig:
         done = self.tool(cwd, *args)
         assert done.returncode == 0, f'worktree {shlex.join(args)}: {done.stdout}\n{done.stderr}'
         return done
+
+    def record(self, cwd: Path, verb: str, *args: str, exit_code: int = 0) -> dict[str, Any]:
+        """`worktree forest <verb> --json`'s record, validated against the verb's schema, from a run that exited `exit_code`."""
+        done = self.tool(cwd, 'forest', verb, *args, '--json')
+        assert done.returncode == exit_code, f'worktree forest {verb} {shlex.join(args)}: {done.stdout}\n{done.stderr}'
+        printed = json.loads(done.stdout)
+        jsonschema.validate(printed, RECORD_SCHEMAS[verb])
+        return printed
 
     def sessions(self, *cwds: Path) -> None:
         """What claude-sessions reports: one idle session standing in each directory."""
@@ -292,17 +304,51 @@ def test_the_tool_refuses_each_footprint_the_schema_refuses(rig, footprint):
     assert not (rig.forests / SLUG).exists()
 
 
-def test_order_puts_each_library_before_every_member_requiring_it(rig):
+def test_order_puts_each_library_first_and_pins_says_whether_each_go_requirement_trails_its_library(rig):
     app, lib = rig.go_repos()
     pyapp = rig.repo('pyapp', {'pyproject.toml': '[project]\nname = "pyapp"\nversion = "1"\ndependencies = ["Py_Lib>=1"]\n'})
     pylib = rig.repo('pylib', {'pyproject.toml': '[project]\nname = "py.lib"\nversion = "1"\n'})
     root = rig.new(app, pyapp, lib, pylib)
+    version = (root / 'app' / 'go.mod').read_text().split()[-1]
 
-    ordered = rig.ok(root, 'forest', 'order')
+    assert rig.ok(root, 'forest', 'order').stdout.split() == ['lib', 'app', 'pylib', 'pyapp']
+    ordered = rig.record(root, 'order')
 
-    assert ordered.stdout.split() == ['lib', 'app', 'pylib', 'pyapp']
-    assert f'app requires lib: app/go.mod names {HOST}/lib/client' in ordered.stderr
-    assert 'pyapp requires pylib: pyapp/pyproject.toml names py-lib' in ordered.stderr
+    assert ordered['members'] == ['lib', 'app', 'pylib', 'pyapp']
+    assert ordered['requirements'] == [
+        {
+            'member': 'app',
+            'manifest': 'go.mod',
+            'sibling': 'lib',
+            'module': f'{HOST}/lib/client',
+            'language': 'go',
+            'version': version,
+            'declared_in': 'client/go.mod',
+            'nested': [],
+        },
+        {
+            'member': 'pyapp',
+            'manifest': 'pyproject.toml',
+            'sibling': 'pylib',
+            'module': 'py-lib',
+            'language': 'python',
+            'version': '',
+            'declared_in': 'pyproject.toml',
+            'nested': [],
+        },
+    ]
+
+    # The app requires the commit lib's branch was cut from, so nothing differs until lib's client moves.
+    cut = rig.git(root / 'lib', 'rev-parse', 'HEAD')
+    [pin] = rig.record(root, 'pins')['pins']
+    assert (pin['member'], pin['sibling'], pin['required_commit'], pin['compared_with'], pin['differs']) == ('app', 'lib', cut, cut, False)
+
+    moved = rig.commit(root / 'lib', {'client/client.go': 'package client\n\nfunc Hello() string { return "hello" }\n'}, 'feat: say hello')
+    [pin] = rig.record(root, 'pins')['pins']
+    assert (pin['compared_with'], pin['differs']) == (moved, True)
+
+    [pin] = rig.record(root, 'pins', '--against', f'lib={cut[:12]}')['pins']
+    assert (pin['compared_with'], pin['differs']) == (cut, False)
 
 
 @pytest.mark.skipif(shutil.which('go') is None, reason='forest push and land pin a Go member with go get')
@@ -315,18 +361,27 @@ def test_push_pins_the_app_to_the_library_head_and_land_repins_it_to_the_library
     write_executable(rig.root / 'app-hooks' / 'pre-commit', '#!/bin/sh\ntest "$(go list -m)" = "' + HOST + '/app"\n')
     rig.git(root / 'app', 'config', 'core.hooksPath', str(rig.root / 'app-hooks'))
 
-    rig.ok(root, 'forest', 'push')
+    pushed = rig.record(root, 'push')
 
+    client = f'{HOST}/lib/client'
+    assert [(member['member'], member['pinned']) for member in pushed['members']] == [
+        ('lib', []),
+        ('app', [{'module': client, 'commit': head}]),
+    ]
+    assert pushed['refused'] is None
     assert rig.git(rig.root / 'origins' / 'lib', 'rev-parse', SLUG) == head
-    assert rig.git(root / 'app', 'log', '-1', '--format=%s') == f'build(deps): pin {HOST}/lib/client to {head[:12]}'
+    assert rig.git(root / 'app', 'log', '-1', '--format=%s') == f'build(deps): pin {client} to {head[:12]}'
     assert head[:12] in (root / 'app' / 'go.mod').read_text()
-    assert rig.git(rig.root / 'origins' / 'app', 'rev-parse', SLUG) == rig.git(root / 'app', 'rev-parse', 'HEAD')
+    assert rig.git(rig.root / 'origins' / 'app', 'rev-parse', SLUG) == pushed['members'][1]['head']
 
     # The library takes another commit after the push, which leaves the app pinned behind it.
     rig.commit(root / 'lib', {'client/client.go': 'package client\n\nfunc Hello() string { return "bye" }\n'}, 'feat: say bye')
-    rig.ok(root, 'forest', 'land')
+    landed = rig.record(root, 'land')
 
     lib_main = rig.git(rig.root / 'origins' / 'lib', 'rev-parse', 'main')
+    assert [(member['member'], member['outcome'], member['commit']) for member in landed['members']][0] == ('lib', 'landed', lib_main)
+    assert landed['members'][1]['pinned'] == [{'module': client, 'commit': lib_main}]
+    assert landed['removed'] is True
     assert lib_main[:12] in rig.git(rig.root / 'origins' / 'app', 'show', 'main:go.mod')
 
 
@@ -342,14 +397,15 @@ def test_land_waits_for_each_library_keeps_a_requirement_the_forest_never_moved_
     app_main = rig.git(rig.root / 'origins' / 'app', 'rev-parse', 'main')
     app_requires = (root / 'app' / 'go.mod').read_text()
 
-    refused = rig.tool(root, 'forest', 'land', 'app')
-    assert refused.returncode == 1
-    assert 'app requires lib' in refused.stderr
+    refused = rig.record(root, 'land', 'app', exit_code=1)
+    assert (refused['members'], refused['refused']['member']) == ([], 'app')
     assert rig.git(rig.root / 'origins' / 'app', 'rev-parse', 'main') == app_main
     assert rig.tool(root / 'app', 'land').returncode == 1
     assert rig.git(rig.root / 'origins' / 'app', 'rev-parse', 'main') == app_main
 
-    rig.ok(root, 'forest', 'land', 'lib')
+    first = rig.record(root, 'land', 'lib')
+    assert [(member['member'], member['outcome'], member['commit']) for member in first['members']] == [('lib', 'landed', in_lib)]
+    assert (first['waiting'], first['removed']) == (['app'], False)
     assert rig.git(rig.root / 'origins' / 'lib', 'rev-parse', 'main') == in_lib
     assert (root / 'lib').is_dir()
     assert (root / 'app').is_dir()
@@ -357,8 +413,13 @@ def test_land_waits_for_each_library_keeps_a_requirement_the_forest_never_moved_
     # Another landing moves app's main first, so app lands as a merge.
     rig.commit(app, {'elsewhere.txt': 'elsewhere\n'}, 'feat: land elsewhere')
     rig.git(app, 'push', '-q', 'origin', 'main')
-    rig.ok(root, 'forest', 'land')
+    last = rig.record(root, 'land')
 
+    assert [(member['member'], member['outcome'], member['merge']) for member in last['members']] == [
+        ('lib', 'already_landed', None),
+        ('app', 'landed', True),
+    ]
+    assert last['removed'] is True
     assert not rig.forests.exists()
     origin = rig.root / 'origins' / 'app'
     assert rig.git(origin, 'merge-base', '--is-ancestor', in_app, 'main') == ''
@@ -372,9 +433,9 @@ def test_land_of_a_named_member_keeps_the_forest_while_another_member_holds_no_w
     root = rig.new(api, web)
     rig.commit(root / 'api', {'api.txt': 'api work\n'}, 'feat: api work')
 
-    kept = rig.ok(root, 'forest', 'land', 'api')
+    kept = rig.record(root, 'land', 'api')
     assert (root / 'web').is_dir()
-    assert 'web holds no work yet' in kept.stdout + kept.stderr
+    assert (kept['unstarted'], kept['waiting'], kept['removed']) == (['web'], [], False)
 
     rig.ok(root, 'forest', 'land')
     assert not rig.forests.exists()

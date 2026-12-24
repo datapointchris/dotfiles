@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/datapointchris/dotfiles/schemas/worktree-forest-order.schema.json",
+  "title": "worktree forest order --json",
+  "description": "What `worktree forest order --json` prints on stdout: a workforest's members in require order, libraries first, and each requirement between members that set that order. A refusal prints nothing here, and its reason goes to stderr.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "root", "members", "requirements"],
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "The version of this shape. A change a reader of version 1 would misread raises it."
+    },
+    "root": {
+      "type": "string",
+      "description": "The forest's root: the directory holding its .footprint.json, as an absolute path."
+    },
+    "members": {
+      "type": "array",
+      "description": "Every member the footprint names, each after every member it requires through a go.mod or a pyproject.toml, and otherwise in the footprint's order.",
+      "items": {"type": "string"}
+    },
+    "requirements": {
+      "type": "array",
+      "description": "Each manifest in one member requiring a module or distribution another member declares. Empty where none joins two members.",
+      "items": {"$ref": "#/$defs/requirement"}
+    }
+  },
+  "$defs": {
+    "requirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["member", "manifest", "sibling", "module", "language", "version", "declared_in", "nested"],
+      "properties": {
+        "member": {"type": "string", "description": "The member whose manifest requires the module."},
+        "manifest": {"type": "string", "description": "The requiring go.mod or pyproject.toml, relative to the member's root."},
+        "sibling": {"type": "string", "description": "The member declaring the module."},
+        "module": {"type": "string", "description": "A Go module path, or a Python distribution name normalized as PEP 503 compares it."},
+        "language": {"enum": ["go", "python"], "description": "Which kind of manifest joins the two members. A go.mod never matches a pyproject.toml."},
+        "version": {"type": "string", "description": "The version the go.mod requires the module at, or empty for a pyproject.toml, which names none."},
+        "declared_in": {"type": "string", "description": "The sibling's manifest declaring the module, relative to the sibling's root."},
+        "nested": {
+          "type": "array",
+          "description": "Each directory inside the declaring manifest's directory that holds a manifest of its own kind, whose files are no part of the module.",
+          "items": {"type": "string"}
+        }
+      }
+    }
+  }
+}
