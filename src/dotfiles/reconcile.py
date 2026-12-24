@@ -966,6 +966,23 @@ def writes_generation(selection: engine.Selection) -> bool:
     return 'symlinks' in selection.resources and selection.reaches(Stage.SYMLINKS)
 
 
+UNIT_PROVIDERS = frozenset({'user-timer', 'user-service'})
+"""The providers that write a unit's or a launchd job's `PATH` and `ExecStart`."""
+
+
+def rewrites_every_tool_home_reader(selection: engine.Selection, entries: frozenset[str]) -> bool:
+    """Whether this walk writes again each file that names a tool home.
+
+    Those files are the units and launchd jobs, the Go env file, and the deployed shell
+    and desktop files. A link the move left stays until a walk writes all of them.
+    """
+    if entries or selection.through is not None:
+        return False
+    if not {'symlinks', 'toolchains', 'system'} <= set(selection.resources):
+        return False
+    return selection.providers is None or selection.providers >= UNIT_PROVIDERS
+
+
 def walked_apply(
     session: Session,
     selection: engine.Selection,
@@ -1014,6 +1031,9 @@ def walked_apply(
         render_result(unexamined, err_console)
 
     planned, performed = perform(session, selection, planned)
+    if rewrites_every_tool_home_reader(selection, entries) and not unsuccessful_items(performed):
+        for retired in tool_homes.retire_links():
+            hint(retired.said)
 
     # After the walk rather than inside it: the three jobs are consequences of a
     # deployment rather than measured drift, and nothing between the symlink stage

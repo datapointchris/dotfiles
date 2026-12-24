@@ -17,11 +17,12 @@ per variable. Three readers have to agree on it, and each reads it differently:
 its open files across it, and a bind mount keeps its inode. So the move never copies:
 a home on another filesystem is reported and left.
 
-**The move leaves a link at the old path until the box boots again.** A process started
-before the move still holds the old path: a shell that exported it, a unit whose
-`ExecStart` names it, a desk runner handing it to the units it starts. Each reaches the
-new place through the link. After a boot no process predates the move, so the next
-apply removes the link.
+**The move leaves a link at the old path until nothing can still read it.** A process
+started before the move holds the old path: a shell that exported it, a desk runner
+handing it to the units it starts. A file can name it too: a unit's `ExecStart`, or a
+launchd job's `PATH`. Each reaches the new place through the link. `retire_links`
+removes it once the box has booted since the move, and the caller says when every such
+file has been written again.
 
 **The move never deletes anything a person could lose.** Where the new place already
 exists, the old one is left and reported, unless it holds only what its tool writes
@@ -130,11 +131,13 @@ def move_into_place(home: Path | None = None) -> list[Moved]:
 
 
 def moved_home(row: ToolHome, home: Path) -> Moved | None:
-    """What became of one old home, or None for a link the move left that stays until the next boot."""
+    """What became of one old home, or None for a link the move left there."""
     assert row.left is not None
     old, new = home / row.left, row.destination(home)
     if old.is_symlink():
-        return retired_link(old, new, home)
+        if old.resolve() == new.resolve():
+            return None
+        return Moved(old, False, f'{tilde(old)} is a link that does not lead to {tilde(new)}, so it stays')
     if new.exists() or new.is_symlink():
         if not written_again(old, row.written_again):
             return Moved(old, False, f'{tilde(old)} and {tilde(new)} both exist, so {tilde(old)} stays: remove it once nothing reads it')
@@ -152,18 +155,23 @@ def moved_home(row: ToolHome, home: Path) -> Moved | None:
     return Moved(old, True, f'moved {tilde(old)} to {tilde(new)}, and linked it there until the next boot')
 
 
-def retired_link(old: Path, new: Path, home: Path) -> Moved | None:
-    """Remove the link the move left, once the box has booted since it was made.
+def retire_links(home: Path | None = None) -> list[Moved]:
+    """Remove each link the move left, where the box has booted since the link was made.
 
-    A link that leads anywhere else is somebody's own, so it stays.
+    Only the caller knows that every file naming an old home has been written again, so
+    it calls this after that walk.
     """
-    if old.resolve() != new.resolve():
-        return Moved(old, False, f'{tilde(old)} is a link that does not lead to {tilde(new)}, so it stays')
-    if os.lstat(old).st_mtime >= booted_at():
-        return None
-    old.unlink()
-    remove_empty_parents(old, home)
-    return Moved(old, True, f'removed the link at {tilde(old)}, because every process on this box started after the move')
+    root = home or Path.home()
+    booted = booted_at()
+    retired = []
+    for row in pending(root):
+        assert row.left is not None
+        old = root / row.left
+        if old.is_symlink() and old.resolve() == row.destination(root).resolve() and os.lstat(old).st_mtime < booted:
+            old.unlink()
+            remove_empty_parents(old, root)
+            retired.append(Moved(old, True, f'removed the link at {tilde(old)}, because every process here started after the move'))
+    return retired
 
 
 def booted_at() -> float:
