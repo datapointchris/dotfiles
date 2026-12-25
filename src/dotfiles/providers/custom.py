@@ -37,7 +37,9 @@ from __future__ import annotations
 
 import dataclasses as dc
 import enum
+import hashlib
 import itertools
+import os
 import re
 import shutil
 import tempfile
@@ -54,6 +56,7 @@ from dotfiles import paths
 from dotfiles import processes
 from dotfiles import routing
 from dotfiles import tool_homes
+from dotfiles import versions
 from dotfiles.coordinates import Target
 from dotfiles.output import err_console
 from dotfiles.output import warn
@@ -249,6 +252,10 @@ def rust_analyzer_sources(entry: catalog.CustomInstaller, target: Target) -> tup
     return (Source(RUST_STABLE_CHANNEL),)
 
 
+def git_from_source_sources(entry: catalog.CustomInstaller, target: Target) -> tuple[Source, ...]:
+    return (Source(git_tarball(entry)),)
+
+
 SOURCES: dict[str, Callable[[catalog.CustomInstaller, Target], tuple[Source, ...]]] = {
     'theme': script_and_clone,
     'font': script_and_clone,
@@ -261,6 +268,7 @@ SOURCES: dict[str, Callable[[catalog.CustomInstaller, Target], tuple[Source, ...
     'terraform-ls': terraform_ls_sources,
     'telegraf': telegraf_sources,
     'rust-analyzer': rust_analyzer_sources,
+    'git-from-source': git_from_source_sources,
 }
 
 
@@ -865,6 +873,96 @@ def git_repo(entry: catalog.CustomInstaller) -> str:
     return f'https://github.com/{entry.repo}.git'
 
 
+GIT_FLOOR = '2.54'
+"""The oldest git that runs a hook declared in git config. Debian 13 ships 2.47, and trixie-backports 2.53."""
+
+GIT_VERSION = '2.56.0'
+GIT_SHA256 = '26c56c296b38c0695b26fa95f475f1d01704d2d38e73465ca30b0b2f5dc789d3'
+"""The release built, and the SHA-256 that kernel.org's `sha256sums.asc` lists for its tarball."""
+
+GIT_MAKE_FLAGS = ('NO_RUST=YesPlease', 'NO_TCLTK=YesPlease', 'NO_GETTEXT=YesPlease')
+"""No Rust, no Tk tools and no translations, so the build needs a compiler and curl's, expat's and zlib's headers alone."""
+
+GIT_BUILD_SECONDS = 1800
+
+
+def git_tarball(entry: catalog.CustomInstaller) -> str:
+    return f'{entry.url}/git-{GIT_VERSION}.tar.xz'
+
+
+def git_prefix() -> Path:
+    """Where `make install` lays out git's tree. The build compiles this path into the binary, which finds its helpers there."""
+    return local_dir() / 'share' / 'git-from-source'
+
+
+def falls_short(entry: catalog.CustomInstaller) -> str:
+    """Why a tool already on PATH still needs its installer, or ''. A read.
+
+    Only git has a reason. A build in `~/.local/bin` other than the pinned release is behind, because
+    nothing else updates it. With no build there, a git on PATH at or above the floor stands, so the
+    git that Arch's or Homebrew's own updates keep is never shadowed.
+    """
+    if entry.name != 'git-from-source':
+        return ''
+    built = bin_dir() / entry.executable
+    if built.exists():
+        reported = evidence.reported_version(str(built))
+        return (
+            ''
+            if versions.exactly(reported or '', GIT_VERSION)
+            else f'{built} reports {reported or "no version"}, and the build is pinned to {GIT_VERSION}'
+        )
+    reported = evidence.reported_version(entry.executable)
+    if reported is None or versions.at_least(reported, GIT_FLOOR) is not False:
+        return ''
+    return f'git {reported} is on PATH, and a hook declared in git config runs only from git {GIT_FLOOR}'
+
+
+def git_from_source(request: Request) -> Result:
+    """kernel.org's tarball at the pinned release, checked against its SHA-256, built into its own prefix.
+
+    The binary is copied into `~/.local/bin`, ahead of the distribution's git on PATH. The copy still
+    finds its helpers, because the build compiles the prefix's absolute path into it.
+    """
+    entry = request.entry
+    tarball_url = git_tarball(entry)
+    built = bin_dir() / entry.executable
+    if kept := left_alone(request, built.exists(), tarball_url):
+        return kept
+    if stopped := cannot_reach(request, 'git', tarball_url):
+        return stopped
+
+    with tempfile.TemporaryDirectory(prefix='dotfiles-git-') as scratch:
+        staging = Path(scratch)
+        archive = staging / f'git-{GIT_VERSION}.tar.xz'
+        err_console.print(f'git {GIT_VERSION}: {tarball_url}', soft_wrap=True)
+        arrived = downloads.fetch(tarball_url, archive)
+        if not arrived:
+            return Result(False, f'could not download {tarball_url}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        if digest != GIT_SHA256:
+            return Result(False, f'{tarball_url} hashes to {digest}, not the pinned {GIT_SHA256}', kind=Kind.UNVERIFIED)
+        if not archives.unpack(archive, staging / 'unpacked'):
+            return Result(False, 'the git tarball did not unpack', kind=Kind.ARCHIVE_UNREADABLE)
+        source = staging / 'unpacked' / f'git-{GIT_VERSION}'
+        if not (source / 'Makefile').is_file():
+            return Result(False, f'the git tarball holds no git-{GIT_VERSION}/Makefile', kind=Kind.ARCHIVE_INCOMPLETE)
+
+        err_console.print(f'git {GIT_VERSION}: building into {git_prefix()}', soft_wrap=True)
+        make = ['make', '-C', str(source), f'-j{os.cpu_count() or 1}', f'prefix={git_prefix()}', *GIT_MAKE_FLAGS, 'all', 'install']
+        made = processes.run(make, output=Output.QUIET, timeout=GIT_BUILD_SECONDS)
+        if not made.ok:
+            tail = ' '.join(made.transcript.strip().splitlines()[-3:])
+            return Result(False, f'git {GIT_VERSION} did not build: make exited {made.returncode}: {tail}', kind=Kind.COMMAND_FAILED)
+    if unplaced := place(git_prefix() / 'bin' / 'git', entry.executable):
+        return unplaced
+
+    reported = evidence.reported_version(str(built))
+    if not versions.exactly(reported or '', GIT_VERSION):
+        return Result(False, f'{built} reports {reported or "no version"} after the build of {GIT_VERSION}', kind=Kind.VERIFY_FAILED)
+    return confirm_on_path(f'git {GIT_VERSION}', entry.executable)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # A component of rustup's toolchain
 # ─────────────────────────────────────────────────────────────────────────────
@@ -933,6 +1031,7 @@ INSTALLERS: dict[str, Installer] = {
     'telegraf': telegraf,
     'bats': bats,
     'rust-analyzer': rust_analyzer,
+    'git-from-source': git_from_source,
 }
 """Which function installs which entry.
 

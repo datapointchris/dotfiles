@@ -101,6 +101,22 @@ system_packages:
     pacman: openssl
     description: SSL development libraries
 
+  # Headers that the git-from-source build compiles against.
+  - name: libcurl4-openssl-dev
+    apt: libcurl4-openssl-dev
+    pacman: curl
+    description: libcurl development files, for git's HTTPS transport
+
+  - name: libexpat1-dev
+    apt: libexpat1-dev
+    pacman: expat
+    description: Expat XML parser development files, for git's HTTP push
+
+  - name: zlib1g-dev
+    apt: zlib1g-dev
+    pacman: zlib
+    description: zlib compression development files
+
   # Core Development Tools
   - name: git
     apt: git
@@ -1354,6 +1370,16 @@ custom_installers:
   - name: rust-analyzer
     installed_path: "{RUSTUP_HOME}/toolchains/stable-{target}/bin/rust-analyzer"
     description: Rust language server, added to rustup's stable toolchain
+
+  # A hook declared in git config runs only from git 2.54, and Debian 13 ships 2.47.
+  # This row builds git where the distribution's is older. Where the git on PATH
+  # meets that floor, the row stands matched and builds nothing.
+  # `providers/custom.py` pins the release and its SHA-256.
+  - name: git-from-source
+    command: git
+    url: https://cdn.kernel.org/pub/software/scm/git
+    excludes_os_family: darwin
+    description: git built from kernel.org's tarball into ~/.local, where the distribution's git predates config-declared hooks
 
   # Installed before font and theme, which source it for their `update` command
   # and daily update notice. Both bootstrap it themselves if it is missing, so
