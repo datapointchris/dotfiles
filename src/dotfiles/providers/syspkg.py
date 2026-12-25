@@ -1,7 +1,7 @@
 """Installing OS packages: one transaction per manager, and the refresh before it.
 
-The four managers differ in three ways and agree on everything else, so this is a
-table plus one function rather than four installers.
+The managers differ in three ways and agree on everything else, so each is one
+`Manager` record in `MANAGERS` plus one function, rather than an installer apiece.
 
 **Root is per manager, not per package.** pacman and apt write to the system and
 escalate; brew owns its own prefix and must *not* be run under sudo, which it
@@ -27,6 +27,7 @@ brew.
 from __future__ import annotations
 
 import contextlib
+import dataclasses as dc
 import functools
 import shutil
 import tempfile
@@ -43,175 +44,365 @@ from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import systemd
 
-REMOVE: dict[str, str] = {
-    'pacman': 'sudo pacman -R',
-    'aur': 'sudo pacman -R',
-    'apt': 'sudo apt-get remove',
-    'brew': 'brew uninstall',
-    'cask': 'brew uninstall --cask',
-    'flatpak': 'flatpak uninstall',
+
+@dc.dataclass(frozen=True, slots=True)
+class Manager:
+    """Every command and trait this repo drives one package manager by.
+
+    An empty field means the manager has no such command, and the readers below
+    skip it rather than guess one. The constructor refuses a record missing a field
+    that another field makes it owe, so a new manager learns what it owes when its
+    record is written rather than inside a repair.
+    """
+
+    install: tuple[str, ...] = ()
+    """How the manager is told to install, before the names are appended.
+
+    `--needed` and `-y` and `--quiet` are all the same instruction in three dialects:
+    do not ask, and do not reinstall what is already there. `apt-get` rather than
+    `apt`, which prints "this is not a stable CLI" to stderr on every scripted call.
+
+    `--adopt` is the cask equivalent of the same idea, one step further out. A cask
+    whose app is already in /Applications — installed by hand before this repo
+    managed it, or restored by Migration Assistant — fails with "It seems there is
+    already an App at ...", every run, forever: the evidence check reads `brew list
+    --cask`, which never learns about a bundle brew did not put there. `--adopt`
+    takes ownership of an artifact *identical* to the one being installed and still
+    refuses anything else, so it converges the machine without being able to
+    overwrite a version nobody asked to replace.
+
+    Empty for winget, which `providers.winget` drives itself.
+    """
+
+    remove_advice: str = ''
+    """How a person is told to remove a package. A string to read and paste, not argv.
+
+    Removal is inferred nowhere: a declaration names what a machine should have, and an
+    uninstall worked out from what it does not name takes a package off the machine on
+    the strength of a typo. The removals this repo performs are the ones a `supersedes`
+    row names, reviewed in the commit that wrote it. `uninstall` performs a system
+    manager's, and `superseded.UNINSTALL` a user-space installer's. Everything else
+    measures the need and stops, with the sentence it stops with built from here.
+
+    `aur` removes as `pacman`, because an AUR package is a pacman package once it is
+    installed. `mas` has none — the App Store ships no uninstall verb, so there is no
+    command to offer and a wrong one would be worse than none. Nothing looks one up
+    for it either, because `evidence.blocker` reads `REMOVE` and an App Store app is
+    measured by `by_app_store` instead.
+
+    winget has advice and no `uninstall`, because nothing here removes a winget
+    package. It takes no `sudo` and needs none: it asks Windows for elevation itself
+    when the package requires it.
+    """
+
+    uninstall: tuple[str, ...] = ()
+    """How the manager is told to remove one named package unattended.
+
+    Deliberately not derived from `remove_advice` and not the source of it, because the
+    two are written for different readers. A person pasting `sudo pacman -R nginx`
+    is asked before anything happens, which is right at a prompt and a deadlock in a run
+    nobody is watching, so deriving either from the other would put `--noconfirm` in
+    front of a person or a prompt in front of a timer.
+
+    **`dpkg --remove` rather than `apt-get remove -y`, and that is the second difference.**
+    `pacman -R` refuses while another installed package needs the one being removed, so an
+    authorization to remove one name cannot take a set. apt resolves reverse dependencies
+    instead, and `-y` answers the confirmation that would have shown the list — so the same
+    `--force` authorizing one removal on Arch authorizes an unbounded one on Debian. `dpkg
+    --remove` is apt's fail-safe spelling of the same act: same database, same package
+    state, and it refuses exactly where pacman does. What it does not do is resolve
+    dependencies, which is the whole point here — this is only ever handed one name that a
+    `supersedes` row already wrote down.
+
+    **brew takes `--force`.** Without it a pinned formula prints an error and exits 0, so
+    the removal reads as done with the formula still installed. brew's autoremove is left
+    on. It removes only formulae installed as dependencies that nothing needs any more,
+    and nothing else would ever clean those up.
+    """
+
+    refresh: tuple[str, ...] = ()
+    """What has to happen once before the first install. brew, yay, mas and flatpak
+    refresh themselves as part of installing, so naming one here would be a second
+    download of the same index."""
+
+    owner_query: tuple[str, ...] = ()
+    """How to ask which package a file on disk came from.
+
+    Only the two managers that own paths outside a prefix of their own, because this
+    answers one question: whether a second copy of a declared binary is something the
+    machine asked for. brew needs no query, because `cellar_formula` reads its answer
+    off the link. A cask, an App Store app and a flatpak put nothing on PATH to
+    attribute. winget lists what it installed and never what a file belongs to.
+    """
+
+    unchosen_query: tuple[str, ...] = ()
+    """How to ask which packages are here to satisfy something else.
+
+    The distinction every manager here keeps, and the one that separates a second
+    copy somebody installed from a second copy that arrived underneath one they did.
+    Measured in the Arch container: `/usr/lib/go/bin/go` sits beside the tarball's Go
+    because yay needs a compiler to build AUR packages, and on the personal
+    workstation `ripgrep` and `fzf` are there for the same kind of reason. On macOS,
+    poppler pulls in `nss`, whose binaries carry generic names a declared tool can
+    share without being the same program.
+
+    brew's `--installed-as-dependency` is disabled, so its dependency set is asked
+    for as the complement of `--installed-on-request`.
+    """
+
+    requested_query: tuple[str, ...] = ()
+    """How to ask which packages somebody chose, for the managers whose answer is
+    comparable to a declaration.
+
+    **brew alone, and the other two are not an oversight.** `pacman -Qqe` and
+    `apt-mark showmanual` are the same query, and their answer is a different kind of
+    thing: pacman and apt own the base system, so what they call explicitly installed
+    includes packages no manifest here would ever name. Measured on an Arch
+    workstation —`pacman -Qqe` returns 123 names and 40 of them appear nowhere in
+    `packages.yml`, `base`, `linux` and `linux-firmware` among them. Those 40 rows
+    would advise `pacman -R` on the kernel. brew owns nothing it was not asked for, so
+    every name it returns is one somebody typed. Same reasoning as
+    `packages.undeclared_own_tools` scoping itself to owners the plan names.
+
+    **`--installed-on-request` rather than a bare `brew leaves`.** A dependency
+    outliving whatever wanted it is a leaf nobody chose, and reporting it undeclared
+    asks someone to tidy up after brew rather than after themselves.
+
+    The one-manager membership of `REQUESTED` is pinned by a test rather than left to
+    this sentence, because a name claiming a category invites an addition that the
+    paragraph above would have refused.
+    """
+
+    outdated: tuple[str, ...] = ()
+    """How the manager is asked what it has installed and behind.
+
+    **A manager comparing against a local index answers from whenever that index was
+    last synced.** `pacman -Qu` reports what was behind at the last `-Sy` and nothing
+    since. `checkupdates` cures it by refreshing a private copy under `fakeroot`;
+    refreshing the real one is not an option, because `pacman -Sy` without the `-u` is
+    the partial-upgrade state Arch does not support. apt has the same defect and no
+    equivalent, which is what `apt_outdated` does by hand.
+
+    `--nocolor` because `Color` in `pacman.conf` puts escape codes in front of the
+    first field, which `names` reads.
+
+    `yay -Qu --aur` rather than a bare `-Qu`: only yay knows an AUR package's upstream
+    version, and `--aur` stops the two Arch rows counting the same repo package twice.
+
+    **The cask read is deliberately not greedy.** A cask declaring `auto_updates`
+    carries its own updater, and brew reads the Caskroom metadata rather than the
+    bundle — so a greedy ask reports an app that already updated itself as behind, and
+    the row never converges however often `apply` runs.
+    """
+
+    upgrade: tuple[str, ...] = ()
+    """How the manager upgrades everything it installed.
+
+    Whole-machine rather than per package, which is not a shortcut: Arch does not
+    support partial upgrades at all, and for the rest a declared package's
+    dependencies are as much this repo's business as the package. `pacman -S <name>`
+    would upgrade one package and leave the machine in a combination nobody tests.
+
+    The pacman and yay commands repeat pacman's `refresh`, because on Arch the sync
+    *is* the upgrade. Spelled twice deliberately: a later change to one must not
+    silently move the other.
+
+    **Brew is the cask's installer and never its updater**, which is what leaving
+    `--greedy` off buys. An upgrade unpacks a fresh bundle, macOS can read it as a
+    different app and drop the TCC grants the old one held — and for an app holding
+    Accessibility that freezes mouse and keyboard until it is re-granted by hand.
+    `--adopt` in the cask's `install` is the other half.
+    """
+
+    stop_service: tuple[str, ...] = ()
+    """How the manager's own supervisor is told to stop a package, before the name.
+
+    `brew services` supervises formulae and casks alike. systemd supervises a package
+    from a manager that removes as root, and `stop_service` disables the unit named in
+    the release's declaration, so those managers carry nothing here.
+    """
+
+    inventory: tuple[str, ...] = ()
+    """The unprivileged read behind each privileged write: what the machine has.
+
+    Every one answers without sudo, which is what lets `observe` never escalate — and
+    what lets the container harnesses run without a passwordless-sudo carve-out.
+    """
+
+    inventory_of: str = ''
+    """The manager whose `inventory` lists this one's packages, where that is another's.
+
+    `aur` reads pacman's, because an AUR package is a pacman package once it is
+    installed. winget has neither field, which is a real state rather than a gap: winget
+    lists what winget installed, and the row it would answer for is a `.exe` copied out
+    of a version-stamped package directory onto PATH. So PATH is the evidence, and
+    `registry.WingetProvider.measure` is what reads it.
+    """
+
+    escalates: bool = False
+    """Whether this package runs the manager's installs and upgrades through sudo.
+
+    brew and its casks never do, and refuse to run as root; yay does not because it
+    escalates itself for the parts that need it, and running the whole build as root is
+    how an AUR package ends up with root-owned files in the build cache. mas installs
+    into the user's App Store session and flatpak into a per-user installation, so
+    neither has anything to escalate for.
+    """
+
+    removes_as_root: bool = False
+    """Whether `uninstall` escalates, which is not the same answer as `escalates`.
+
+    `aur` is the difference. yay escalates itself for the parts of a *build* that need
+    it, which is why it does not escalate; removing what it built is `pacman -R` and
+    that escalates like any other pacman write.
+    """
+
+    empty_is_nonzero: bool = False
+    """Whether the currency query reports "nothing to upgrade" as a failure.
+
+    `checkupdates` exits 2 and `yay -Qu` exits 1 having printed nothing when every
+    package is current — the empty-result convention `grep` uses. Read as "could not
+    answer", a fully-current Arch box is unmeasurable.
+
+    **Only with no output.** A genuine failure prints to stderr, which `Output.QUIET`
+    keeps in the same transcript, so a non-zero exit that said something is still a
+    non-answer — which is how `checkupdates` dies for every real fault it has.
+    """
+
+    networked: bool = False
+    """Whether the currency read reaches the network, and so is one `--cached` declines.
+
+    None has a local answer worth giving: Flathub's versions live on Flathub, the App
+    Store has no offline catalog, and `yay -Qu --aur` asks the AUR's RPC per package.
+
+    **`pacman` and `apt` look wrong here and are not.** Each names a read that
+    refreshes a private index copy first, replacing a local answer that was worse than
+    none — a stale index reports a machine current, which reads as measured.
+
+    **brew and its casks are left out because nobody has measured them on a Mac**, not
+    because they are exempt. `brew outdated` reads a tap clone that goes stale the same
+    way.
+
+    This names round trips and does not ration them: all five are asked on a plain
+    `plan` or `check`, and this is what a run declining the network skips.
+    """
+
+    def __post_init__(self) -> None:
+        if self.install and not (self.outdated and self.upgrade and (self.inventory or self.inventory_of)):
+            raise ValueError(
+                f'{self.install[0]} installs, so it needs outdated, upgrade and an inventory: without them its '
+                f'packages are never measured, and a repair that upgrades them raises'
+            )
+        if self.uninstall and not self.remove_advice:
+            raise ValueError(f'{self.uninstall[0]} removes unattended, so it needs remove_advice, the sentence shown to a person first')
+        if self.removes_as_root and not self.uninstall:
+            raise ValueError('removes_as_root says how uninstall runs, and this manager has no uninstall')
+
+
+MANAGERS: dict[str, Manager] = {
+    'pacman': Manager(
+        install=('pacman', '-S', '--needed', '--noconfirm'),
+        remove_advice='sudo pacman -R',
+        uninstall=('pacman', '-R', '--noconfirm'),
+        refresh=('pacman', '-Syu', '--noconfirm'),
+        owner_query=('pacman', '-Qoq'),
+        unchosen_query=('pacman', '-Qdq'),
+        outdated=('checkupdates', '--nocolor'),
+        upgrade=('pacman', '-Syu', '--noconfirm'),
+        inventory=('pacman', '-Qq'),
+        escalates=True,
+        removes_as_root=True,
+        empty_is_nonzero=True,
+        networked=True,
+    ),
+    'apt': Manager(
+        install=('apt-get', 'install', '-y'),
+        remove_advice='sudo apt-get remove',
+        uninstall=('dpkg', '--remove'),
+        refresh=('apt-get', 'update'),
+        owner_query=('dpkg-query', '-S'),
+        unchosen_query=('apt-mark', 'showauto'),
+        outdated=('apt-get', '-s', 'upgrade'),
+        upgrade=('apt-get', 'upgrade', '-y'),
+        inventory=('dpkg-query', '-W', '-f=${Package}\n'),
+        escalates=True,
+        removes_as_root=True,
+        networked=True,
+    ),
+    'brew': Manager(
+        install=('brew', 'install', '--quiet'),
+        remove_advice='brew uninstall',
+        uninstall=('brew', 'uninstall', '--force'),
+        unchosen_query=('brew', 'list', '--formula', '--no-installed-on-request'),
+        requested_query=('brew', 'leaves', '--installed-on-request'),
+        outdated=('brew', 'outdated', '--formula', '--quiet'),
+        upgrade=('brew', 'upgrade'),
+        stop_service=('brew', 'services', 'stop'),
+        inventory=('brew', 'list', '--formula', '-1'),
+    ),
+    'aur': Manager(
+        install=('yay', '-S', '--needed', '--noconfirm'),
+        remove_advice='sudo pacman -R',
+        uninstall=('pacman', '-R', '--noconfirm'),
+        outdated=('yay', '-Qu', '--aur'),
+        upgrade=('yay', '-Syu', '--noconfirm'),
+        inventory_of='pacman',
+        removes_as_root=True,
+        empty_is_nonzero=True,
+        networked=True,
+    ),
+    'cask': Manager(
+        install=('brew', 'install', '--quiet', '--cask', '--adopt'),
+        remove_advice='brew uninstall --cask',
+        uninstall=('brew', 'uninstall', '--cask'),
+        outdated=('brew', 'outdated', '--cask', '--quiet'),
+        upgrade=('brew', 'upgrade', '--cask'),
+        stop_service=('brew', 'services', 'stop'),
+        inventory=('brew', 'list', '--cask', '-1'),
+    ),
+    'mas': Manager(
+        install=('mas', 'install'),
+        outdated=('mas', 'outdated'),
+        upgrade=('mas', 'upgrade'),
+        inventory=('mas', 'list'),
+        networked=True,
+    ),
+    'flatpak': Manager(
+        install=('flatpak', 'install', '-y', 'flathub'),
+        remove_advice='flatpak uninstall',
+        uninstall=('flatpak', 'uninstall', '-y'),
+        outdated=('flatpak', 'remote-ls', '--updates', '--columns=application'),
+        upgrade=('flatpak', 'update', '-y'),
+        inventory=('flatpak', 'list', '--app', '--columns=application'),
+        networked=True,
+    ),
+    'winget': Manager(remove_advice='winget uninstall'),
 }
-"""How a person is told to remove a package. Strings to read and paste, not argv.
+"""Every installer named by a declaration or a coordinate, keyed by that name.
 
-Removal is inferred nowhere: a declaration names what a machine should have, and an
-uninstall worked out from what it does not name takes a package off the machine on
-the strength of a typo. The removals this repo performs are the ones a `supersedes`
-row names, reviewed in the commit that wrote it. `UNINSTALL` below performs a system
-manager's, and `superseded.UNINSTALL` a user-space installer's. Everything else
-measures the need and stops, with the sentence it stops with built from here.
-
-`aur` removes as `pacman`, because an AUR package is a pacman package once it is
-installed. `mas` has no entry at all — the App Store ships no uninstall verb, so
-there is no command to offer and a wrong one would be worse than none. Nothing
-looks one up for it either: `evidence.blocker` indexes this directly, over the
-installers `evidence.declared_names` and `evidence.superseded` return, and an App
-Store app is measured by `by_app_store` instead. An installer added to either and
-not to this mapping raises here rather than offering a blank command.
+The system managers come first, in `PREFERENCE` order, so a reader walking this in
+order meets them as the declaration prefers them.
 """
 
-UNINSTALL: dict[str, tuple[str, ...]] = {
-    'pacman': ('pacman', '-R', '--noconfirm'),
-    'aur': ('pacman', '-R', '--noconfirm'),
-    'apt': ('dpkg', '--remove'),
-    'brew': ('brew', 'uninstall', '--force'),
-    'cask': ('brew', 'uninstall', '--cask'),
-    'flatpak': ('flatpak', 'uninstall', '-y'),
-}
-"""How each manager is told to remove one named package unattended.
+# Each name below is one field of every record that has it, for callers that index a manager by name.
+INSTALL: dict[str, tuple[str, ...]] = {name: m.install for name, m in MANAGERS.items() if m.install}
+REMOVE: dict[str, str] = {name: m.remove_advice for name, m in MANAGERS.items() if m.uninstall}
+UNINSTALL: dict[str, tuple[str, ...]] = {name: m.uninstall for name, m in MANAGERS.items() if m.uninstall}
+REQUESTED: dict[str, tuple[str, ...]] = {name: m.requested_query for name, m in MANAGERS.items() if m.requested_query}
+OUTDATED: dict[str, tuple[str, ...]] = {name: m.outdated for name, m in MANAGERS.items() if m.outdated}
+ESCALATES: frozenset[str] = frozenset(name for name, m in MANAGERS.items() if m.escalates)
+REMOVES_AS_ROOT: frozenset[str] = frozenset(name for name, m in MANAGERS.items() if m.removes_as_root)
+NETWORKED: frozenset[str] = frozenset(name for name, m in MANAGERS.items() if m.networked)
 
-Deliberately not derived from `REMOVE` and not the source of it, because the two are
-written for different readers. A person pasting `sudo pacman -R syncthing` is asked
-before anything happens, which is right at a prompt and a deadlock in a run nobody is
-watching, so deriving either from the other would put `--noconfirm` in front of a
-person or a prompt in front of a timer.
+PREFERENCE: tuple[str, ...] = catalog.SystemPackage.MANAGERS
+"""Which manager wins where an entry declares a package under several.
 
-**`dpkg --remove` rather than `apt-get remove -y`, and that is the second difference.**
-`pacman -R` refuses while another installed package needs the one being removed, so an
-authorization to remove one name cannot take a set. apt resolves reverse dependencies
-instead, and `-y` answers the confirmation that would have shown the list — so the same
-`--force` authorizing one removal on Arch authorizes an unbounded one on Debian. `dpkg
---remove` is apt's fail-safe spelling of the same act: same database, same package
-state, and it refuses exactly where pacman does. What it does not do is resolve
-dependencies, which is the whole point here — this is only ever handed one name that a
-`supersedes` row already wrote down.
+The declaration's own column order, which puts the AUR last for the reason
+`SystemPackage.MANAGERS` gives. The order is otherwise irrelevant, since no
+machine has two of the first three.
 
-**brew takes `--force`.** Without it a pinned formula prints an error and exits 0, so
-the removal reads as done with the formula still installed. brew's autoremove is left
-on. It removes only formulae installed as dependencies that nothing needs any more,
-and nothing else would ever clean those up.
-
-Keyed identically to `REMOVE`, and a manager missing from one is missing from both:
-`uninstall` reads this and `evidence.blocker` reads that, so a manager present in only
-one would offer a sentence nothing can run, or run something nobody was shown.
-"""
-
-REMOVES_AS_ROOT: frozenset[str] = frozenset({'pacman', 'aur', 'apt'})
-"""Which removals escalate, which is not the same set as `ESCALATES`.
-
-`aur` is the difference. yay escalates itself for the parts of a *build* that need
-it, which is why it is absent from `ESCALATES`; removing what it built is `pacman -R`
-and that escalates like any other pacman write.
-"""
-
-INSTALL: dict[str, tuple[str, ...]] = {
-    'pacman': ('pacman', '-S', '--needed', '--noconfirm'),
-    'aur': ('yay', '-S', '--needed', '--noconfirm'),
-    'apt': ('apt-get', 'install', '-y'),
-    'brew': ('brew', 'install', '--quiet'),
-    'cask': ('brew', 'install', '--quiet', '--cask', '--adopt'),
-    'mas': ('mas', 'install'),
-    'flatpak': ('flatpak', 'install', '-y', 'flathub'),
-}
-"""How each manager is told to install, before the names are appended.
-
-`--needed` and `-y` and `--quiet` are all the same instruction in three dialects:
-do not ask, and do not reinstall what is already there. `apt-get` rather than
-`apt`, which prints "this is not a stable CLI" to stderr on every scripted call.
-
-`--adopt` is the cask equivalent of the same idea, one step further out. A cask
-whose app is already in /Applications — installed by hand before this repo
-managed it, or restored by Migration Assistant — fails with "It seems there is
-already an App at ...", every run, forever: the evidence check reads `brew list
---cask`, which never learns about a bundle brew did not put there. `--adopt`
-takes ownership of an artifact *identical* to the one being installed and still
-refuses anything else, so it converges the machine without being able to
-overwrite a version nobody asked to replace.
-"""
-
-REFRESH: dict[str, tuple[str, ...]] = {
-    'pacman': ('pacman', '-Syu', '--noconfirm'),
-    'apt': ('apt-get', 'update'),
-}
-"""What has to happen once before the first install. brew, yay, mas and flatpak
-refresh themselves as part of installing, so naming them here would be a second
-download of the same index."""
-
-ESCALATES: frozenset[str] = frozenset({'pacman', 'apt'})
-"""Which managers this package runs through sudo.
-
-brew and its casks are absent deliberately and refuse to run as root; yay is
-absent because it escalates itself for the parts that need it, and running the
-whole build as root is how an AUR package ends up with root-owned files in the
-build cache. mas installs into the user's App Store session and flatpak into a
-per-user installation, so neither has anything to escalate for.
-"""
-
-OWNER: dict[str, tuple[str, ...]] = {
-    'pacman': ('pacman', '-Qoq'),
-    'apt': ('dpkg-query', '-S'),
-}
-"""How to ask which package a file on disk came from.
-
-Only the two managers that own paths outside a prefix of their own, because this
-answers one question: whether a second copy of a declared binary is something the
-machine asked for. brew needs no query, because `cellar_formula` reads its answer
-off the link. A cask, an App Store app and a flatpak put nothing on PATH to
-attribute.
-"""
-
-
-UNCHOSEN: dict[str, tuple[str, ...]] = {
-    'pacman': ('pacman', '-Qdq'),
-    'apt': ('apt-mark', 'showauto'),
-    'brew': ('brew', 'list', '--formula', '--no-installed-on-request'),
-}
-"""How to ask which packages are here to satisfy something else.
-
-The distinction every manager here keeps, and the one that separates a second
-copy somebody installed from a second copy that arrived underneath one they did.
-Measured in the Arch container: `/usr/lib/go/bin/go` sits beside the tarball's Go
-because yay needs a compiler to build AUR packages, and on the personal
-workstation `ripgrep` and `fzf` are there for the same kind of reason. On macOS,
-poppler pulls in `nss`, whose binaries carry generic names a declared tool can
-share without being the same program.
-
-brew's `--installed-as-dependency` is disabled, so its dependency set is asked
-for as the complement of `--installed-on-request`.
-"""
-
-REQUESTED: dict[str, tuple[str, ...]] = {
-    'brew': ('brew', 'leaves', '--installed-on-request'),
-}
-"""How to ask which packages somebody chose, for the managers whose answer is
-comparable to a declaration.
-
-**brew alone, and the other two are not an oversight.** `pacman -Qqe` and
-`apt-mark showmanual` are the same query, and their answer is a different kind of
-thing: pacman and apt own the base system, so what they call explicitly installed
-includes packages no manifest here would ever name. Measured on the fleet's Arch
-workstation — `pacman -Qqe` returns 123 names and 40 of them appear nowhere in
-`packages.yml`, `base`, `linux` and `linux-firmware` among them. Those 40 rows
-would advise `pacman -R` on the kernel. brew owns nothing it was not asked for, so
-every name it returns is one somebody typed. Same reasoning as
-`packages.undeclared_own_tools` scoping itself to owners the plan names.
-
-**`--installed-on-request` rather than a bare `brew leaves`.** A dependency
-outliving whatever wanted it is a leaf nobody chose, and reporting it undeclared
-asks someone to tidy up after brew rather than after themselves.
-
-The one-manager membership is pinned by a test rather than left to this sentence,
-because a name claiming a category invites an addition that the paragraph above
-would have refused.
+Casks, App Store apps and flatpak apps are absent because their sections declare
+one name and no alternative — there is nothing to prefer between.
 """
 
 
@@ -234,10 +425,10 @@ def probe(path: str) -> bool:
 def unchosen() -> frozenset[str]:
     """Every package installed as a dependency rather than asked for by name."""
     found: set[str] = set()
-    for manager, command in UNCHOSEN.items():
-        if not answers(INSTALL[manager][0]):
+    for record in MANAGERS.values():
+        if not record.unchosen_query or not answers(record.install[0]):
             continue
-        listed = processes.run(list(command), output=Output.QUIET, timeout=PROBE_SECONDS)
+        listed = processes.run(list(record.unchosen_query), output=Output.QUIET, timeout=PROBE_SECONDS)
         if listed.ok:
             found.update(line.strip() for line in listed.stdout.splitlines() if line.strip())
     return frozenset(found)
@@ -252,8 +443,8 @@ def requested(manager: str) -> frozenset[str] | None:
     second is the state of every machine without brew.
 
     **That is the one place this and `unchosen` deliberately part**, and they are
-    otherwise complements — `pacman -Qqe` is the exact inverse of the `pacman -Qdq`
-    in `UNCHOSEN`. `unchosen` unions every manager and skips one that fails, because
+    otherwise complements — `pacman -Qqe` is the exact inverse of pacman's
+    `unchosen_query`. `unchosen` unions every manager and skips one that fails, because
     its caller is asking whether *some* manager explains a second copy on PATH and a
     silent manager subtracts nothing from that. This answers per manager and reports
     a failed read as unknown, because its caller subtracts the declaration from this
@@ -293,17 +484,23 @@ def owner_of(path: str) -> str:
     """
     if formula := cellar_formula(path):
         return formula
-    for manager, command in OWNER.items():
-        if not answers(command[0]):
+    for record in MANAGERS.values():
+        if not record.owner_query or not answers(record.owner_query[0]):
             continue
-        found = processes.run([*command, path], output=Output.QUIET, timeout=PROBE_SECONDS)
-        if not found.ok or not found.stdout.strip():
-            continue
-        # `pacman -Qoq` prints the bare name; `dpkg-query -S` prints
-        # `<package>: <path>`, and a diverted file lists several comma-separated.
-        answer = found.stdout.splitlines()[0].strip()
-        return answer.split(':')[0].split(',')[0].strip() if manager == 'apt' else answer
+        found = processes.run([*record.owner_query, path], output=Output.QUIET, timeout=PROBE_SECONDS)
+        if found.ok and found.stdout.strip():
+            return package_named(found.stdout.splitlines()[0])
     return ''
+
+
+def package_named(line: str) -> str:
+    """The package in the first line of an `owner_query` answer.
+
+    `pacman -Qoq` prints the bare name, which passes through unchanged. `dpkg-query -S`
+    prints `<package>: <path>`, with `:<arch>` after a multiarch package, and a diverted
+    file lists several packages comma-separated.
+    """
+    return line.split(':')[0].split(',')[0].strip()
 
 
 def cellar_formula(path: str) -> str:
@@ -324,18 +521,6 @@ def cellar_formula(path: str) -> str:
     return after[0] if after else ''
 
 
-PREFERENCE: tuple[str, ...] = catalog.SystemPackage.MANAGERS
-"""Which manager wins where an entry declares a package under several.
-
-The declaration's own column order, which puts the AUR last for the reason
-`SystemPackage.MANAGERS` gives. The order is otherwise irrelevant, since no
-machine has two of the first three.
-
-Casks, App Store apps and flatpak apps are absent because their sections declare
-one name and no alternative — there is nothing to prefer between.
-"""
-
-
 def install(manager: str, names: Sequence[str], privilege: Escalates) -> Result:
     """One transaction. The caller has already refreshed and grouped.
 
@@ -346,11 +531,12 @@ def install(manager: str, names: Sequence[str], privilege: Escalates) -> Result:
     flatpak do not. `Output.STREAM` records the reason in its own docstring, and
     it keeps the transcript, so the failure detail below is unaffected.
     """
-    command = [*INSTALL[manager], *names]
+    record = MANAGERS[manager]
+    command = [*record.install, *names]
     try:
         completed = (
             privilege.run(command, reason=f'install {len(names)} package(s) with {manager}', output=Output.STREAM)
-            if manager in ESCALATES
+            if record.escalates
             else processes.run(command)
         )
     except PrivilegeUnavailable:
@@ -369,15 +555,19 @@ def stop_service(manager: str, package: str, unit: str) -> None:
     about to be pointed at.
 
     **Best effort by design**: a package with no service, one already stopped, and a
-    `brew` that never registered one all report failure and are all ordinary.
+    `brew` that never registered one all report failure and are all ordinary. So is a
+    removal from an installer with no record here, such as `cargo`.
 
     `unit` comes from the release's declaration rather than the package, because
     upstream and the distro publish the same unit filename.
     """
-    if manager in REMOVES_AS_ROOT and unit and systemd.available():
+    record = MANAGERS.get(manager)
+    if record is None:
+        return
+    if record.removes_as_root and unit and systemd.available():
         systemd.disable(unit)
-    elif manager in {'brew', 'cask'} and shutil.which('brew'):
-        processes.run(['brew', 'services', 'stop', package], output=Output.QUIET)
+    elif record.stop_service and shutil.which(record.stop_service[0]):
+        processes.run([*record.stop_service, package], output=Output.QUIET)
 
 
 def uninstall(manager: str, names: Sequence[str], privilege: Escalates) -> Result:
@@ -387,16 +577,17 @@ def uninstall(manager: str, names: Sequence[str], privilege: Escalates) -> Resul
     package. `--force` authorizes removing it before the entry installs, and the
     entry being installed already authorizes removing a copy left beside it. So
     this is handed a list somebody wrote down and confirmed, and never infers one,
-    which `REMOVE` refuses to do.
+    which `Manager.remove_advice` refuses to do.
 
     Streamed on both branches for `install`'s reason: a removal that resolves reverse
     dependencies can take a while, and a silent transaction reads as a hung run.
     """
-    command = [*UNINSTALL[manager], *names]
+    record = MANAGERS[manager]
+    command = [*record.uninstall, *names]
     try:
         completed = (
             privilege.run(command, reason=f'remove {", ".join(names)} with {manager}', output=Output.STREAM)
-            if manager in REMOVES_AS_ROOT
+            if record.removes_as_root
             else processes.run(command)
         )
     except PrivilegeUnavailable:
@@ -419,8 +610,8 @@ def refresh(manager: str, privilege: Escalates) -> Result:
     stopped inside mkinitcpio's hook leaves the boot entry naming an initramfs that
     was never written.
     """
-    command = REFRESH.get(manager)
-    if command is None:
+    command = MANAGERS[manager].refresh
+    if not command:
         return Result(True, '', kind=Kind.UNCHANGED)
     try:
         completed = privilege.run(list(command), reason=f'refresh the {manager} package database', output=Output.STREAM)
@@ -434,100 +625,12 @@ def refresh(manager: str, privilege: Escalates) -> Result:
 
 
 def available(manager: str) -> bool:
-    return processes.run([INSTALL[manager][0], '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok
+    return processes.run([MANAGERS[manager].install[0], '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Currency: what is installed and behind
 # ─────────────────────────────────────────────────────────────────────────────
-
-OUTDATED: dict[str, tuple[str, ...]] = {
-    'pacman': ('checkupdates', '--nocolor'),
-    'aur': ('yay', '-Qu', '--aur'),
-    'apt': ('apt-get', '-s', 'upgrade'),
-    'brew': ('brew', 'outdated', '--formula', '--quiet'),
-    'cask': ('brew', 'outdated', '--cask', '--quiet'),
-    'flatpak': ('flatpak', 'remote-ls', '--updates', '--columns=application'),
-    'mas': ('mas', 'outdated'),
-}
-"""How each manager is asked what it has installed and behind.
-
-**A manager comparing against a local index answers from whenever that index was
-last synced.** `pacman -Qu` reports what was behind at the last `-Sy` and nothing
-since. `checkupdates` cures it by refreshing a private copy under `fakeroot`;
-refreshing the real one is not an option, because `pacman -Sy` without the `-u` is
-the partial-upgrade state Arch does not support. apt has the same defect and no
-equivalent, which is what `apt_outdated` does by hand.
-
-`--nocolor` because `Color` in `pacman.conf` puts escape codes in front of the
-first field, which `names` reads.
-
-`yay -Qu --aur` rather than a bare `-Qu`: only yay knows an AUR package's upstream
-version, and `--aur` stops the two Arch rows counting the same repo package twice.
-
-**The cask read is deliberately not greedy.** A cask declaring `auto_updates`
-carries its own updater, and brew reads the Caskroom metadata rather than the
-bundle — so a greedy ask reports an app that already updated itself as behind, and
-the row never converges however often `apply` runs.
-"""
-
-EMPTY_IS_NONZERO: frozenset[str] = frozenset({'pacman', 'aur'})
-"""Which currency queries report "nothing to upgrade" as a failure.
-
-`checkupdates` exits 2 and `yay -Qu` exits 1 having printed nothing when every
-package is current — the empty-result convention `grep` uses. Read as "could not
-answer", a fully-current Arch box is unmeasurable.
-
-**Only with no output.** A genuine failure prints to stderr, which `Output.QUIET`
-keeps in the same transcript, so a non-zero exit that said something is still a
-non-answer — which is how `checkupdates` dies for every real fault it has.
-"""
-
-NETWORKED: frozenset[str] = frozenset({'flatpak', 'mas', 'aur', 'pacman', 'apt'})
-"""Which currency reads reach the network, and so are the ones `--cached` declines.
-
-None has a local answer worth giving: Flathub's versions live on Flathub, the App
-Store has no offline catalog, and `yay -Qu --aur` asks the AUR's RPC per package.
-
-**`pacman` and `apt` look wrong here and are not.** Each names a read that
-refreshes a private index copy first, replacing a local answer that was worse than
-none — a stale index reports a machine current, which reads as measured.
-
-**brew and its casks are left out because nobody has measured them on a Mac**, not
-because they are exempt. `brew outdated` reads a tap clone that goes stale the same
-way.
-
-This names round trips and does not ration them: all five are asked on a plain
-`plan` or `check`, and this is what a run declining the network skips.
-"""
-
-UPGRADE: dict[str, tuple[str, ...]] = {
-    'pacman': ('pacman', '-Syu', '--noconfirm'),
-    'aur': ('yay', '-Syu', '--noconfirm'),
-    'apt': ('apt-get', 'upgrade', '-y'),
-    'brew': ('brew', 'upgrade'),
-    'cask': ('brew', 'upgrade', '--cask'),
-    'flatpak': ('flatpak', 'update', '-y'),
-    'mas': ('mas', 'upgrade'),
-}
-"""How each manager upgrades everything it installed.
-
-Whole-machine rather than per package, which is not a shortcut: Arch does not
-support partial upgrades at all, and for the rest a declared package's
-dependencies are as much this repo's business as the package. `pacman -S <name>`
-would upgrade one package and leave the machine in a combination nobody tests.
-
-The pacman and yay rows repeat their `REFRESH` command, because on Arch the sync
-*is* the upgrade. Spelled twice deliberately: a later change to one must not
-silently move the other.
-
-**Brew is the cask's installer and never its updater**, which is what leaving
-`--greedy` off buys. An upgrade unpacks a fresh bundle, macOS can read it as a
-different app and drop the TCC grants the old one held — and for an app holding
-Accessibility that freezes mouse and keyboard until it is re-granted by hand.
-`--adopt` on `INSTALL` is the other half.
-"""
-
 
 APT_LISTS = Path('/var/lib/apt/lists')
 """The index an apt upgrade resolves against, which an unprivileged run cannot refresh.
@@ -579,7 +682,7 @@ def apt_outdated() -> frozenset[str] | None:
         refreshed = processes.run(['apt-get', 'update', '-qq', *redirect], output=Output.QUIET, timeout=CURRENCY_SECONDS)
         if not refreshed.ok:
             return None
-        listed = processes.run([*OUTDATED['apt'], *redirect], output=Output.QUIET, timeout=CURRENCY_SECONDS)
+        listed = processes.run([*MANAGERS['apt'].outdated, *redirect], output=Output.QUIET, timeout=CURRENCY_SECONDS)
     return simulated(listed.stdout) if listed.ok else None
 
 
@@ -591,23 +694,25 @@ def outdated(manager: str) -> frozenset[str] | None:
     manager is absent is the failure this resource exists to avoid. An empty set is
     the answer for a manager that listed nothing.
 
-    apt branches here rather than in `OUTDATED` because its read is two commands
+    apt branches here rather than in its record because its read is two commands
     and a scratch directory, both `apt-get`.
     """
-    command = OUTDATED.get(manager)
-    if command is None or not processes.run([command[0], '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok:
+    record = MANAGERS.get(manager)
+    if record is None or not record.outdated:
+        return None
+    if not processes.run([record.outdated[0], '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok:
         return None
     if manager == 'apt':
         return apt_outdated()
-    listed = processes.run(list(command), output=Output.QUIET, timeout=CURRENCY_SECONDS)
+    listed = processes.run(list(record.outdated), output=Output.QUIET, timeout=CURRENCY_SECONDS)
     if listed.ok:
         return names(listed.stdout)
     # A timeout is not the "exited non-zero having printed nothing" that
-    # `EMPTY_IS_NONZERO` decodes as *nothing behind*. `processes.run` names the
+    # `empty_is_nonzero` decodes as *nothing behind*. `processes.run` names the
     # expiry in the transcript, so the silence test already separates them — and
     # getting it wrong would report a firewalled Arch box as current.
     silent = not listed.transcript.strip()
-    return frozenset() if manager in EMPTY_IS_NONZERO and silent else None
+    return frozenset() if record.empty_is_nonzero and silent else None
 
 
 def names(transcript: str) -> frozenset[str]:
@@ -640,11 +745,12 @@ def simulated(transcript: str) -> frozenset[str]:
 
 def upgrade(manager: str, privilege: Escalates) -> Result:
     """Bring everything this manager installed up to date."""
-    command = list(UPGRADE[manager])
+    record = MANAGERS[manager]
+    command = list(record.upgrade)
     try:
         completed = (
             privilege.run(command, reason=f'upgrade every {manager} package', output=Output.STREAM)
-            if manager in ESCALATES
+            if record.escalates
             else processes.run(command)
         )
     except PrivilegeUnavailable:

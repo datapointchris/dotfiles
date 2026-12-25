@@ -57,7 +57,7 @@ class Stage(enum.IntEnum):
     bootstrapped — Homebrew on a fresh Mac, flatpak on a machine that just
     declared its first app — cannot be asked what is behind until the stage that
     installs it has run. And the partial-upgrade constraint an install has is
-    already covered by `syspkg.REFRESH`, which syncs before each transaction; this
+    already covered by `syspkg.Manager.refresh`, which syncs before each transaction; this
     stage is about the packages nothing planned to touch.
     """
 

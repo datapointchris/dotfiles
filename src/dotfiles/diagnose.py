@@ -156,53 +156,36 @@ def package_owning(path: Path, manager: PackageManager) -> tuple[str, str]:
 
     Per manager rather than by trying each: the coordinate is already resolved, so
     guessing would only make a wrong answer possible on a machine that has two
-    installed.
+    installed. The query is the manager's `syspkg.Manager.owner_query`, indexed
+    rather than looked up with a default, so a coordinate with no record raises
+    here instead of falling through unnoticed.
 
-    Winget carries no query, because it has none to carry: it lists what it
-    installed and never what a file belongs to. That is the module's second rule
-    rather than a gap — a probe that cannot answer says so, and the row reports
-    what could not be checked instead of an owner nobody measured. Written out as
-    an empty entry rather than left to a `.get` default, so a manager added later
-    cannot fall through here unnoticed.
-
-    brew is read off the link rather than asked, for `syspkg.cellar_formula`'s
-    reason.
+    A manager with no query says so, which is the module's second rule rather than
+    a gap: the row reports what could not be checked instead of an owner nobody
+    measured. A brew formula is read off the link first, for
+    `syspkg.cellar_formula`'s reason.
     """
-    if manager is PackageManager.BREW:
-        return syspkg.cellar_formula(str(path)), ''
-    queries: dict[PackageManager, tuple[str, ...]] = {
-        PackageManager.PACMAN: ('pacman', '-Qoq', str(path)),
-        PackageManager.APT: ('dpkg', '-S', str(path)),
-        PackageManager.WINGET: (),
-    }
-    query = queries[manager]
+    if formula := syspkg.cellar_formula(str(path)):
+        return formula, ''
+    query = syspkg.MANAGERS[manager].owner_query
     if not query:
-        return '', f'{manager} cannot be asked which package a file belongs to'
+        return '', f'{manager} has no query for which package owns a file'
     # Every one of these reports 'no package owns this' as exit 1, which is an
     # answer rather than a broken probe.
-    answered, why = ask(query, f'which package owns {path}', absent_when=(1,))
+    answered, why = ask((*query, str(path)), f'which package owns {path}', absent_when=(1,))
     if why or not answered:
         return '', why
-    first = answered.splitlines()[0].strip()
-    # dpkg answers `package: /path`; the others answer the name alone.
-    owner = first.split(':')[0].strip() if manager is PackageManager.APT else first
-    return owner, ''
+    return syspkg.package_named(answered.splitlines()[0]), ''
 
 
 def removal_command(package: str, manager: PackageManager) -> str:
-    """The command that removes a package, for this machine's manager.
+    """The command that removes a package, from the manager's `syspkg.Manager.remove_advice`.
 
     Generated rather than written down, because the advice is read on every
     platform this repo installs and a hardcoded `pacman` line is wrong on all but
-    one of them. Winget takes no `sudo` and needs none: it asks Windows for
-    elevation itself when the package requires it.
+    one of them.
     """
-    return {
-        PackageManager.PACMAN: f'sudo pacman -Rs {package}',
-        PackageManager.APT: f'sudo apt-get remove {package}',
-        PackageManager.BREW: f'brew uninstall {package}',
-        PackageManager.WINGET: f'winget uninstall {package}',
-    }[manager]
+    return f'{syspkg.MANAGERS[manager].remove_advice} {package}'
 
 
 @dc.dataclass(frozen=True, slots=True)

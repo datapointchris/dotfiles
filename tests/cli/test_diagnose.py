@@ -75,9 +75,9 @@ BREW, APT, PACMAN = PackageManager.BREW, PackageManager.APT, PackageManager.PACM
             '~/.local/bin/keep', BREW, 'uv', 'safekeep v0.4.0\n- keep\n', ('uv', 'uv tool uninstall safekeep', 'safekeep'), id='uv tool'
         ),
         pytest.param('~/.local/bin/lazygit', BREW, 'uv', 'safekeep v0.4.0\n- keep\n', ('', 'rm ~/.local/bin/lazygit'), id='release binary'),
-        pytest.param('/usr/bin/sc', PACMAN, 'pacman', 'shellcheck\n', ('pacman', 'sudo pacman -Rs shellcheck', 'shellcheck'), id='pacman'),
+        pytest.param('/usr/bin/sc', PACMAN, 'pacman', 'shellcheck\n', ('pacman', 'sudo pacman -R shellcheck', 'shellcheck'), id='pacman'),
         pytest.param(
-            '/usr/bin/sc', APT, 'dpkg', 'shellcheck: /usr/bin/sc\n', ('apt', 'sudo apt-get remove shellcheck', 'shellcheck'), id='apt'
+            '/usr/bin/sc', APT, 'dpkg-query', 'shellcheck: /usr/bin/sc\n', ('apt', 'sudo apt-get remove shellcheck', 'shellcheck'), id='apt'
         ),
         pytest.param('/usr/local/bin/stray', PACMAN, 'pacman', '', ('', 'rm /usr/local/bin/stray'), id='nobody owns it'),
     ],

@@ -266,49 +266,16 @@ def executables_on_path(checkout: Path, search: str | None = None, wanted: froze
     return {name: tuple(paths_) for name, paths_ in found.items()}
 
 
-QUERIES: dict[str, list[str]] = {
-    'pacman': ['pacman', '-Qq'],
-    'apt': ['dpkg-query', '-W', '-f=${Package}\n'],
-    'brew': ['brew', 'list', '--formula', '-1'],
-    'cask': ['brew', 'list', '--cask', '-1'],
-    'flatpak': ['flatpak', 'list', '--app', '--columns=application'],
-    'mas': ['mas', 'list'],
-}
-"""The unprivileged read behind each privileged write.
+QUERIES: dict[str, list[str]] = {name: list(m.inventory) for name, m in syspkg.MANAGERS.items() if m.inventory}
+"""Each manager's `syspkg.Manager.inventory`, keyed by the manager that runs it."""
 
-Every one of these answers without sudo, which is what lets `observe` never
-escalate — and what lets the container harnesses run without a passwordless-sudo
-carve-out.
-"""
+INSTALLER_QUERIES: dict[str, str] = {name: m.inventory_of or (name if m.inventory else '') for name, m in syspkg.MANAGERS.items()}
+"""Which `QUERIES` key answers for an installer, or '' where none does.
 
-INSTALLER_QUERIES = {
-    'apt': 'apt',
-    'pacman': 'pacman',
-    'aur': 'pacman',
-    'brew': 'brew',
-    'cask': 'cask',
-    'flatpak': 'flatpak',
-    'mas': 'mas',
-    'winget': '',
-}
-"""Which query answers for an installer.
-
-`aur` shares pacman's, because an AUR package is a pacman package once it is
-installed. Every installer needs an entry here rather than a `.get` default: a
-missing key and an unqueryable one would look the same, and `flatpak` was exactly
-that, reporting UNKNOWN on a machine where the query works and both apps are
-installed.
-
-`winget` answers with the empty string, which names the second state that table
-has to be able to hold: an installer with no inventory query at all. Every name
-`QUERIES` carries is a manager that lists what the *machine* has; winget lists
-what winget installed, and the row it would answer for is a `.exe` copied out of
-a version-stamped package directory onto PATH — so PATH is the evidence and
-`registry.WingetProvider.measure` is what reads it. Written out rather than left
-out for the reason the paragraph above gives: absent and empty must not look the
-same, and `coordinates.INSTALLER_FAMILIES` makes `winget` a name a manifest can
-select. `diagnose.package_owning` holds the same empty entry for the same
-manager.
+Every installer has an entry rather than a `.get` default: a missing key and an
+unqueryable one would look the same, and `flatpak` was exactly that, reporting
+UNKNOWN on a machine where the query works and both apps are installed. The empty
+string is the second state, which `syspkg.Manager.inventory_of` explains for winget.
 """
 
 

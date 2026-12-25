@@ -45,8 +45,8 @@ Probed rather than derived from the architecture, because the second is also
 where an Intel-era prefix survives a machine migration.
 """
 
-HOMEBREW_MANAGERS = frozenset({'brew', 'cask'})
-"""The installers `homebrew` puts on a machine."""
+HOMEBREW_MANAGERS = frozenset(name for name, m in syspkg.MANAGERS.items() if m.install[:1] == ('brew',))
+"""The installers `homebrew` puts on a machine: every one that installs with `brew`."""
 
 YAY_REPO = 'https://aur.archlinux.org/yay.git'
 
