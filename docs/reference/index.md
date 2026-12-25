@@ -15,3 +15,5 @@ and that is the reference for its flags and verbs.
 - [Support](support/index.md) — what to run when something is broken, and the restricted-network
   runbook
 - [Tools](tools/index.md) — the symlinks manager and the task runner
+- [Dependencies Accepted](dependencies-accepted.md) — each accepted dependency that handles a
+  credential or runs unpinned code: what it can reach, what it gives, and its blast radius
