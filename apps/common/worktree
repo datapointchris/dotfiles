@@ -60,8 +60,8 @@ member repo by its checkout, and `forest new` cuts one worktree of each under on
 root, every member on the same branch. The root also holds a CLAUDE.md importing
 each member's own, and a go.work naming each Go module once, so Go builds each
 member against its siblings' source before any of them releases. Where a member
-holds a copy of a sibling's module, the go.work names the sibling's. A member is an ordinary
-worktree, which `list` and `show` read like any other. `sweep` removes a forest's
+holds a copy of a sibling's module, the go.work names the sibling's. A member is an
+ordinary worktree, which `list` and `show` read like any other. `sweep` removes a forest's
 members only once every one is finished, and `land` and `drop` inside a member refuse
 in favor of the forest verbs. `forest push` pins a Go member to a sibling's branch
 head where the forest's work changed the module it requires, or where the member's
