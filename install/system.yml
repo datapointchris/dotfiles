@@ -160,7 +160,7 @@ managed_files:
   - name: ollama-routine-request-lines-dropped
     description: journald drops Ollama's per-request slot and 200 lines
     package_manager: pacman
-    requires_package: ollama
+    requires_package: ollama-rocm
     path: /etc/systemd/system/ollama.service.d/drop-routine-request-lines.conf
     content: |
       [Service]
@@ -175,7 +175,7 @@ managed_files:
   - name: ollama-rocm-gfx1030-kernels
     description: ROCm runs gfx1030 kernels on the RX 6600M, which has none of its own
     package_manager: pacman
-    requires_package: ollama
+    requires_package: ollama-rocm
     path: /etc/systemd/system/ollama.service.d/rocm-gfx1030-kernels.conf
     content: |
       [Service]

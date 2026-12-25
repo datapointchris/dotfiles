@@ -794,15 +794,21 @@ system_packages:
     tags: [multimedia, webview]
 
   # Local AI
-  # The pacman name pulls 12 GiB of ROCm — rocm-llvm alone is 6.9 GiB — and every
+  # The ROCm build is a row of its own because it is a different package. Its
+  # pacman name pulls 12 GiB of ROCm — rocm-llvm alone is 6.9 GiB — and every
   # byte of it is inert without an AMD device. `requires_amd_gpu` is checked live
   # against /dev/kfd rather than filtering the plan, so the row stays visible and
-  # a machine without the device is told what it skipped.
-  - name: ollama
+  # a machine without the device is told what it skipped. Homebrew's build runs
+  # on Apple silicon's GPU and needs no gate.
+  - name: ollama-rocm
     pacman: ollama-rocm
-    brew: ollama
+    command: ollama
     requires_amd_gpu: true
-    description: Local LLM server for embeddings — pacman uses ROCm variant for AMD RX 6600 GPU acceleration
+    description: Local LLM server for embeddings, built against ROCm for the AMD RX 6600 GPU
+
+  - name: ollama
+    brew: ollama
+    description: Local LLM server for embeddings, on the Apple silicon GPU
 
 # ================================================================
 # RUNTIME VERSIONS
@@ -1988,7 +1994,7 @@ go_tools:
     description: Comprehensive Go linter aggregating 100+ linters
 
   - name: gdu
-    package: github.com/dundee/gdu/v5/cmd/gdu
+    package: github.com/dundee/gdu/v6/cmd/gdu
     github_repo: dundee/gdu
     binary_pattern: "gdu_{os}_{go_arch}.tgz"
     checksum: unlisted
@@ -2282,10 +2288,6 @@ macos_casks:
     description: Per-app audio routing, volume and system-wide EQ
     tags: [gui, audio]
 
-  - name: michaelvillar-timer
-    description: Timer app
-    tags: [gui]
-
   - name: orbstack
     description: Container runtime (lightweight Docker Desktop alternative)
     tags: [gui]
@@ -2313,10 +2315,6 @@ macos_casks:
 
   - name: claude
     description: Claude desktop app
-    tags: [gui]
-
-  - name: sioyek
-    description: Keyboard-driven PDF viewer for technical documents
     tags: [gui]
 
   - name: vivaldi

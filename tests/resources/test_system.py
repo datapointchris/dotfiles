@@ -1004,7 +1004,7 @@ def test_the_precondition_is_read_off_the_declaration_rather_than_the_name(
 def test_the_declared_rocm_entry_is_the_one_in_packages_yml() -> None:
     """Pinned against the real declaration, because the field is worth nothing if
     the entry it exists for stops carrying it."""
-    ollama = catalog.load().find('system_packages', 'ollama')
+    ollama = catalog.load().find('system_packages', 'ollama-rocm')
 
     assert isinstance(ollama, catalog.SystemPackage)
     assert ollama.pacman == 'ollama-rocm'
