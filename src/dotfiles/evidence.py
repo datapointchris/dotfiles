@@ -762,6 +762,15 @@ on its event loop until a person closes a window, and the scheduled
 `dotfiles check` has no person.
 """
 
+PROBE_ENVIRONMENT = {'GOTOOLCHAIN': 'local'}
+"""What every version probe runs under, so a probe reports the binary it asked.
+
+Under Go's default `GOTOOLCHAIN=auto`, `go version` run inside a module whose
+go.mod names a newer `toolchain` downloads and runs that one instead. A check run
+from a Go repo would report the repo's toolchain as installed while the desk's own
+Go sits behind its pin. Only the go command reads the variable.
+"""
+
 
 LOADER_REFUSALS = re.compile(
     r'error while loading shared libraries: '
@@ -834,7 +843,7 @@ def probe_version(executable: str) -> Reported:
         if gotool.tagged(module):
             return Reported(module)
     for probe in VERSION_PROBES:
-        result = run([found, probe], output=Output.QUIET, timeout=PROBE_SECONDS)
+        result = run([found, probe], env=PROBE_ENVIRONMENT, output=Output.QUIET, timeout=PROBE_SECONDS)
         if result.ok and result.stdout.strip():
             return Reported(result.stdout.strip())
         if not result.ok and (refusal := loader_refusal(result.transcript)):
