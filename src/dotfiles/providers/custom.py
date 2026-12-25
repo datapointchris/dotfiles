@@ -1052,7 +1052,7 @@ MAS_BUILD_SECONDS = 1800
 
 
 def clone_latest_tag(request: Request, checkout: Path) -> tuple[str, Result | None]:
-    """The entry's repo cloned at the release upstream reports as latest, with that tag, or why not."""
+    """The entry's repo and its submodules cloned at the release upstream reports as latest, with that tag, or why not."""
     entry = request.entry
     try:
         latest = github_release.latest_version(entry.repo, '')
@@ -1062,7 +1062,8 @@ def clone_latest_tag(request: Request, checkout: Path) -> tuple[str, Result | No
         return '', Result(False, f'{entry.repo} publishes no release', kind=Kind.VERSION_UNRESOLVED)
     url = git_repo(entry)
     err_console.print(f'{entry.name} {latest}: {url}', soft_wrap=True)
-    cloned = processes.run(['git', 'clone', '--quiet', '--depth', '1', '--branch', latest, url, str(checkout)])
+    clone = ['git', '-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', '1', '--branch', latest]
+    cloned = processes.run([*clone, '--recurse-submodules', '--shallow-submodules', url, str(checkout)])
     if not cloned.ok:
         return latest, Result(False, f'could not clone {url} at {latest}', kind=Kind.DOWNLOAD_FAILED)
     return latest, None
