@@ -150,6 +150,7 @@ nav:
   - Reference:
       - reference/index.md
       - Rebuilding a Machine: reference/rebuilding-a-machine.md
+      - Dependencies Accepted: reference/dependencies-accepted.md
       - Platforms:
           - reference/platforms/index.md
           - Tool Availability: reference/platforms/tools.md
