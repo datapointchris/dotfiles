@@ -479,6 +479,12 @@ system_packages:
     brew: duti
     description: File association manager (macOS only)
 
+  # Homebrew signs its build with the virtualization entitlement that Apple's
+  # framework demands, and ships an arm64 bottle.
+  - name: vfkit
+    brew: vfkit
+    description: Run a Linux virtual machine through Apple's Virtualization framework (macOS only)
+
 
   - name: git-secrets
     brew: git-secrets
