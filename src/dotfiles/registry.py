@@ -587,6 +587,14 @@ class SystemPackageProvider(RegistryProvider):
     manager.
     """
 
+    def plan(self, machine: machines.Machine, declaration: catalogs.Catalog, planned: tuple[DesiredItem, ...]) -> tuple[DesiredItem, ...]:
+        """Each item names the manager `manager_for` picks here. brew stays on a MacPorts
+        Mac for its casks, so its formulae must not answer for a row that port installs."""
+        installers = machine.coordinates.installers
+        return tuple(
+            dc.replace(item, installer=manager_for(item, installers)) for item in CatalogProvider.plan(self, machine, declaration, planned)
+        )
+
     def needs_root(self, item: DesiredItem, machine: machines.Machine) -> bool:
         """Whether the manager that installs it on this machine runs through sudo.
 

@@ -571,9 +571,13 @@ def by_registry(item: DesiredItem, installed: Inventory) -> Evidence:
     """Whether any name this entry declares appears in its manager's inventory.
 
     Per declared name rather than per entry name: the entry is `7zip` and the
-    package is `p7zip-full` on apt and `7zip` on pacman.
+    package is `p7zip-full` on apt and `7zip` on pacman. A system package asks only
+    `item.installer`, the manager that installs it on this machine.
     """
-    for installer, names in declared_names(item).items():
+    declared = declared_names(item)
+    if item.installer:
+        declared = {item.installer: declared[item.installer]}
+    for installer, names in declared.items():
         inventory = installed.get(INSTALLER_QUERIES[installer])
         if inventory is None:
             continue
@@ -581,7 +585,7 @@ def by_registry(item: DesiredItem, installed: Inventory) -> Evidence:
             if name in inventory:
                 return Evidence(Verdict.MATCHED, f'{installer}: {name}')
 
-    answered = [installer for installer in declared_names(item) if installed.get(INSTALLER_QUERIES[installer]) is not None]
+    answered = [installer for installer in declared if installed.get(INSTALLER_QUERIES[installer]) is not None]
     if not answered:
         return Evidence(Verdict.UNKNOWN, 'no package manager on this machine could be asked')
     found = blocker(item, installed, answered, under_force='')

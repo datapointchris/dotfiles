@@ -559,6 +559,25 @@ def test_a_manager_whose_bootstrap_refuses_installs_nothing_through_it(tmp_path:
     assert ready.ran == ['homebrew']
 
 
+PORT_MAC = {
+    'machine': 'box',
+    'platform': {'package_manager': 'port', 'os_family': 'darwin', 'display_stack': 'aqua', 'virtualization': 'none'},
+    'system_packages': True,
+}
+
+
+def test_a_macports_mac_reads_a_package_only_brew_holds_as_missing(tmp_path: Path, fake_bin: Path) -> None:
+    """brew stays on a MacPorts Mac for its casks. Its formula must not stand in for the port."""
+    executable(fake_bin, 'brew', '#!/bin/sh\nprintf "git\\n"\n')
+    answers_empty(fake_bin, 'port')
+    live = session(tmp_path, {'system_packages': [{'name': 'git', 'brew': 'git', 'port': 'git'}]}, PORT_MAC)
+
+    change = next(change for change in changes(live) if change.item == 'system/git')
+
+    assert change.verdict is Verdict.MISSING
+    assert change.detail == 'not installed by port'
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Casks, App Store apps and flatpak apps
 # ─────────────────────────────────────────────────────────────────────────────

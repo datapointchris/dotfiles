@@ -246,6 +246,10 @@ class DesiredItem:
 
     reason: Reason
 
+    installer: str = ''
+    """The manager that installs this system package on this machine, and the only one
+    asked whether it is installed. Empty for every item that is not a system package."""
+
     @property
     def address(self) -> str:
         return f'{self.provider}/{self.name}'
