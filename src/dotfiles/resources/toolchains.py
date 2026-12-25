@@ -225,6 +225,9 @@ class ToolchainsResource:
             if item.name == UV_RUNTIME:
                 changes.extend(against_pin(item, reported, observed))
                 continue
+            if release := declared_release(item):
+                changes.extend(against_release(item, reported, release, plan))
+                continue
 
             floor = declared_floor(item)
             if not floor:
@@ -348,6 +351,43 @@ def against_pin(item: DesiredItem, reported: str, observed: Observed) -> tuple[C
     )
 
 
+def against_release(item: DesiredItem, reported: str, release: str, plan: Plan) -> tuple[Change, ...]:
+    """A runtime against the one release `runtimes` declares for it.
+
+    A Go above the pin is as wrong as one below. The hooks pin golangci-lint, and
+    each release reads only the export data of the Go lines it knows. go1.27 broke
+    the release they pin. Go installs over the old tree, so an apply moves it
+    either way.
+    """
+    matches = versions.exactly(reported, release)
+    if matches is None:
+        detail = f'pinned to {release} and reported {reported!r}, which has no version in it'
+        return (
+            Change(NAME, item.stage, item.address, Verdict.UNKNOWN, repair=Repair.NONE, detail=detail, desired=item, observed=reported),
+        )
+    if matches:
+        return ()
+    return (
+        Change(
+            NAME,
+            item.stage,
+            item.address,
+            Verdict.STALE,
+            repair=Repair.AUTOMATIC,
+            detail=f'pinned to {release} by runtimes in packages.yml',
+            desired=item,
+            observed=reported,
+            privileged=registry.needs_root(item, plan.machine),
+        ),
+    )
+
+
+def declared_release(item: DesiredItem) -> str:
+    """The one release declared for a runtime, or '' where it declares a floor or nothing."""
+    entry = item.entry
+    return entry.version if isinstance(entry, catalog.Runtime) else ''
+
+
 def declared_floor(item: DesiredItem) -> str:
     """The declared minimum for a runtime, or '' where none is declared.
 
@@ -357,9 +397,7 @@ def declared_floor(item: DesiredItem) -> str:
     catalog for it.
     """
     entry = item.entry
-    if not isinstance(entry, catalog.Runtime):
-        return ''
-    return entry.min_version or entry.version
+    return entry.min_version if isinstance(entry, catalog.Runtime) else ''
 
 
 RESOURCE: Resource[Session, Observed] = ToolchainsResource()

@@ -346,7 +346,9 @@ def install_rust(*, offline: bool) -> Result:
 
 GO_VERSION_URL = 'https://go.dev/VERSION?m=text'
 GO_DOWNLOAD_URL = 'https://go.dev/dl'
-GO_RELEASES_URL = 'https://go.dev/dl/?mode=json'
+GO_RELEASES_URL = 'https://go.dev/dl/?mode=json&include=all'
+"""Every release go.dev has published. The list without `include=all` holds only the
+newest patch of each current line, so a pinned patch drops off it at the next release."""
 GO_ROOT = Path('/usr/local/go')
 
 GO_ENV_SECONDS = 10.0
@@ -398,12 +400,12 @@ def gonosumdb(declaration: catalog.Catalog) -> str:
     return ','.join(f'github.com/{owner}/*' for owner in owners)
 
 
-def install_go(target: Target, privilege: Escalates, *, offline: bool, module_env: str) -> Result:
-    """Whatever go.dev currently serves, unpacked over `/usr/local/go`.
+def install_go(target: Target, privilege: Escalates, *, offline: bool, module_env: str, version: str = '') -> Result:
+    """The Go release `runtimes.go` pins, unpacked over `/usr/local/go`.
 
     Go is the one runtime with no version manager of its own, so this is the
-    manager: resolve what upstream calls current, fetch the tarball, and replace
-    the whole tree. `/usr/local/go` because that is where go.dev puts it on macOS
+    manager: take the pinned release, or what go.dev calls current where none is
+    pinned, fetch the tarball, and replace the whole tree. `/usr/local/go` because that is where go.dev puts it on macOS
     and Linux alike, so there is no platform branch to write.
 
     The tarball must match the SHA-256 go.dev publishes, whichever source it came
@@ -424,7 +426,7 @@ def install_go(target: Target, privilege: Escalates, *, offline: bool, module_en
             refused=True,
         )
 
-    release = latest_release()
+    release = f'go{version}' if version else latest_release()
     if release is None:
         return Result(False, f'could not read the current Go release from {GO_VERSION_URL}', kind=Kind.VERSION_UNRESOLVED)
 

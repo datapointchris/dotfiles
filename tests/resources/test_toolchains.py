@@ -348,6 +348,19 @@ def test_a_toolchain_below_its_floor_is_stale(tmp_path: Path, bin_dir: Path) -> 
     assert found[0].observed == 'go version go1.21.0 linux/amd64'
 
 
+@pytest.mark.parametrize('installed', ['go1.27.5', 'go1.26.5'])
+def test_a_go_off_its_pinned_release_is_stale_above_or_below(tmp_path: Path, bin_dir: Path, installed: str) -> None:
+    stub(bin_dir, 'uv')
+    stub(bin_dir, 'go', f'go version {installed} darwin/arm64')
+    packages = {**PACKAGES, 'runtimes': {'go': {'install_method': 'github_release', 'version': '1.26.12'}}}
+    live = session(tmp_path, {**BARE, 'go_tools': ['task']}, packages)
+
+    found = changes(live)
+
+    assert [(change.verdict, change.repair) for change in found] == [(Verdict.STALE, Repair.AUTOMATIC)]
+    assert found[0].detail == 'pinned to 1.26.12 by runtimes in packages.yml'
+
+
 @pytest.fixture
 def local_bin(tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """`~/.local/bin` under the session's home and first on PATH, where `install_uv` writes uv."""
