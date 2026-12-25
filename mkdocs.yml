@@ -146,6 +146,7 @@ nav:
       - configuration/index.md
       - Docker Setup: configuration/docker.md
       - Hyprland: configuration/hyprland.md
+      - SketchyBar: configuration/sketchybar.md
   - Reference:
       - reference/index.md
       - Rebuilding a Machine: reference/rebuilding-a-machine.md

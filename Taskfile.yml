@@ -16,11 +16,16 @@ tasks:
       - task --list
 
   # A worktree is a clean checkout, so everything gitignored is absent. The
-  # virtualenv comes back from uv.lock.
+  # virtualenv comes back from uv.lock. A fresh clone has no git hooks, and every
+  # worktree shares the clone's, so installing them here covers both.
   setup:
-    desc: Make a fresh checkout runnable
+    desc: Make a fresh checkout runnable and install the git hooks
+    preconditions:
+      - sh: command -v pre-commit
+        msg: pre-commit is not installed
     cmds:
       - uv sync
+      - pre-commit install --hook-type pre-commit --hook-type commit-msg
 
   # ================================================================
   # TESTING

@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# The top bar on a Mac: the Arch desk's waybar, its modules in its order, sizes and pills.
+#
+# AeroSpace starts it through zsh, so the plugins find ~/.local/bin, and triggers
+# aerospace_workspace_change and aerospace_mode_change. The macOS menu bar is hidden
+# beneath it, by NSGlobalDomain _HIHideMenuBar in install/system.yml.
+#
+# Each waybar module maps to an item of the same name where one carries over. tray and
+# privacy have none: macOS keeps its status items and its camera and microphone dot in
+# the hidden menu bar.
+
+# Through the deployed directory rather than SketchyBar's CONFIG_DIR. CONFIG_DIR is this
+# file's resolved directory, which holds base's plugins and none of an overlay's.
+SKETCHYBAR_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/sketchybar"
+PLUGIN_DIR="$SKETCHYBAR_HOME/plugins"
+source "$SKETCHYBAR_HOME/theme-and-font.sh"
+
+sketchybar --bar position=top height=40 color="$BG" shadow=off sticky=on topmost=off \
+  padding_left=4 padding_right=0
+
+# A pill is waybar's `margin: 6px 2px; padding: 0 10px; border-radius: 4px`, and its
+# `spacing: 4` sits between two pills. An item that hides itself still updates, so it
+# shows again once its command prints.
+sketchybar --default updates=on icon.drawing=off padding_left=4 padding_right=4 \
+  label.font="$FONT" label.color="$FG" label.padding_left=10 label.padding_right=10 \
+  background.color="$BG_HIGHLIGHT" background.height=28 background.corner_radius=4
+
+sketchybar --add event aerospace_workspace_change --add event aerospace_mode_change
+
+# A label measures its ink, so a space at either end of one draws nothing. One space's
+# advance in this font is two spaces' width less one's, which the spacer and a plugin
+# that pads with spaces take from here. A font change runs this file again.
+state="${XDG_CACHE_HOME:-$HOME/.cache}/sketchybar"
+mkdir -p "$state"
+label_width() {
+  sketchybar --set space_probe label="$1"
+  sketchybar --query space_probe | jq -r '.bounding_rects | to_entries[0].value.size[0] | floor'
+}
+sketchybar --add item space_probe left --set space_probe label.color=0x00000000 background.drawing=off
+space=$(($(label_width "a  a") - $(label_width "a a")))
+sketchybar --remove space_probe
+printf '%s\n' "$space" >"$state/space-advance"
+
+# waybar's tooltip: the theme's background, a 1px border and 8px corners.
+tooltip=(popup.background.color="$BG" popup.background.border_color="$BORDER"
+  popup.background.border_width=1 popup.background.corner_radius=8 popup.y_offset=4)
+
+# A waybar custom module: the item runs the command, and waybar-module.sh draws its JSON.
+waybar_module() {
+  local name="$1" position="$2" interval="$3" click="$4"
+  shift 4
+  sketchybar --add item "$name" "$position" \
+    --set "$name" drawing=off update_freq="$interval" click_script="$click" "${tooltip[@]}" \
+    script="$PLUGIN_DIR/waybar-module.sh $*" \
+    --subscribe "$name" mouse.entered mouse.exited mouse.exited.global
+}
+
+# ── left: modules-left ──────────────────────────────────────────
+
+# hyprland/workspaces: every persistent workspace, the focused one in blue on a pill.
+# The scratchpad stays out, as Hyprland's special workspace stays out of waybar.
+last_workspace=""
+for workspace in $(aerospace list-workspaces --all); do
+  [[ "$workspace" == scratchpad ]] && continue
+  sketchybar --add item "workspace.$workspace" left \
+    --set "workspace.$workspace" label="$workspace" padding_left=2 padding_right=2 \
+    label.padding_left=8 label.padding_right=8 label.color="$FG_DARK" background.color=0x00000000 \
+    click_script="aerospace workspace $workspace" script="$PLUGIN_DIR/aerospace-workspace.sh" \
+    --subscribe "workspace.$workspace" aerospace_workspace_change mouse.entered mouse.exited
+  last_workspace="$workspace"
+done
+# The #workspaces box's own 4px margin, before the spacing to the next module.
+[[ -n "$last_workspace" ]] && sketchybar --set "workspace.$last_workspace" padding_right=8
+
+# custom/fleet-budget, where an overlay supplies its plugin. The plugin adds its own
+# items, one per colored run of the row it draws.
+if command -v fleet >/dev/null && [[ -x "$PLUGIN_DIR/fleet-budget.py" ]]; then
+  "$PLUGIN_DIR/fleet-budget.py" add
+fi
+
+command -v fleet >/dev/null \
+  && waybar_module fleet_notifications left 30 "open -na Ghostty --args -e fleet tui --view notifications" \
+    "$HOME/.config/waybar/fleet-notifications.sh"
+
+command -v doit >/dev/null \
+  && waybar_module doit_desk_nudge left 15 "zsh -c 'doit desk-nudge panel open'" \
+    "$HOME/.config/waybar/doit-desk-nudge.sh"
+
+# hyprland/submap: the AeroSpace mode while it is not main.
+sketchybar --add item aerospace_mode left \
+  --set aerospace_mode drawing=off label.color="$BG" background.color="$MAGENTA" \
+  script="$PLUGIN_DIR/aerospace-mode.sh" \
+  --subscribe aerospace_mode aerospace_mode_change
+
+# mpris
+sketchybar --add item now_playing left \
+  --set now_playing drawing=off update_freq=5 label.color="$GREEN" label.max_chars=80 \
+  script="$PLUGIN_DIR/now-playing.sh"
+
+# ── right: modules-right, added from the right edge inward ──────
+
+# custom/spacer: one space between the last pill and the edge.
+sketchybar --add item spacer right \
+  --set spacer width="$space" padding_left=2 padding_right=0 background.drawing=off label.drawing=off
+
+sketchybar --add item clock right \
+  --set clock update_freq=10 label.color="$BLUE" script="$PLUGIN_DIR/clock.sh"
+
+waybar_module weather right 900 "weatherboard open" weatherboard bar
+
+sketchybar --add item network right \
+  --set network update_freq=10 label.color="$MAGENTA" script="$PLUGIN_DIR/network.sh" \
+  click_script="open 'x-apple.systempreferences:com.apple.Network-Settings.extension'"
+
+# cpu, memory and temperature come from one macmon sample, which the cpu item takes.
+sketchybar --add item memory right --set memory label.color="$CYAN" \
+  --add item cpu right --set cpu update_freq=10 label.color="$GREEN" script="$PLUGIN_DIR/system-stats.sh" \
+  --add item temperature right --set temperature label.color="$ORANGE"
+
+# pulseaudio: a click lists the outputs, as rofi-audio does.
+sketchybar --add item volume right \
+  --set volume update_freq=30 label.color="$YELLOW" label.max_chars=35 "${tooltip[@]}" \
+  script="$PLUGIN_DIR/volume.sh" click_script="$PLUGIN_DIR/volume.sh" \
+  --subscribe volume volume_change system_woke mouse.exited.global
+
+sketchybar --update

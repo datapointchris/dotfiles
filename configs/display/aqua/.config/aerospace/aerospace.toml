@@ -2,12 +2,19 @@ config-version = 2
 
 # Under version 2 nothing is inferred from the bindings, so each workspace an
 # alt-<letter> binding below reaches is listed here to keep it when it empties.
+# An empty one then keeps its pill in the bar, as Hyprland's persistent ones do.
 persistent-workspaces = ['A', 'D', 'E', 'M', 'S', 'X', 'Z']
 
 start-at-login = true
 
-# Start JankyBorders for visual window focus indication
-after-startup-command = ['exec-and-forget borders']
+# JankyBorders for the focused window, and SketchyBar for the top bar. zsh -c loads
+# .zshenv, so the bar's plugins find ~/.local/bin on the PATH it hands them.
+after-startup-command = ['exec-and-forget borders', 'exec-and-forget zsh -c sketchybar']
+
+# The bar's workspace pills and its mode pill
+exec-on-workspace-change = ['/bin/bash', '-c',
+  'sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE=$AEROSPACE_FOCUSED_WORKSPACE']
+on-mode-changed = ['exec-and-forget sketchybar --trigger aerospace_mode_change']
 
 enable-normalization-flatten-containers = true
 enable-normalization-opposite-orientation-for-nested-containers = true
@@ -35,13 +42,16 @@ preset = 'qwerty'
 # - Per monitor:  gaps.outer.top = [{ monitor.main = 16 }, { monitor."some-pattern" = 32 }, 24]
 #                 In this example, 24 is a default value when there is no match.
 #                 Monitor pattern is the same as for 'workspace-to-monitor-force-assignment'.
+#
+# Hyprland's gaps_in 5 on each window's side and gaps_out 5. SketchyBar reserves no
+# space as waybar does, so the top gap holds its 40pt height as well.
 [gaps]
 inner.horizontal = 10
 inner.vertical = 10
-outer.left = 4
-outer.bottom = 4
-outer.top = 4
-outer.right = 4
+outer.left = 5
+outer.bottom = 5
+outer.top = 45
+outer.right = 5
 
 
 ########## ------------------------- MAIN MODE ------------------------- ##########
@@ -78,9 +88,9 @@ alt-c = 'exec-and-forget zsh -c fleet-capture-window'
 # The desk panel. A second press raises the open window, which closes on Esc or blur.
 alt-shift-n = "exec-and-forget zsh -c 'doit desk-nudge panel open'"
 
-# Screenshot to the clipboard: region, then whole screen
-alt-shift-p = 'exec-and-forget screencapture -ic'
-alt-ctrl-p = 'exec-and-forget screencapture -c'
+# Screenshot to a file and the clipboard: region, then whole screen
+alt-shift-p = 'exec-and-forget zsh -c "screenshot-to-file-and-clipboard region"'
+alt-ctrl-p = 'exec-and-forget zsh -c "screenshot-to-file-and-clipboard screen"'
 
 # Focus navigation (vim-style)
 alt-h = 'focus left'
@@ -103,6 +113,11 @@ ctrl-shift-alt-g = 'flatten-workspace-tree'
 
 # Workspace back-and-forth
 alt-tab = 'workspace-back-and-forth'
+
+# Hyprland's scratchpad. AeroSpace has no overlay workspace, so a second press returns to
+# the workspace the first one left.
+alt-backtick = 'workspace --auto-back-and-forth scratchpad'
+alt-shift-backtick = 'move-node-to-workspace scratchpad'
 
 # Toggle floating/tiling for current window
 alt-f = 'layout floating tiling'

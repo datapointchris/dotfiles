@@ -71,6 +71,8 @@ def checkout(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     packages.parent.mkdir(parents=True)
     packages.write_text(yaml.safe_dump(DECLARED, sort_keys=False))
     executable(home / '.local' / 'bin', 'task', '#!/bin/sh\n')
+    # /Applications is the host's whatever HOME says, so a Mac with Obsidian would read it as installed
+    monkeypatch.setattr(declaration, 'find_macos_app', lambda name: None)
     monkeypatch.setenv('DOTFILES_DIR', str(tmp_path / 'repo'))
     monkeypatch.setenv('NO_COLOR', '1')
     return packages

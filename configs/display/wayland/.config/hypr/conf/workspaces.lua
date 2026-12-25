@@ -3,7 +3,7 @@
 -- Persistent named workspaces (always visible in waybar)
 
 hl.workspace_rule({ workspace = 'name:A', persistent = true, default = true })
-for _, name in ipairs({ 'B', 'D', 'E', 'M', 'S', 'X', 'Z' }) do
+for _, name in ipairs({ 'D', 'E', 'M', 'S', 'X', 'Z' }) do
   hl.workspace_rule({ workspace = 'name:' .. name, persistent = true })
 end
 
