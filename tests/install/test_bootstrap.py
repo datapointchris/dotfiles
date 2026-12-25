@@ -1,27 +1,23 @@
 """Getting a package manager onto the machine before anything asks it for a package.
 
-Every command is an executable the test put on PATH, and Homebrew's installer is a script of
-the test's own that a real `bash` runs. What each bootstrap decides about *root* is where all
-three differ: Homebrew's installer and `makepkg` refuse to run as root and call sudo
-themselves, so neither is handed a way to escalate, and flatpak comes from a manager that is.
+Every command is an executable the test put on PATH. What each bootstrap decides about *root*
+is where all three differ: Homebrew's installer needs a person at its password prompt, so it is
+named rather than run, `makepkg` refuses to run as root and calls sudo itself, and flatpak comes
+from a manager that is handed a way to escalate.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 import pytest
-from fake_upstreams import FakeUpstreams
 from spies import install_spy
 from spies import recorded
 
 from dotfiles.privilege import Privilege
 from dotfiles.providers import Kind
 from dotfiles.providers import bootstrap
-
-BASH = shutil.which('bash') or '/bin/bash'
 
 
 @pytest.fixture
@@ -33,56 +29,24 @@ def argv(tmp_path: Path) -> Path:
 # Homebrew
 # ─────────────────────────────────────────────────────────────────────────────
 
-LEAVES_BREW = """
-printf '%s\\n' "$NONINTERACTIVE" >> "$HOME/installs"
-printf '#!/bin/sh\\n' > "$HOME/opt/homebrew/bin/brew"
-/bin/chmod +x "$HOME/opt/homebrew/bin/brew"
-"""
 
+def test_a_missing_homebrew_names_its_installer_and_a_placed_one_joins_path(
+    home: Path, fake_bin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`brew install` is asked for one line later in this same process, and `/opt/homebrew/bin`
+    is on no default PATH. Until a person runs the installer, the refusal is the next step."""
+    prefix = home / 'opt' / 'homebrew' / 'bin'
+    prefix.mkdir(parents=True)
+    monkeypatch.setattr(bootstrap, 'BREW_PREFIXES', (home / 'nowhere', prefix))
 
-@pytest.fixture
-def prefix(home: Path, fake_bin: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The second place a Mac's `brew` may be. Both are absolute paths that no variable moves."""
-    (fake_bin / 'bash').symlink_to(BASH)
-    directory = home / 'opt' / 'homebrew' / 'bin'
-    directory.mkdir(parents=True)
-    monkeypatch.setattr(bootstrap, 'BREW_PREFIXES', (home / 'nowhere', directory))
-    return directory
+    refused = bootstrap.homebrew()
+    assert (refused.ok, refused.kind) == (False, Kind.PREREQUISITE_MISSING)
+    assert bootstrap.BREW_INSTALL_COMMAND in refused.detail
 
-
-def test_homebrew_is_installed_once_and_is_on_path_for_the_rest_of_the_run(home: Path, prefix: Path, upstreams: FakeUpstreams) -> None:
-    """`brew install` is asked for one line later in this same process, and
-    `/opt/homebrew/bin` is on no default PATH. Without `NONINTERACTIVE` the script blocks on
-    "press RETURN", which on a scheduled install is forever."""
-    upstreams.serve(bootstrap.BREW_INSTALLER, LEAVES_BREW.encode())
-
-    assert bootstrap.homebrew().kind is Kind.APPLIED
-    assert os.environ['PATH'].split(os.pathsep)[0] == str(prefix)
+    (prefix / 'brew').write_text('#!/bin/sh\n')
+    (prefix / 'brew').chmod(0o755)
     assert bootstrap.homebrew().kind is Kind.UNCHANGED
-    assert (home / 'installs').read_text() == '1\n'
-
-
-@pytest.mark.parametrize(
-    ('script', 'kind', 'said'),
-    [
-        (None, Kind.DOWNLOAD_FAILED, f'{bootstrap.BREW_INSTALLER}: ConnectError: no route to host'),
-        ('exit 3', Kind.COMMAND_FAILED, 'exited 3'),
-        ('exit 0', Kind.VERIFY_FAILED, 'left no brew in'),
-    ],
-    ids=['unreachable', 'script-failed', 'left-no-brew'],
-)
-def test_a_homebrew_that_did_not_arrive_says_why(prefix: Path, upstreams: FakeUpstreams, script: str | None, kind: Kind, said: str) -> None:
-    """The first thing that runs on a fresh Mac, so the failure with the least context around
-    it. Exit 0 is what the script reports, and a `brew` on disk is what the next step needs."""
-    if script is None:
-        upstreams.down.add('raw.githubusercontent.com')
-    else:
-        upstreams.serve(bootstrap.BREW_INSTALLER, script.encode())
-
-    result = bootstrap.homebrew()
-
-    assert (result.ok, result.kind) == (False, kind)
-    assert said in result.detail
+    assert os.environ['PATH'].split(os.pathsep)[0] == str(prefix)
 
 
 def test_every_declared_tap_is_registered_and_trusted_until_one_is_refused(home: Path, fake_bin: Path, argv: Path) -> None:

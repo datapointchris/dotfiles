@@ -70,10 +70,14 @@ Settings*. Have the Apple ID password ready; the reset clears Activation Lock as
 part of the flow.
 
 Xcode Command Line Tools is the bootstrap dependency, being where `git` comes
-from. The apply self-bootstraps Homebrew and everything after it.
+from. Homebrew comes next, installed in Terminal by hand. Its installer asks for
+the password through sudo. Started by the apply, it has no terminal for that
+prompt, so it calls `sudo -n` and exits 1. An apply on a Mac with no `brew`
+stops at the first brew row and prints the same command.
 
 ```bash
 xcode-select --install
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 ```
 
 Sign in to the App Store app before the first apply. `mas` installs App Store

@@ -28,7 +28,6 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from dotfiles import downloads
 from dotfiles import processes
 from dotfiles.privilege import Escalates
 from dotfiles.processes import Output
@@ -63,19 +62,17 @@ equally right on a machine that is not a container and has no bus either.
 """
 
 
+BREW_INSTALL_COMMAND = f'/bin/bash -c "$(curl -fsSL {BREW_INSTALLER})"'
+"""The command Homebrew's own page gives, for a person to run in Terminal."""
+
+
 def homebrew() -> Result:
-    """Homebrew itself, from its own installer.
+    """Homebrew itself, which a person installs, so this names the command.
 
-    Not run through `Privilege`. The installer creates `/opt/homebrew` as root and
-    then refuses to continue if it *is* root, so it calls sudo for the parts that
-    need it and prompts on its own; handing it an already-escalated shell is the
-    one way to make it fail.
-
-    Downloaded to a file and run from there rather than piped into bash — the
-    same bytes, but a failure names a script that still exists to be read.
-    `NONINTERACTIVE` suppresses the "press RETURN" it would otherwise block a
-    scripted install on; it does not suppress the password prompt, which is a
-    person's to answer.
+    The installer calls sudo for the parts that need root. Started from here it
+    has no terminal, so it sets `NONINTERACTIVE` itself and calls `sudo -n`,
+    which refuses without a cached credential. On a fresh macOS 27 Mac it exited
+    1 under every brew row, and a credential cached beforehand did not reach it.
     """
     if shutil.which('brew'):
         return Result(True, '', kind=Kind.UNCHANGED)
@@ -83,28 +80,12 @@ def homebrew() -> Result:
     if (present := placed_prefix()) is not None:
         toolchain.put_on_path(present)
         return Result(True, '', kind=Kind.UNCHANGED)
-
-    with tempfile.TemporaryDirectory(prefix='dotfiles-homebrew-') as scratch:
-        script = Path(scratch) / 'install.sh'
-        arrived = downloads.fetch(BREW_INSTALLER, script)
-        if not arrived:
-            # The first thing that runs on a fresh Mac, so the failure with the least
-            # context around it — and the one most likely to be read as "the network
-            # is down" when it is a proxy certificate.
-            return Result(
-                False, f'could not download the Homebrew installer from {BREW_INSTALLER}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED
-            )
-        installed = processes.run(['bash', str(script)], env={'NONINTERACTIVE': '1'})
-
-    if not installed.ok:
-        return Result(False, f'the Homebrew installer exited {installed.returncode}', kind=Kind.COMMAND_FAILED)
-
-    placed = placed_prefix()
-    if placed is None:
-        looked = ' or '.join(str(prefix) for prefix in BREW_PREFIXES)
-        return Result(False, f'the Homebrew installer reported success but left no brew in {looked}', kind=Kind.VERIFY_FAILED)
-    toolchain.put_on_path(placed)
-    return Result(True, f'Homebrew installed at {placed}', kind=Kind.APPLIED)
+    return Result(
+        False,
+        f'Homebrew is not installed, and its installer needs a person at its password prompt: '
+        f'run `{BREW_INSTALL_COMMAND}` in Terminal, then apply again',
+        kind=Kind.PREREQUISITE_MISSING,
+    )
 
 
 def placed_prefix() -> Path | None:
