@@ -391,3 +391,20 @@ def test_the_triple_names_the_platform_a_release_asset_is_built_for() -> None:
     assert cargo.triple(MACOS) == 'aarch64-apple-darwin'
     assert cargo.triple(Target(OSFamily.DARWIN, Arch.X86_64)) == 'x86_64-apple-darwin'
     assert cargo.triple(Target(OSFamily.LINUX, Arch.ARM64)) == 'aarch64-unknown-linux-gnu'
+
+
+def test_each_crate_that_names_its_asset_fetches_its_own_build_on_each_linux_cpu() -> None:
+    """A Linux target fixed to x86_64 hands an arm64 box a binary that fails with an exec format error.
+
+    broot publishes one zip holding every platform's binary.
+    """
+    arm, intel = Target(OSFamily.LINUX, Arch.ARM64), LINUX
+    entries = [
+        entry for entry in catalog.load().section('cargo_packages') if isinstance(entry, catalog.CargoPackage) and entry.names_its_asset
+    ]
+
+    assert [
+        entry.name
+        for entry in entries
+        if (cargo.stage(entry, 'v1.2.3', arm) == cargo.stage(entry, 'v1.2.3', intel)) is not (entry.name == 'broot')
+    ] == []

@@ -102,6 +102,8 @@ def asset_target(entry: catalog.CargoPackage, target: Target) -> str:
     """
     if target.is_darwin and entry.darwin_target:
         return entry.darwin_target
+    if not target.is_darwin and target.is_arm and entry.linux_arm64_target:
+        return entry.linux_arm64_target
     if not target.is_darwin and entry.linux_target:
         return entry.linux_target
     return triple(target)

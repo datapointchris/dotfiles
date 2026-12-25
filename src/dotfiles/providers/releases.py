@@ -197,6 +197,7 @@ def expand_pattern(pattern: str, version: str, target: Target, *, asset_target: 
     the spelling from the caller keeps that a fact about each section rather than
     a branch in here that has to know who is asking.
     """
+    # `{target}` is filled before `{arch}`, so a declared target may carry `{arch}`.
     replacements = {
         '{version}': version,
         '{version_num}': version.lstrip('v'),
@@ -280,18 +281,20 @@ def duckdb(tag: str, target: Target) -> ReleaseArtifact:
 
 
 def duf(tag: str, target: Target) -> ReleaseArtifact:
-    suffix = ('darwin_arm64' if target.is_arm else 'darwin_x86_64') if target.is_darwin else 'linux_x86_64'
-    return ReleaseArtifact(f'duf_{bare(tag)}_{suffix}.tar.gz', Archive.TARBALL, path='duf')
+    system = 'darwin' if target.is_darwin else 'linux'
+    arch = 'arm64' if target.is_arm else 'x86_64'
+    return ReleaseArtifact(f'duf_{bare(tag)}_{system}_{arch}.tar.gz', Archive.TARBALL, path='duf')
 
 
 def fzf(tag: str, target: Target) -> ReleaseArtifact:
-    """arm64 on darwin against amd64 on linux, in one name.
+    """Go's `amd64` and `arm64`, after the OS word.
 
     Its `fzf-tmux` companion is declared in `COMPANIONS` rather than here, because
     it is not part of the release this names.
     """
-    suffix = ('darwin_arm64' if target.is_arm else 'darwin_amd64') if target.is_darwin else 'linux_amd64'
-    return ReleaseArtifact(f'fzf-{bare(tag)}-{suffix}.tar.gz', Archive.TARBALL, path='fzf')
+    system = 'darwin' if target.is_darwin else 'linux'
+    arch = 'arm64' if target.is_arm else 'amd64'
+    return ReleaseArtifact(f'fzf-{bare(tag)}-{system}_{arch}.tar.gz', Archive.TARBALL, path='fzf')
 
 
 def gh(tag: str, target: Target) -> ReleaseArtifact:
@@ -307,8 +310,9 @@ def gh_dash(tag: str, target: Target) -> ReleaseArtifact:
     """The tag whole, `v` included, which is unusual enough to be the reason this
     docstring exists — `bare` appears in most of the functions here and would
     name an asset the release does not publish."""
-    suffix = ('darwin-arm64' if target.is_arm else 'darwin-amd64') if target.is_darwin else 'linux-amd64'
-    return ReleaseArtifact(f'gh-dash_{tag}_{suffix}', Archive.RAW)
+    system = 'darwin' if target.is_darwin else 'linux'
+    arch = 'arm64' if target.is_arm else 'amd64'
+    return ReleaseArtifact(f'gh-dash_{tag}_{system}-{arch}', Archive.RAW)
 
 
 def git_delta(tag: str, target: Target) -> ReleaseArtifact:
@@ -321,7 +325,7 @@ def git_delta(tag: str, target: Target) -> ReleaseArtifact:
 
 
 def hadolint(tag: str, target: Target) -> ReleaseArtifact:
-    """Ships the binary itself, and is the one tool naming arm on Linux."""
+    """Ships the binary itself, with `macos` for the OS and `x86_64` for Intel."""
     if target.is_darwin:
         suffix = 'macos-arm64' if target.is_arm else 'macos-x86_64'
     else:
@@ -334,7 +338,7 @@ def just(tag: str, target: Target) -> ReleaseArtifact:
     if target.is_darwin:
         triple = 'aarch64-apple-darwin' if target.is_arm else 'x86_64-apple-darwin'
     else:
-        triple = 'x86_64-unknown-linux-musl'
+        triple = 'aarch64-unknown-linux-musl' if target.is_arm else 'x86_64-unknown-linux-musl'
     return ReleaseArtifact(f'just-{tag}-{triple}.tar.gz', Archive.TARBALL, path='just')
 
 
@@ -351,8 +355,9 @@ def lazygit(tag: str, target: Target) -> ReleaseArtifact:
     """Lowercase `linux_x86_64`. It was fetched as `Linux_x86_64` for a while and
     downloaded fine, because GitHub resolves asset paths case-insensitively —
     which then missed the checksum entry recorded under the real name."""
-    suffix = ('darwin_arm64' if target.is_arm else 'darwin_x86_64') if target.is_darwin else 'linux_x86_64'
-    return ReleaseArtifact(f'lazygit_{bare(tag)}_{suffix}.tar.gz', Archive.TARBALL, path='lazygit')
+    system = 'darwin' if target.is_darwin else 'linux'
+    arch = 'arm64' if target.is_arm else 'x86_64'
+    return ReleaseArtifact(f'lazygit_{bare(tag)}_{system}_{arch}.tar.gz', Archive.TARBALL, path='lazygit')
 
 
 def mermaid_ascii(tag: str, target: Target) -> ReleaseArtifact:
@@ -365,10 +370,8 @@ def mermaid_ascii(tag: str, target: Target) -> ReleaseArtifact:
 
 def neovim(tag: str, target: Target) -> ReleaseArtifact:
     """Installs a tree rather than a binary: `bin/nvim` plus its runtime."""
-    if target.is_darwin:
-        stem = 'nvim-macos-arm64' if target.is_arm else 'nvim-macos-x86_64'
-    else:
-        stem = 'nvim-linux-x86_64'
+    system = 'macos' if target.is_darwin else 'linux'
+    stem = f'nvim-{system}-{"arm64" if target.is_arm else "x86_64"}'
     return ReleaseArtifact(f'{stem}.tar.gz', Archive.TARBALL, path=f'{stem}/bin/nvim', tree=True)
 
 
@@ -385,10 +388,8 @@ def ntfy(tag: str, target: Target) -> ReleaseArtifact:
 def shellcheck(tag: str, target: Target) -> ReleaseArtifact:
     """`aarch64` where everything else says arm64, dots where everything else
     says dashes, and the only `.tar.xz` in the set."""
-    if target.is_darwin:
-        suffix = 'darwin.aarch64' if target.is_arm else 'darwin.x86_64'
-    else:
-        suffix = 'linux.x86_64'
+    system = 'darwin' if target.is_darwin else 'linux'
+    suffix = f'{system}.{"aarch64" if target.is_arm else "x86_64"}'
     return ReleaseArtifact(f'shellcheck-{tag}.{suffix}.tar.xz', Archive.TARBALL, path=f'shellcheck-{tag}/shellcheck')
 
 
@@ -440,34 +441,29 @@ def tenv(tag: str, target: Target) -> ReleaseArtifact:
 
 def terraformer(tag: str, target: Target) -> ReleaseArtifact:
     """`all` is the provider bundle; the per-provider builds are not what is declared."""
-    if target.is_darwin:
-        suffix = 'darwin-arm64' if target.is_arm else 'darwin-amd64'
-    else:
-        suffix = 'linux-amd64'
-    return ReleaseArtifact(f'terraformer-all-{suffix}', Archive.RAW)
+    system = 'darwin' if target.is_darwin else 'linux'
+    arch = 'arm64' if target.is_arm else 'amd64'
+    return ReleaseArtifact(f'terraformer-all-{system}-{arch}', Archive.RAW)
 
 
 def tflint(tag: str, target: Target) -> ReleaseArtifact:
     """The asset carries no version at all, so the tag appears only in the path."""
-    suffix = ('darwin_arm64' if target.is_arm else 'darwin_amd64') if target.is_darwin else 'linux_amd64'
-    return ReleaseArtifact(f'tflint_{suffix}.zip', Archive.ZIP, path='tflint')
+    system = 'darwin' if target.is_darwin else 'linux'
+    arch = 'arm64' if target.is_arm else 'amd64'
+    return ReleaseArtifact(f'tflint_{system}_{arch}.zip', Archive.ZIP, path='tflint')
 
 
 def tree_sitter(tag: str, target: Target) -> ReleaseArtifact:
     """`x64`, not `x86_64` or `amd64`, and a bare gzip rather than a tarball."""
-    if target.is_darwin:
-        suffix = 'macos-arm64' if target.is_arm else 'macos-x64'
-    else:
-        suffix = 'linux-x64'
-    return ReleaseArtifact(f'tree-sitter-{suffix}.gz', Archive.GZIP)
+    system = 'macos' if target.is_darwin else 'linux'
+    arch = 'arm64' if target.is_arm else 'x64'
+    return ReleaseArtifact(f'tree-sitter-{system}-{arch}.gz', Archive.GZIP)
 
 
 def trivy(tag: str, target: Target) -> ReleaseArtifact:
     """`macOS-ARM64` and `Linux-64bit`: capitalization and a bit-width, unique here."""
-    if target.is_darwin:
-        suffix = 'macOS-ARM64' if target.is_arm else 'macOS-64bit'
-    else:
-        suffix = 'Linux-64bit'
+    system = 'macOS' if target.is_darwin else 'Linux'
+    suffix = f'{system}-{"ARM64" if target.is_arm else "64bit"}'
     return ReleaseArtifact(f'trivy_{bare(tag)}_{suffix}.tar.gz', Archive.TARBALL, path='trivy')
 
 
@@ -488,7 +484,7 @@ def yazi(tag: str, target: Target) -> ReleaseArtifact:
     if target.is_darwin:
         triple = 'aarch64-apple-darwin' if target.is_arm else 'x86_64-apple-darwin'
     else:
-        triple = 'x86_64-unknown-linux-gnu'
+        triple = 'aarch64-unknown-linux-gnu' if target.is_arm else 'x86_64-unknown-linux-gnu'
     return ReleaseArtifact(f'yazi-{triple}.zip', Archive.ZIP, path=f'yazi-{triple}/yazi', extras=(f'yazi-{triple}/ya',))
 
 
@@ -506,7 +502,7 @@ def zk(tag: str, target: Target) -> ReleaseArtifact:
     if target.is_darwin:
         platform_name, arch = 'macos', ('arm64' if target.is_arm else 'x86_64')
     else:
-        platform_name, arch = 'linux', 'amd64'
+        platform_name, arch = 'linux', ('arm64' if target.is_arm else 'amd64')
     return ReleaseArtifact(f'zk-{tag}-{platform_name}-{arch}.tar.gz', Archive.TARBALL, path='zk')
 
 
