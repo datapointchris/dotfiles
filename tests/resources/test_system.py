@@ -1223,11 +1223,11 @@ def test_every_standing_has_a_finding_and_an_advice_sentence() -> None:
     assert set(system.ADVICE) == set(system.Standing)
 
 
-def test_the_requested_read_covers_brew_and_nothing_else() -> None:
+def test_the_requested_read_covers_the_prefix_managers_and_nothing_else() -> None:
     """`REQUESTED`'s name claims a category and its docstring holds the boundary:
     only a manager whose "installed on request" is comparable to a declaration
-    belongs. pacman and apt own the base system, and on the fleet's Arch box 40 of
-    123 explicitly installed packages appear nowhere in `packages.yml` — `base`,
-    `linux` and `linux-firmware` among them. An addition fails here rather than
-    shipping those rows."""
-    assert set(syspkg.REQUESTED) == {'brew'}
+    belongs. brew and MacPorts each own a prefix of their own. pacman and apt own the
+    base system, and on an Arch box 40 of 123 explicitly installed packages appear
+    nowhere in `packages.yml` — `base`, `linux` and `linux-firmware` among them. An
+    addition fails here rather than shipping those rows."""
+    assert set(syspkg.REQUESTED) == {'brew', 'port'}

@@ -999,9 +999,16 @@ steps:
   # link was undone is reported by a check that installs nothing.
   - name: psql-linked
     description: libpq force-linked, which is what puts psql on PATH
-    os_family: darwin
+    package_manager: brew
     requires_package: psql
     needs_root: false
+  # A versioned port installs its command under a versioned name, such as
+  # kubectl-1.38, and joins a select group. The plain kubectl, helm, ruby, aws and
+  # psql reach PATH only once their group has an option chosen.
+  - name: port-selections
+    description: Each requested port's option chosen in its MacPorts select group, which puts its plain command on PATH
+    package_manager: port
+    needs_root: true
 
   # Each of these is a setting an app or System Settings keeps, which a new Mac
   # starts without and no `defaults` key reaches.

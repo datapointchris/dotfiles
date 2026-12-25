@@ -44,11 +44,13 @@ def scanned_directories() -> tuple[Path, ...]:
     A layer a Mac's coordinates rule out is absent because `sources` never
     yields it, not because anything here exempts it by name. `home` only shapes
     the destination, which nothing in this file reads.
+
+    Each macOS manager is asked rather than each bundle, because a MacPorts Mac
+    writes its axes out and no bundle names it.
     """
     directories: dict[Path, None] = {}
-    for coordinates in axes.PLATFORM_BUNDLES.values():
-        if coordinates.os_family is not OSFamily.DARWIN:
-            continue
+    for manager in sorted(axes.MACOS_MANAGERS):
+        coordinates = axes.Coordinates(manager, OSFamily.DARWIN, axes.DisplayStack.AQUA, axes.Virtualization.NONE)
         for source, _destination, _origin in core.sources(REPO, coordinates, Path('/')):
             if source.is_dir():
                 directories[source] = None

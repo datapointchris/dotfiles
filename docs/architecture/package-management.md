@@ -69,10 +69,44 @@ which put the whole toolchain on every box that installs one Rust CLI.
 
 ### Tier 3: System Package Managers (Stable)
 
-apt, brew and pacman, into `/usr/bin` at the lowest PATH priority. Use them for
+apt, pacman, brew and MacPorts, at the lowest PATH priority. Use them for
 system utilities whose version does not matter, and for anything dragging large
 multimedia or compiled dependencies behind it. Read the roster with
 `dotfiles packages list --source system_packages`.
+
+#### Intel Macs take their formulas from MacPorts, with brew kept for casks
+
+Homebrew builds no new bottles for Intel Macs. Every formula upgrade there
+becomes a source build. When one stops halfway, the binaries linked against it
+lose their libraries. MacPorts still publishes Intel binaries for the current
+macOS releases. So when a profile names the `port` manager, each
+`system_packages` row installs from its `port:` column. Its installer family is
+`port`, `cask` and `mas`. brew stays on the box for casks alone, because
+MacPorts carries no GUI app bundles. The cask bootstrap registers the taps, since
+no formula install runs on that box to do it.
+
+A row with no `port:` name is skipped on such a box. Some rows have no port at
+all, and some have a port that fails every build on the Intel builder. Each such
+row carries a comment saying which. Keeping brew in the family as a fallback was
+rejected. It would put the whole-manager `brew upgrade` back into every run.
+
+Darwin detection asks for `port` before `brew`. A MacPorts Mac still has brew
+installed, so asking brew first would report the profile's manager as wrong.
+
+MacPorts installs versioned tools such as `kubectl-1.38` and `ruby40` without
+their plain command. Its `port select` groups choose which one `kubectl` or
+`ruby` names. The `port-selections` step in `install/system.yml` selects an
+option only where a requested port owns it and the group has nothing chosen.
+That leaves a dependency's option unselected, such as the Python that another port needs.
+A table of port to option was rejected, because it would drift with each version
+bump.
+
+`port outdated` reads the local ports tree. Only a `selfupdate` refreshes that
+tree. The refresh before each install runs it, as brew refreshes its tap clone.
+`port-maintenance` in `shell/pkg/port/` runs it by hand with the upgrade and the
+cleanup. MacPorts itself installs from the release `.pkg` for the box's macOS
+major. The bootstrap checks it against GitHub's published sha256 digest, because
+the release's own checksum file lists no sha256.
 
 #### A profile takes every system package or none
 

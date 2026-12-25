@@ -44,6 +44,7 @@ from dotfiles import paths
 from dotfiles import processes
 from dotfiles import tool_homes
 from dotfiles import versions
+from dotfiles.coordinates import MACPORTS_PORT
 from dotfiles.coordinates import OSFamily
 from dotfiles.coordinates import Target
 from dotfiles.output import err_console
@@ -768,6 +769,8 @@ TOOL_PATH_DIRS = (
     under_home(CARGO_BIN),
     under_home(GO_BIN),
     str(GO_ROOT / 'bin'),
+    str(MACPORTS_PORT.parent),
+    '/opt/local/sbin',
     '/opt/homebrew/bin',
     '/opt/homebrew/sbin',
     '/usr/local/bin',

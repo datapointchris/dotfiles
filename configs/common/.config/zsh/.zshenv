@@ -25,12 +25,13 @@ fi
 # nothing could run `go version -m` to read them.
 #
 # /opt/homebrew is Homebrew's prefix on Apple silicon, and no macOS default PATH
-# names it, where Intel's /usr/local/bin is on every one.
+# names it, where Intel's /usr/local/bin is on every one. /opt/local is MacPorts',
+# ahead of both so a Mac that takes MacPorts runs its ports.
 #
 # The cargo and Go bins come from the homes the file above set. Held to
 # toolchain.TOOL_PATH_DIRS by tests/cli/test_apply.py, which is the only thing that
 # stops this line and that tuple drifting apart again.
-export PATH="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local/share/npm/bin:$HOME/.local/bin:$CARGO_HOME/bin:$GOPATH/bin:/usr/local/go/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"
+export PATH="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local/share/npm/bin:$HOME/.local/bin:$CARGO_HOME/bin:$GOPATH/bin:/usr/local/go/bin:/opt/local/bin:/opt/local/sbin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"
 
 # terraform checks for a new release on each run, and keeps that check in
 # ~/.terraform.d, which no variable moves.

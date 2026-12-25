@@ -17,7 +17,9 @@ macos_taps:
 # ================================================================
 # SYSTEM PACKAGES
 # ================================================================
-# Installed via OS package managers: apt (Ubuntu), pacman (Arch), brew (macOS)
+# Installed via OS package managers: apt (Ubuntu), pacman (Arch), brew (macOS),
+# and port (MacPorts, on a Mac whose profile names it, for Intel binaries brew does
+# not build). A MacPorts Mac keeps brew for its casks alone.
 # Omit a platform if the tool is installed via other methods
 # A tool absent here is installed by the section it does appear in:
 #   dotfiles packages list --source <x>
@@ -59,6 +61,7 @@ system_packages:
     apt: ca-certificates
     pacman: ca-certificates
     brew: ca-certificates
+    port: curl-ca-bundle
     description: SSL/TLS certificates
 
   # `brew: pkgconf`, not pkg-config. Homebrew retired the pkg-config formula and
@@ -70,6 +73,7 @@ system_packages:
     apt: pkg-config
     pacman: pkgconf
     brew: pkgconf
+    port: pkgconf
     description: Build configuration tool
 
   # Node.js — the system package is the floor, not the version projects build
@@ -87,6 +91,7 @@ system_packages:
   # non-interactive shell. fnm is a binary and does not have that problem.
   - name: nodejs
     brew: node
+    port: nodejs26
     pacman: nodejs
     apt: nodejs
     description: Node.js runtime (brew's node bundles npm; Arch/Debian split npm out)
@@ -94,6 +99,7 @@ system_packages:
   - name: npm
     pacman: npm
     apt: npm
+    port: npm11
     description: npm package manager (separate package on Arch/Debian; bundled with brew node)
 
   - name: libssl-dev
@@ -122,16 +128,19 @@ system_packages:
     apt: git
     pacman: git
     brew: git
+    port: git
     description: Version control system
 
   - name: awscli
     brew: awscli
+    port: py314-awscli2
     description: AWS CLI (macOS only - Linux uses official installer)
 
   - name: curl
     apt: curl
     pacman: curl
     brew: curl
+    port: curl
     description: Transfer data with URLs
 
   - name: man-db
@@ -151,12 +160,14 @@ system_packages:
     apt: wget
     pacman: wget
     brew: wget
+    port: wget
     description: File retrieval
 
   - name: unzip
     apt: unzip
     pacman: unzip
     brew: unzip
+    port: unzip
     description: Archive extraction
 
   # macOS is the SINGLE exception to the uniform github_releases install (see that
@@ -165,6 +176,7 @@ system_packages:
   # covers Apple Silicon too, so all Macs use it. Every other platform uses github_releases.
   - name: atuin
     brew: atuin
+    port: atuin
     command: atuin
     description: SQLite-backed shell history capturing command, exit, cwd, and session
     tags: [cli, shell, history]
@@ -177,6 +189,7 @@ system_packages:
   - name: tokei
     pacman: tokei
     brew: tokei
+    port: tokei
     description: Code statistics (lines of code, language breakdown)
     tags: [cli, development]
 
@@ -184,6 +197,7 @@ system_packages:
     apt: tmux
     pacman: tmux
     brew: tmux
+    port: tmux
     description: Terminal multiplexer
     tags: [cli, terminal]
 
@@ -193,6 +207,7 @@ system_packages:
     apt: xz-utils
     pacman: xz
     brew: xz
+    port: xz
     description: XZ compression tools (tar needs them for .tar.xz assets)
     tags: [cli, system]
 
@@ -200,6 +215,7 @@ system_packages:
     apt: jq
     pacman: jq
     brew: jq
+    port: jq
     description: JSON processor
 
   - name: bc
@@ -226,24 +242,28 @@ system_packages:
     apt: diffstat
     pacman: diffstat
     brew: diffstat
+    port: diffstat
     description: Histogram of insertions and deletions per file from a diff or patch
 
   - name: tree
     apt: tree
     pacman: tree
     brew: tree
+    port: tree
     description: Directory tree visualization
 
   - name: htop
     apt: htop
     pacman: htop
     brew: htop
+    port: htop
     description: Interactive process viewer
 
   - name: btop
     apt: btop
     pacman: btop
     brew: btop
+    port: btop
     description: Resource monitor with themeable UI
     tags: [cli, tui]
 
@@ -251,6 +271,7 @@ system_packages:
     apt: lnav
     pacman: lnav
     brew: lnav
+    port: lnav
     description: Log file navigator with format auto-detection, SQL queries, and live tail
     tags: [cli, tui, search]
 
@@ -303,33 +324,39 @@ system_packages:
   - name: kubectl
     pacman: kubectl
     brew: kubernetes-cli
+    port: kubectl-1.38
     description: Kubernetes CLI (brew formula is kubernetes-cli; kubectl is an alias)
     tags: [cli, kubernetes]
 
   - name: helm
     pacman: helm
     brew: helm
+    port: helm-4.3
     description: Kubernetes package manager
     tags: [cli, kubernetes]
 
   - name: k9s
     pacman: k9s
     brew: k9s
+    port: k9s
     description: Terminal UI for Kubernetes clusters
     tags: [cli, tui, kubernetes]
 
   - name: kubectx
     pacman: kubectx
     brew: kubectx
+    port: kubectx
     description: Fast Kubernetes context and namespace switcher (provides kubectx and kubens)
     tags: [cli, kubernetes]
 
   - name: stern
     pacman: stern
     brew: stern
+    port: stern
     description: Multi-pod log tailing for Kubernetes
     tags: [cli, kubernetes]
 
+  # No port: MacPorts' minikube has failed every build on its Intel Sequoia builder.
   - name: minikube
     pacman: minikube
     brew: minikube
@@ -339,6 +366,7 @@ system_packages:
   # Programming Languages
   - name: ruby
     brew: ruby
+    port: ruby40
     description: Ruby programming language (macOS only in Brewfile)
 
   # Language Servers
@@ -347,11 +375,13 @@ system_packages:
   - name: lua-language-server
     pacman: lua-language-server
     brew: lua-language-server
+    port: lua-language-server
     description: Lua LSP
 
   - name: marksman
     pacman: marksman
     brew: marksman
+    port: marksman
     description: Markdown LSP (shares markdown buffers with zk; see nvim core/autocmds.lua)
 
   # Linters & Formatters
@@ -361,6 +391,7 @@ system_packages:
     apt: shfmt
     pacman: shfmt
     brew: shfmt
+    port: shfmt
     description: Shell script formatter
 
   # Note: hadolint moved to github_releases for consistent versioning across platforms
@@ -369,6 +400,7 @@ system_packages:
     apt: rclone
     pacman: rclone
     brew: rclone
+    port: rclone
     description: Cloud storage sync and management
 
   # FUSE runtime dependency for mount-s3 (see custom_installers). Linux only —
@@ -385,12 +417,14 @@ system_packages:
     apt: rsync
     pacman: rsync
     brew: rsync
+    port: rsync
     description: Fast incremental file transfer
 
   - name: direnv
     apt: direnv
     pacman: direnv
     brew: direnv
+    port: direnv
     description: Per-directory environment variables
 
   # Security
@@ -398,6 +432,7 @@ system_packages:
     apt: gnupg
     pacman: gnupg
     brew: gnupg
+    port: gnupg2
     command: gpg
     description: GPG encryption
 
@@ -405,6 +440,7 @@ system_packages:
     apt: age
     pacman: age
     brew: age
+    port: age
     description: Modern file encryption tool (used by sops)
 
   # macOS has Keychain; this is the Secret Service provider Linux CLIs
@@ -418,12 +454,14 @@ system_packages:
     apt: ffmpeg
     pacman: ffmpeg
     brew: ffmpeg
+    port: ffmpeg
     description: Video/audio processing
 
   - name: imagemagick
     apt: imagemagick
     pacman: imagemagick
     brew: imagemagick
+    port: ImageMagick7
     command: magick
     description: Image processing
 
@@ -431,6 +469,7 @@ system_packages:
     apt: poppler-utils
     pacman: poppler
     brew: poppler
+    port: poppler
     command: pdftotext
     description: PDF rendering library (provides pdftoppm, pdftotext, etc.)
 
@@ -438,11 +477,13 @@ system_packages:
     apt: chafa
     pacman: chafa
     brew: chafa
+    port: chafa
     description: Image to ASCII converter (used by Yazi for image preview)
 
   - name: librsvg
     pacman: librsvg
     brew: librsvg
+    port: librsvg
     command: rsvg-convert
     description: SVG rendering library (provides rsvg-convert, which renders a drawing's SVG to PNG)
 
@@ -453,32 +494,38 @@ system_packages:
     apt: 7zip-standalone
     pacman: 7zip
     brew: sevenzip
+    port: 7zip
     command: 7zz
     description: 7-Zip compression (provides 7zz command on all platforms)
 
   # macOS-Specific Tools
   - name: gnu-sed
     brew: gnu-sed
+    port: gsed
     command: gsed
     description: GNU sed (macOS only, available as gsed)
 
   - name: gnu-tar
     brew: gnu-tar
+    port: gnutar
     command: gtar
     description: GNU tar (macOS only, available as gtar)
 
   - name: grep
     brew: grep
+    port: grep
     command: ggrep
     description: GNU grep (macOS only)
 
   - name: coreutils
     brew: coreutils
+    port: coreutils
     command: gls
     description: GNU core utilities (macOS only, g-prefixed)
 
   - name: findutils
     brew: findutils
+    port: findutils
     command: gfind
     description: GNU find utilities (macOS only)
 
@@ -486,28 +533,34 @@ system_packages:
   # command line, short and long flags, file and fd forms.
   - name: flock
     brew: flock
+    port: flock
     description: Take a file lock around a command (macOS only)
 
   - name: gawk
     brew: gawk
+    port: gawk
     command: gawk
     description: GNU awk (macOS only, default awk is nawk)
 
+  # No port: MacPorts' mas has failed every build on its Intel Sequoia builder.
   - name: mas
     brew: mas
     description: Mac App Store CLI (macOS only)
 
   - name: duti
     brew: duti
+    port: duti
     description: File association manager (macOS only)
 
   # Homebrew signs its build with the virtualization entitlement that Apple's
   # framework demands, and ships an arm64 bottle.
   - name: vfkit
     brew: vfkit
+    port: vfkit
     description: Run a Linux virtual machine through Apple's Virtualization framework (macOS only)
 
 
+  # No port: MacPorts carries no git-secrets.
   - name: git-secrets
     brew: git-secrets
     description: Prevent committing secrets (macOS Brewfile)
@@ -517,18 +570,21 @@ system_packages:
     apt: bash
     pacman: bash
     brew: bash
+    port: bash
     description: Bash shell (macOS default is outdated)
 
   - name: parallel
     apt: parallel
     pacman: parallel
     brew: parallel
+    port: parallel
     description: Execute jobs in parallel
 
   - name: watch
     apt: procps
     pacman: procps-ng
     brew: watch
+    port: watch
     description: Execute program periodically (used in watchports alias)
 
   # Network Tools
@@ -537,6 +593,7 @@ system_packages:
     apt: nmap
     pacman: nmap
     brew: nmap
+    port: nmap
     excludes_virtualization: wsl
     description: Network scanner
 
@@ -554,6 +611,7 @@ system_packages:
     apt: mpv
     pacman: mpv
     brew: mpv
+    port: mpv
     description: Media player (used by Yazi for video playback)
 
   - name: mpv-mpris
@@ -565,18 +623,21 @@ system_packages:
     apt: yt-dlp
     pacman: yt-dlp
     brew: yt-dlp
+    port: yt-dlp
     description: The real yt-dlp, which ypl play hands mpv after a turn at ypl's door. Where ypl is installed, the yt-dlp app ahead of it on PATH sends a typed yt-dlp to ypl ytdlp
 
   - name: graphviz
     apt: graphviz
     pacman: graphviz
     brew: graphviz
+    port: graphviz
     description: Graph visualization
 
   - name: figlet
     apt: figlet
     pacman: figlet
     brew: figlet
+    port: figlet
     description: ASCII art text
 
   # Security & Development Tools
@@ -585,6 +646,7 @@ system_packages:
     apt: mkcert
     pacman: mkcert
     brew: mkcert
+    port: mkcert
     excludes_virtualization: wsl
     description: Local HTTPS certificates for development
 
@@ -592,6 +654,7 @@ system_packages:
     apt: postgresql-client
     pacman: postgresql
     brew: libpq
+    port: postgresql18
     description: PostgreSQL client (psql CLI for database connections)
     # Notes:
     # - macOS: libpq is keg-only, so psql exists only once it is force-linked —
@@ -607,8 +670,10 @@ system_packages:
 
   - name: terminal-notifier
     brew: terminal-notifier
+    port: terminal-notifier
     description: macOS notifications from terminal (macOS only)
 
+  # No port: MacPorts carries no JankyBorders.
   - name: borders
     brew: borders
     description: macOS colored window borders
@@ -618,13 +683,18 @@ system_packages:
   # Now Playing. Each stands in for a waybar module that reads Linux's own source.
   - name: sketchybar
     brew: sketchybar
+    port: sketchybar
     description: macOS status bar, drawn in place of the menu bar
+  # No port: it reads Apple silicon sensors, and a Mac takes MacPorts for the Intel
+  # binaries brew does not build.
   - name: macmon
     brew: macmon
     description: Apple silicon CPU, memory and temperature readings without sudo
   - name: switchaudio-osx
     brew: switchaudio-osx
+    port: switchaudio-osx
     description: Lists and switches macOS audio outputs (provides SwitchAudioSource)
+  # No port: MacPorts carries no media-control.
   - name: media-control
     brew: media-control
     description: Reads macOS Now Playing, which macOS 15.4 closed to unentitled programs
@@ -768,6 +838,7 @@ system_packages:
 
   - name: newsboat
     brew: newsboat
+    port: newsboat
     pacman: newsboat
     description: RSS/Atom feed reader for the terminal
     tags: [cli, communication]
@@ -852,6 +923,7 @@ system_packages:
 
   - name: ollama
     brew: ollama
+    port: ollama
     description: Local LLM server for embeddings, on the Apple silicon GPU
 
 # ================================================================

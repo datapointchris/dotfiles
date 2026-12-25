@@ -34,6 +34,7 @@ class PackageManager(enum.StrEnum):
     APT = 'apt'
     PACMAN = 'pacman'
     BREW = 'brew'
+    MACPORTS = 'port'
     WINGET = 'winget'
 
 
@@ -60,6 +61,7 @@ INSTALLER_FAMILIES: dict[PackageManager, tuple[str, ...]] = {
     PackageManager.APT: ('apt',),
     PackageManager.PACMAN: ('pacman', 'aur'),
     PackageManager.BREW: ('brew', 'cask', 'mas'),
+    PackageManager.MACPORTS: ('port', 'cask', 'mas'),
     PackageManager.WINGET: ('winget',),
 }
 """A package manager selects a *family* of installers, not one.
@@ -69,12 +71,24 @@ archlinux-personal; reading `brew` as one drops all 21 casks and 12 Mac App Stor
 apps from macos-personal. Both machines would install and neither would say
 anything was missing.
 
+MacPorts takes a Mac's formulas and leaves its casks to brew. Homebrew builds no
+Intel bottles, so an Intel Mac's formulas compile from source or fail, while a
+cask downloads the vendor's own app and installs on Intel as before. MacPorts has
+no casks, so brew stays in the family for them alone.
+
 A family of one is still written out, `apt` and `winget` alike.
 `Coordinates.installers` is a total lookup and `registry.by_manager` performs it
 on every system change, so a manager with no row here raises `KeyError` the first
 time a machine declares it — a crash where the missing thing is a table entry
 nobody can see from the traceback.
 """
+
+MACOS_MANAGERS = frozenset({PackageManager.BREW, PackageManager.MACPORTS})
+"""The managers a Mac's formulas can come from. Both carry the `macos` label, so a
+row narrowed to `platform: macos` reaches a MacPorts Mac as it reaches a brew one."""
+
+MACPORTS_PORT = Path('/opt/local/bin/port')
+"""Where the MacPorts installer puts `port`, which a shell started before the install has no PATH to."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -122,7 +136,7 @@ def incoherent(point: Coordinates) -> tuple[str, ...]:
     """
     problems = []
     if point.os_family is OSFamily.DARWIN:
-        if point.package_manager is not PackageManager.BREW:
+        if point.package_manager not in MACOS_MANAGERS:
             problems.append(f'{point.package_manager} is not a macOS package manager')
         if point.virtualization is Virtualization.WSL:
             problems.append('wsl runs Linux; there is no macOS inside it')
@@ -137,6 +151,8 @@ def incoherent(point: Coordinates) -> tuple[str, ...]:
             problems.append('wayland is a Linux display stack; Windows draws through the Desktop Window Manager')
     if point.package_manager is PackageManager.WINGET and point.os_family is not OSFamily.WINDOWS:
         problems.append('winget is a Windows Store client')
+    if point.package_manager is PackageManager.MACPORTS and point.os_family is not OSFamily.DARWIN:
+        problems.append('MacPorts builds for macOS only')
     if point.display_stack is DisplayStack.AQUA and point.os_family is not OSFamily.DARWIN:
         problems.append('aqua is the macOS display stack')
     return tuple(problems)
@@ -175,7 +191,7 @@ def platform_label(declared: Coordinates) -> str:
     header and match a `platform: linux` narrowing, which is the failure mode of
     a default that reads as an answer.
     """
-    if declared.package_manager is PackageManager.BREW:
+    if declared.package_manager in MACOS_MANAGERS:
         return 'macos'
     if declared.package_manager is PackageManager.PACMAN:
         return 'archlinux'
@@ -339,8 +355,14 @@ def package_manager(family: OSFamily) -> PackageManager | None:
     `PATHEXT` only where `os.name` is `nt`, which an MSYS2 interpreter is not —
     it would search for an extensionless `winget` that Windows does not ship, and
     report a machine with winget installed as having no package manager at all.
+
+    MacPorts is asked before brew, because a MacPorts Mac keeps brew for its casks.
+    Asking brew first would tell that Mac, on every run, that its profile names the
+    wrong manager.
     """
     if family is OSFamily.DARWIN:
+        if shutil.which('port') or MACPORTS_PORT.is_file():
+            return PackageManager.MACPORTS
         return PackageManager.BREW if shutil.which('brew') else None
     if family is OSFamily.WINDOWS:
         return PackageManager.WINGET if shutil.which('winget') or shutil.which('winget.exe') else None

@@ -42,6 +42,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from dotfiles import coordinates as axes
 from dotfiles import paths
 from dotfiles.privilege import Escalates
 from dotfiles.privilege import PrivilegeUnavailable
@@ -674,6 +675,91 @@ def link_psql() -> Result:
     if not linked.ok:
         return Result(False, f'brew link --force {KEG_ONLY} exited {linked.returncode}', kind=Kind.COMMAND_FAILED)
     return Result(True, f'{KEG_ONLY} linked, so psql is on PATH', kind=Kind.APPLIED)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MacPorts select groups
+# ─────────────────────────────────────────────────────────────────────────────
+
+PORT_SELECT_DIR = Path('/opt/local/etc/select')
+"""Where each port that joins a select group registers its option, as a file the port owns."""
+
+PROVIDED_BY = ' is provided by: '
+
+
+def port_binary() -> str | None:
+    """`port`, on PATH or where its installer put it, which a launchd agent's PATH may not name."""
+    return shutil.which('port') or (str(axes.MACPORTS_PORT) if axes.MACPORTS_PORT.is_file() else None)
+
+
+def pending_port_selections(port: str) -> dict[str, str] | None:
+    """Each select group with nothing chosen, mapped to the one option a requested port registered.
+
+    A versioned port, such as `kubectl-1.38` or `ruby40`, installs its command under a
+    versioned name and joins a group. The plain `kubectl` or `ruby` reaches PATH only
+    once `port select --set` chooses it. Only an option that a requested port owns
+    counts, so `python313`, pulled in as a dependency, never takes over `python3`.
+
+    A group holding two requested options is left alone, because no declaration says
+    which one the box wants. None means MacPorts could not be asked.
+    """
+    summary = run([port, '-q', 'select', '--summary'], output=Output.QUIET)
+    requested = run([port, '-q', 'echo', 'requested'], output=Output.QUIET)
+    if not summary.ok or not requested.ok:
+        return None
+    # Each row is `<group> <selected> <option>... none`, and quiet mode prints no header.
+    unselected = {
+        fields[0]: [option for option in fields[2:] if option != 'none']
+        for fields in (line.split() for line in summary.stdout.splitlines())
+        if len(fields) >= 2 and fields[1] == 'none'
+    }
+    files = {str(PORT_SELECT_DIR / group / option): (group, option) for group, options in unselected.items() for option in options}
+    if not files:
+        return {}
+    # Not quiet: quiet mode prints the port alone and skips an unowned file, so its
+    # lines could not be matched back to the files asked about.
+    provided = run([port, 'provides', *files], output=Output.QUIET)
+    owners = {path: owner.strip() for path, _, owner in (line.partition(PROVIDED_BY) for line in provided.stdout.splitlines()) if owner}
+    wanted = set(requested.stdout.split())
+    chosen: dict[str, list[str]] = {}
+    for path, (group, option) in files.items():
+        if owners.get(path) in wanted:
+            chosen.setdefault(group, []).append(option)
+    return {group: options[0] for group, options in chosen.items() if len(options) == 1}
+
+
+def port_selections() -> State:
+    port = port_binary()
+    if port is None:
+        return State(Verdict.MISSING, 'MacPorts is not installed yet, so no port has a command to select')
+    pending = pending_port_selections(port)
+    if pending is None:
+        return State(Verdict.UNKNOWN, 'port select --summary or port echo requested failed, so the select groups are unknown')
+    if not pending:
+        return State(Verdict.MATCHED, 'every requested port in a select group has its option chosen')
+    named = ', '.join(f'{group} has {option} installed and none selected' for group, option in sorted(pending.items()))
+    return State(Verdict.MISSING, named)
+
+
+def select_ports(privilege: Escalates) -> Result:
+    """`port select --set` for each pending group. MacPorts writes the links in `/opt/local/bin` as root."""
+    port = port_binary()
+    if port is None:
+        return Result(
+            False, 'MacPorts is not installed, and the stage that supplies it has not run', kind=Kind.PREREQUISITE_MISSING, refused=True
+        )
+    pending = pending_port_selections(port)
+    if pending is None:
+        return Result(False, 'port select --summary or port echo requested failed', kind=Kind.COMMAND_FAILED)
+    for group, option in sorted(pending.items()):
+        try:
+            chosen = privilege.run([port, 'select', '--set', group, option], reason=f'select {option} for {group}')
+        except PrivilegeUnavailable:
+            return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
+        if not chosen.ok:
+            return Result(False, f'port select --set {group} {option} exited {chosen.returncode}', kind=Kind.COMMAND_FAILED)
+    selected = ', '.join(f'{option} for {group}' for group, option in sorted(pending.items()))
+    return Result(True, f'selected {selected}' if pending else 'nothing left to select', kind=Kind.APPLIED if pending else Kind.UNCHANGED)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1414,6 +1500,7 @@ STEPS: dict[str, tuple[Observer, Applier]] = {
     'windows-terminal-resize-keys': (anywhere(windows_terminal_resize_keys), unprivileged(unbind_windows_terminal_resize_keys)),
     'git-template-hooks': (anywhere(git_template_hooks), unprivileged(write_git_template_hooks)),
     'psql-linked': (anywhere(psql_linked), unprivileged(link_psql)),
+    'port-selections': (anywhere(port_selections), escalating(select_ports)),
     'etc-hosts-sudo-grant': (anywhere(hosts_write_granted), escalating(grant_hosts_write)),
     'startup-chime-muted': (anywhere(startup_chime_muted), escalating(mute_startup_chime)),
     'vivaldi-default-browser': (anywhere(vivaldi_default_browser), unprivileged(make_vivaldi_default_browser)),

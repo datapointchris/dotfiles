@@ -1275,6 +1275,7 @@ PACKAGED_NODE: dict[coordinates.PackageManager, tuple[Path, ...]] = {
     coordinates.PackageManager.PACMAN: (Path('/usr/bin/node'),),
     coordinates.PackageManager.APT: (Path('/usr/bin/node'),),
     coordinates.PackageManager.BREW: tuple(prefix / 'node' for prefix in bootstrap.BREW_PREFIXES),
+    coordinates.PackageManager.MACPORTS: (coordinates.MACPORTS_PORT.parent / 'node',),
 }
 """Where the `nodejs` system package puts `node`, by package manager.
 
@@ -1689,14 +1690,18 @@ def bootstrap_manager(manager: str, session: MachineContext, privilege: Escalate
     Routed here rather than dispatched inside `providers.bootstrap`, for the same
     reason every other route is: this module is where a provider is matched to the
     mechanism that serves it, and the mechanism modules stay ignorant of the
-    session. Four of the seven managers need nothing, and saying so as a fallthrough
+    session. Four of the eight managers need nothing, and saying so as a fallthrough
     keeps `apt` and `pacman` from paying for a table lookup they would never use.
+
+    A cask registers the taps as well as a formula does, because a MacPorts Mac
+    installs its casks with no brew formulas in its run, and AeroSpace's cask lives in
+    a tap. On a brew Mac both groups register them, and the second pass is a no-op.
     """
-    if manager == 'brew':
+    if manager in ('brew', 'cask'):
         ready = bootstrap.homebrew()
         return ready if not ready.ok else bootstrap.taps(session.catalog.macos_taps)
-    if manager == 'cask':
-        return bootstrap.homebrew()
+    if manager == 'port':
+        return bootstrap.macports(privilege)
     if manager == 'aur':
         return bootstrap.aur()
     if manager == 'flatpak':

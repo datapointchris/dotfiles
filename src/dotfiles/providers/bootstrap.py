@@ -1,9 +1,10 @@
 """Getting a package manager onto the machine, which is not a package install.
 
-Three procedures with nothing in common with `pacman -S` and not much in common
-with each other. Homebrew arrives as a shell script from its own project; yay is
-an AUR package, so it has to be built before there is anything that builds AUR
-packages; flatpak needs a remote before `flatpak install` can name anything.
+Four procedures with nothing in common with `pacman -S` and not much in common
+with each other. Homebrew arrives as a shell script from its own project; MacPorts
+as an installer package from its own releases; yay is an AUR package, so it has to
+be built before there is anything that builds AUR packages; flatpak needs a remote
+before `flatpak install` can name anything.
 
 Each is a **precondition of a provider**, in the shape `cargo.binstall` took: it
 runs only when something needing it is planned, it is idempotent, and it answers
@@ -15,7 +16,7 @@ the bootstrap while still running the payload — `brew install` without the ste
 that provides `brew`. That stays unreachable only for as long as every manifest
 happens to declare a tier.
 
-None of the three is a declared package, and that is the point rather than an
+None of the four is a declared package, and that is the point rather than an
 omission: a manager declared as one of its own packages would need itself to
 install itself.
 """
@@ -23,13 +24,20 @@ install itself.
 from __future__ import annotations
 
 import os
+import platform
+import re
 import shutil
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from dotfiles import coordinates
+from dotfiles import downloads
+from dotfiles import github_release
 from dotfiles import processes
 from dotfiles.privilege import Escalates
+from dotfiles.privilege import PrivilegeUnavailable
+from dotfiles.privilege import refusal
 from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
@@ -94,15 +102,83 @@ def placed_prefix() -> Path | None:
 
 
 def not_yet_bootstrapped(installers: Sequence[str]) -> frozenset[str]:
-    """This machine's installers that `homebrew` has not put on it yet.
+    """This machine's installers that `homebrew` or `macports` has not put on it yet.
 
     Each has installed nothing, so its packages read as missing and their install
     runs the bootstrap. Read as unaskable instead, a fresh Mac planned no install
     and so never bootstrapped Homebrew.
     """
-    if shutil.which('brew') or placed_prefix() is not None:
-        return frozenset()
-    return frozenset(installer for installer in installers if installer in HOMEBREW_MANAGERS)
+    absent: set[str] = set()
+    if not shutil.which('brew') and placed_prefix() is None:
+        absent.update(installer for installer in installers if installer in HOMEBREW_MANAGERS)
+    if 'port' in installers and not macports_present():
+        absent.add('port')
+    return frozenset(absent)
+
+
+MACPORTS_REPO = 'macports/macports-base'
+
+
+def macports_present() -> bool:
+    return bool(shutil.which('port')) or coordinates.MACPORTS_PORT.is_file()
+
+
+def macports(privilege: Escalates) -> Result:
+    """MacPorts itself, from its release's installer for this macOS.
+
+    macports-base publishes one `.pkg` per macOS release, named
+    `MacPorts-<version>-<macOS major>-<name>.pkg`, so the major alone picks it and no
+    table of release names is kept here. The installer writes `/opt/local` as root,
+    so it runs through `privilege`, where a person answers sudo's prompt.
+
+    GitHub's digest of the stored asset is the check. The release's own `.chk.txt`
+    writes `SHA256(<file>)= <hex>`, a shape `checksum_for_asset` does not read.
+    """
+    if shutil.which('port'):
+        return Result(True, '', kind=Kind.UNCHANGED)
+    if coordinates.MACPORTS_PORT.is_file():
+        toolchain.put_on_path(coordinates.MACPORTS_PORT.parent)
+        return Result(True, '', kind=Kind.UNCHANGED)
+
+    major = platform.mac_ver()[0].split('.')[0]
+    if not major:
+        return Result(False, 'MacPorts installs on macOS only', kind=Kind.UNSUPPORTED_HERE)
+    try:
+        tag = github_release.latest_version(MACPORTS_REPO)
+    except github_release.Unreadable as unread:
+        return Result(False, str(unread), kind=Kind.VERSION_UNRESOLVED)
+    if tag is None:
+        return Result(False, f'{MACPORTS_REPO} lists no release', kind=Kind.VERSION_UNRESOLVED)
+    published = github_release.release_assets(MACPORTS_REPO, tag)
+    if not published:
+        return Result(False, f'could not read the assets of {MACPORTS_REPO} {tag}', kind=Kind.VERSION_UNRESOLVED)
+    pattern = re.compile(rf'MacPorts-[\d.]+-{re.escape(major)}-\w+\.pkg')
+    asset = next((name for name in sorted(published) if pattern.fullmatch(name)), None)
+    if asset is None:
+        return Result(False, f'{MACPORTS_REPO} {tag} publishes no installer for macOS {major}', kind=Kind.UNSUPPORTED_HERE)
+    digest = github_release.published_digest(published, asset)
+    if not digest:
+        return Result(False, f'GitHub publishes no digest for {asset}, so it cannot be verified', kind=Kind.UNVERIFIED)
+
+    with tempfile.TemporaryDirectory(prefix='dotfiles-macports-') as scratch:
+        package = Path(scratch) / asset
+        url = f'https://github.com/{MACPORTS_REPO}/releases/download/{tag}/{asset}'
+        fetched = downloads.fetch(url, package, repo=MACPORTS_REPO, tag=tag, asset_name=asset)
+        if not fetched:
+            return Result(False, f'could not download {asset}: {fetched.reason}', kind=Kind.DOWNLOAD_FAILED)
+        if github_release.compared(package, asset, digest) is not github_release.Verification.VERIFIED:
+            return Result(False, f'{asset} does not match the digest GitHub publishes for it', kind=Kind.UNVERIFIED)
+        try:
+            installed = privilege.run(
+                ['installer', '-pkg', str(package), '-target', '/'], reason=f'install MacPorts from {asset}', output=Output.STREAM
+            )
+        except PrivilegeUnavailable:
+            return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
+
+    if not installed.ok:
+        return Result(False, f'installer -pkg {asset} exited {installed.returncode}', kind=Kind.COMMAND_FAILED)
+    toolchain.put_on_path(coordinates.MACPORTS_PORT.parent)
+    return Result(True, f'MacPorts {tag} installed from {asset}', kind=Kind.APPLIED)
 
 
 def taps(wanted: Sequence[str]) -> Result:

@@ -514,17 +514,19 @@ class SystemPackage(Entry):
 
     section: ClassVar[str] = 'system_packages'
 
-    MANAGERS: ClassVar[tuple[str, ...]] = ('pacman', 'apt', 'brew', 'aur')
-    """The four manager columns below, in the order a package is preferred from.
+    MANAGERS: ClassVar[tuple[str, ...]] = ('pacman', 'apt', 'port', 'brew', 'aur')
+    """The five manager columns below, in the order a package is preferred from.
 
     The one list of them: `syspkg.PREFERENCE`, `declaration.PLATFORM_FIELDS` and
     every reader that asks each column in turn read this. The AUR is last because a
     package in both the official repos and the AUR should come from the repos, where
-    it is built and signed rather than compiled on the machine.
+    it is built and signed rather than compiled on the machine. MacPorts comes before
+    brew because a Mac takes MacPorts for the Intel binaries brew does not build.
     """
 
     apt: str = ''
     pacman: str = ''
+    port: str = ''
     brew: str = ''
     aur: str = ''
 

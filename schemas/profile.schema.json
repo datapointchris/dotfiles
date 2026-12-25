@@ -346,6 +346,7 @@
             "apt",
             "pacman",
             "brew",
+            "port",
             "winget"
           ]
         },

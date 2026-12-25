@@ -291,6 +291,11 @@ formula still has an Intel bottle — the bare macOS keys are Intel:
 curl -sf https://formulae.brew.sh/api/formula/<name>.json | jq -r '.bottle.stable.files | keys | join(" ")'
 ```
 
+**When an Intel Mac's profile names the `port` manager, the box installs its formulas from MacPorts
+binaries** and keeps brew for casks alone. None of the brew failures above reach it. Its ports install
+as root under `/opt/local`, so its system apply needs sudo as pacman's does.
+`docs/architecture/package-management.md` holds why, and which rows have no port.
+
 **macOS**: `.zshrc` prepends the GNU tools unprefixed, so an interactive shell and what it starts get
 them. `.zshenv` does not. So a process started outside an interactive shell, such as a launchd job, a
 GUI app's git or the `claude` a tmux pane starts, finds the BSD tools first. A script that may run there

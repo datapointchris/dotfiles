@@ -4,8 +4,8 @@ The managers differ in three ways and agree on everything else, so each is one
 `Manager` record in `MANAGERS` plus one function, rather than an installer apiece.
 
 **Root is per manager, not per package.** pacman and apt write to the system and
-escalate; brew owns its own prefix and must *not* be run under sudo, which it
-refuses outright; yay escalates itself per operation and breaks if handed a
+escalate, and so does MacPorts, which writes `/opt/local` as root; brew owns its
+own prefix and must *not* be run under sudo, which it refuses outright; yay escalates itself per operation and breaks if handed a
 prefix it did not ask for. Getting that backwards is not a style question — `sudo
 brew` is an error message, and `sudo yay` is a build running as root.
 
@@ -123,15 +123,22 @@ class Manager:
     refresh: tuple[str, ...] = ()
     """What has to happen once before the first install. brew, yay, mas and flatpak
     refresh themselves as part of installing, so naming one here would be a second
-    download of the same index."""
+    download of the same index.
+
+    `port selfupdate` syncs the ports tree and updates MacPorts itself. `port
+    outdated` reads that tree, so a MacPorts Mac sees a newer version only once a
+    `selfupdate` has run, which this refresh does before each install. brew's tap
+    clone goes stale between installs the same way.
+    """
 
     owner_query: tuple[str, ...] = ()
     """How to ask which package a file on disk came from.
 
-    Only the two managers that own paths outside a prefix of their own, because this
-    answers one question: whether a second copy of a declared binary is something the
-    machine asked for. brew needs no query, because `cellar_formula` reads its answer
-    off the link. A cask, an App Store app and a flatpak put nothing on PATH to
+    Only the managers whose answer is not on disk, because this answers one question:
+    whether a second copy of a declared binary is something the machine asked for.
+    brew needs no query, because `cellar_formula` reads its answer off the link.
+    MacPorts writes its files straight into `/opt/local/bin`, so it is asked, and
+    `-q` makes it print the port's bare name. A cask, an App Store app and a flatpak put nothing on PATH to
     attribute. winget lists what it installed and never what a file belongs to.
     """
 
@@ -154,22 +161,23 @@ class Manager:
     """How to ask which packages somebody chose, for the managers whose answer is
     comparable to a declaration.
 
-    **brew alone, and the other two are not an oversight.** `pacman -Qqe` and
+    **brew and MacPorts, and pacman and apt are not an oversight.** `pacman -Qqe` and
     `apt-mark showmanual` are the same query, and their answer is a different kind of
     thing: pacman and apt own the base system, so what they call explicitly installed
     includes packages no manifest here would ever name. Measured on an Arch
     workstation —`pacman -Qqe` returns 123 names and 40 of them appear nowhere in
     `packages.yml`, `base`, `linux` and `linux-firmware` among them. Those 40 rows
-    would advise `pacman -R` on the kernel. brew owns nothing it was not asked for, so
-    every name it returns is one somebody typed. Same reasoning as
-    `packages.undeclared_own_tools` scoping itself to owners the plan names.
+    would advise `pacman -R` on the kernel. brew and MacPorts each own a prefix of
+    their own and nothing in it that was not asked for, so every name either returns
+    is one somebody typed. Same reasoning as `packages.undeclared_own_tools` scoping
+    itself to owners the plan names.
 
     **`--installed-on-request` rather than a bare `brew leaves`.** A dependency
     outliving whatever wanted it is a leaf nobody chose, and reporting it undeclared
     asks someone to tidy up after brew rather than after themselves.
 
-    The one-manager membership of `REQUESTED` is pinned by a test rather than left to
-    this sentence, because a name claiming a category invites an addition that the
+    The membership of `REQUESTED` is pinned by a test rather than left to this
+    sentence, because a name claiming a category invites an addition that the
     paragraph above would have refused.
     """
 
@@ -281,7 +289,8 @@ class Manager:
 
     **brew and its casks are left out because nobody has measured them on a Mac**, not
     because they are exempt. `brew outdated` reads a tap clone that goes stale the same
-    way.
+    way. MacPorts is left out because its read is local: `port outdated` answers from
+    the ports tree, and only root can sync that.
 
     This names round trips and does not ration them: all five are asked on a plain
     `plan` or `check`, and this is what a run declining the network skips.
@@ -328,6 +337,20 @@ MANAGERS: dict[str, Manager] = {
         escalates=True,
         removes_as_root=True,
         networked=True,
+    ),
+    'port': Manager(
+        install=('port', '-N', 'install'),
+        remove_advice='sudo port uninstall',
+        uninstall=('port', '-N', 'uninstall'),
+        refresh=('port', '-N', 'selfupdate'),
+        owner_query=('port', '-q', 'provides'),
+        unchosen_query=('port', '-q', 'echo', 'unrequested'),
+        requested_query=('port', '-q', 'echo', 'requested'),
+        outdated=('port', '-q', 'outdated'),
+        upgrade=('port', '-N', 'upgrade', 'outdated'),
+        inventory=('port', '-q', 'echo', 'active'),
+        escalates=True,
+        removes_as_root=True,
     ),
     'brew': Manager(
         install=('brew', 'install', '--quiet'),
@@ -399,7 +422,8 @@ PREFERENCE: tuple[str, ...] = catalog.SystemPackage.MANAGERS
 
 The declaration's own column order, which puts the AUR last for the reason
 `SystemPackage.MANAGERS` gives. The order is otherwise irrelevant, since no
-machine has two of the first three.
+installer family holds two of the first four. A MacPorts Mac keeps brew for its
+casks, and its family leaves brew's formulas out.
 
 Casks, App Store apps and flatpak apps are absent because their sections declare
 one name and no alternative — there is nothing to prefer between.
@@ -419,7 +443,21 @@ def answers(binary: str) -> bool:
 
 @functools.cache
 def probe(path: str) -> bool:
-    return processes.run([path, '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok
+    return runs(path)
+
+
+VERSION_ARGS: dict[str, tuple[str, ...]] = {'port': ('version',)}
+"""What makes a manager's binary answer without doing anything, where `--version` does not.
+
+port's top-level parser rejects any long option it does not know, so `port --version`
+exits 1 on a working MacPorts, and the manager would read as absent.
+"""
+
+
+def runs(binary: str) -> bool:
+    """Whether a manager's binary, by name or path, answers its version ask."""
+    arguments = VERSION_ARGS.get(Path(binary).name, ('--version',))
+    return processes.run([binary, *arguments], output=Output.QUIET, timeout=PROBE_SECONDS).ok
 
 
 def unchosen() -> frozenset[str]:
@@ -625,7 +663,7 @@ def refresh(manager: str, privilege: Escalates) -> Result:
 
 
 def available(manager: str) -> bool:
-    return processes.run([MANAGERS[manager].install[0], '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok
+    return runs(MANAGERS[manager].install[0])
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -700,7 +738,7 @@ def outdated(manager: str) -> frozenset[str] | None:
     record = MANAGERS.get(manager)
     if record is None or not record.outdated:
         return None
-    if not processes.run([record.outdated[0], '--version'], output=Output.QUIET, timeout=PROBE_SECONDS).ok:
+    if not runs(record.outdated[0]):
         return None
     if manager == 'apt':
         return apt_outdated()

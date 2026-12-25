@@ -118,7 +118,7 @@ def is_available_on_platform(pkg: dict[str, Any], current: Platform) -> bool:
     # System packages must have an entry for the current package manager
     if section == 'system_packages':
         if current == Platform.MACOS:
-            return 'brew' in pkg
+            return 'brew' in pkg or 'port' in pkg
         if current == Platform.ARCH:
             return 'pacman' in pkg or 'aur' in pkg
         return 'apt' in pkg  # Linux/Ubuntu default

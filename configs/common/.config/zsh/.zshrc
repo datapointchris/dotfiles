@@ -447,8 +447,8 @@ log "Setup" "Completions"
 # nothing else on fpath reaches. Stable explicitly — with a nightly toolchain
 # also installed both would match, and nightly's _cargo lists flags the stable
 # cargo rejects. Apple's zsh searches /usr/local/share/zsh/site-functions and not
-# /opt/homebrew's, so brew's completions are named here for an Apple silicon Mac.
-fpath=("$ZSH_AUTOLOADED" "$RUSTUP_HOME"/toolchains/stable-*/share/zsh/site-functions(N) $HOMEBREW_PREFIX/share/zsh/site-functions(N) $fpath)
+# /opt/homebrew's or MacPorts' /opt/local, so both are named here.
+fpath=("$ZSH_AUTOLOADED" "$RUSTUP_HOME"/toolchains/stable-*/share/zsh/site-functions(N) /opt/local/share/zsh/site-functions(N) $HOMEBREW_PREFIX/share/zsh/site-functions(N) $fpath)
 
 # Initialize the Zsh completion system using a version-specific dump file.
 # The dump file stores the state of the completion system and is located in the XDG cache home.
@@ -637,6 +637,9 @@ if [[ -n "${HOMEBREW_PREFIX:-}" ]]; then
   add_path "$HOMEBREW_PREFIX/bin"
   add_path "$HOMEBREW_PREFIX/sbin"
 fi
+# MacPorts, ahead of brew's prefix. A Mac that takes MacPorts keeps brew for its casks.
+add_path "/opt/local/bin"
+add_path "/opt/local/sbin"
 
 # Tier 2.5: GNU utilities (macOS only - override system utilities)
 if [[ "$OSTYPE" == "darwin"* && -n "${HOMEBREW_PREFIX:-}" ]]; then
@@ -648,6 +651,8 @@ if [[ "$OSTYPE" == "darwin"* && -n "${HOMEBREW_PREFIX:-}" ]]; then
   add_path "$HOMEBREW_PREFIX/opt/grep/libexec/gnubin"
   add_path "$HOMEBREW_PREFIX/opt/gawk/libexec/gnubin"
 fi
+# MacPorts links every GNU tool's unprefixed name into one directory.
+[[ "$OSTYPE" == "darwin"* ]] && add_path "/opt/local/libexec/gnubin"
 
 # Tier 2: Platform-specific
 if [[ "$OSTYPE" == "darwin"* ]]; then
