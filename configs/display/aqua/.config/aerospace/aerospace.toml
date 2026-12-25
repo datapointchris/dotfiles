@@ -1,3 +1,8 @@
+config-version = 2
+
+# Under version 2 nothing is inferred from the bindings, so each workspace an
+# alt-<letter> binding below reaches is listed here to keep it when it empties.
+persistent-workspaces = ['A', 'D', 'E', 'M', 'S', 'X', 'Z']
 
 start-at-login = true
 
