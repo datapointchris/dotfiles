@@ -107,7 +107,12 @@ def fixed_homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     uv's global Python pin is written at the declared default under a config
     home of the test's own, so a stub uv is a converged one and the desk's
     `~/.config/uv` is never read.
+
+    `HOME` is the test's own too, because the rust row reads `cargo_bin()` under
+    it. A rustup in the desk's `~/.local/share/cargo/bin` made every plan here
+    report a toolchain left behind.
     """
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
     config = tmp_path / 'config'
     (config / 'uv').mkdir(parents=True)
     (config / 'uv' / '.python-version').write_text(f'{installers.DEFAULT_PYTHON}\n')
