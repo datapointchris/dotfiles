@@ -88,7 +88,29 @@ no formula install runs on that box to do it.
 A row with no `port:` name is skipped on such a box. Some rows have no port at
 all, and some have a port that fails every build on the Intel builder. Each such
 row carries a comment saying which. Keeping brew in the family as a fallback was
-rejected. It would put the whole-manager `brew upgrade` back into every run.
+rejected. It would put the whole-manager `brew upgrade` back into every run, and
+brew has no Intel bottle for any of these tools.
+
+A MacPorts Mac that wants one of them names another source in its profile:
+
+| Tool | Source on a MacPorts Mac | Why that source |
+| --- | --- | --- |
+| minikube | `github_releases`, with `supersedes` naming brew's copy | Its releases publish a darwin build with a checksum |
+| borders | a `custom_installers` row that builds the latest tag with `make` | JankyBorders publishes no binary, and Homebrew's tap builds it the same way |
+| mas | a `custom_installers` row that builds the latest tag with `swift build` | mas 7 declares Swift tools 6.2, and Intel's command line tools stop at Swift 6.1 |
+
+mas builds with swift.org's toolchain. `runtimes.swift` pins its release. Planning
+the mas row plans the toolchain too. The package installs into
+`~/Library/Developer/Toolchains` with no sudo. The install refuses a package
+unless swift.org's team signed it and Apple notarized it. The build still names
+the command line tools' SDK, because `xcrun` ignores `TOOLCHAINS` when no Xcode is
+installed. The pin moves when a mas release raises its Swift tools version and the
+build fails. mas's own release `.pkg` was rejected, because it is unsigned,
+publishes no checksum and installs into brew's `/usr/local/bin`.
+
+The App Store rows run in the `system` resource, before any custom installer. On
+a Mac rebuilt from nothing, the first apply fails each app because mas is absent.
+That apply then builds mas, so the second apply installs the apps.
 
 Darwin detection asks for `port` before `brew`. A MacPorts Mac still has brew
 installed, so asking brew first would report the profile's manager as wrong.

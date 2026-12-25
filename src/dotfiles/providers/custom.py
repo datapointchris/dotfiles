@@ -70,6 +70,7 @@ from dotfiles.providers import bin_dir
 from dotfiles.providers import cargo
 from dotfiles.providers import local_dir
 from dotfiles.providers import script
+from dotfiles.providers import toolchain
 from dotfiles.providers import unreadable_kind
 
 
@@ -263,6 +264,10 @@ def git_from_source_sources(entry: catalog.CustomInstaller, target: Target) -> t
     return (Source(git_tarball(entry)),)
 
 
+def tagged_clone_sources(entry: catalog.CustomInstaller, target: Target) -> tuple[Source, ...]:
+    return (Source(git_repo(entry), Reach.CLONE),)
+
+
 SOURCES: dict[str, Callable[[catalog.CustomInstaller, Target], tuple[Source, ...]]] = {
     'theme': script_and_clone,
     'font': script_and_clone,
@@ -276,6 +281,8 @@ SOURCES: dict[str, Callable[[catalog.CustomInstaller, Target], tuple[Source, ...
     'telegraf': telegraf_sources,
     'rust-analyzer': rust_analyzer_sources,
     'git-from-source': git_from_source_sources,
+    'borders': tagged_clone_sources,
+    'mas': tagged_clone_sources,
 }
 
 
@@ -1035,6 +1042,103 @@ def rust_analyzer(request: Request) -> Result:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Built from a release tag on a MacPorts Mac, where no port or binary serves them
+# ─────────────────────────────────────────────────────────────────────────────
+
+BORDERS_BUILD_SECONDS = 600
+MAS_BUILD_SECONDS = 1800
+"""mas's clean release build took 228 s on an i9-8950HK on 2026-12-25, so this leaves a slower Mac room."""
+
+
+def clone_latest_tag(request: Request, checkout: Path) -> tuple[str, Result | None]:
+    """The entry's repo cloned at the release upstream reports as latest, with that tag, or why not."""
+    entry = request.entry
+    try:
+        latest = github_release.latest_version(entry.repo, '')
+    except github_release.Unreadable as unreachable:
+        return '', Result(False, str(unreachable), kind=unreadable_kind(unreachable.reached))
+    if latest is None:
+        return '', Result(False, f'{entry.repo} publishes no release', kind=Kind.VERSION_UNRESOLVED)
+    url = git_repo(entry)
+    err_console.print(f'{entry.name} {latest}: {url}', soft_wrap=True)
+    cloned = processes.run(['git', 'clone', '--quiet', '--depth', '1', '--branch', latest, url, str(checkout)])
+    if not cloned.ok:
+        return latest, Result(False, f'could not clone {url} at {latest}', kind=Kind.DOWNLOAD_FAILED)
+    return latest, None
+
+
+def last_lines(completed: processes.Completed) -> str:
+    return ' '.join(completed.transcript.strip().splitlines()[-3:])
+
+
+def borders(request: Request) -> Result:
+    """JankyBorders' latest tag built with `make` and signed ad hoc, as its own Homebrew tap builds it.
+
+    It publishes no binary and MacPorts has no port, so the command line tools build it here.
+    """
+    entry = request.entry
+    api = f'https://{routing.GITHUB_API}'
+    if kept := left_alone(request, evidence.reported_version(entry.executable) is not None, api, git_repo(entry)):
+        return kept
+    if stopped := cannot_reach(request, 'borders', api, git_repo(entry)):
+        return stopped
+
+    with tempfile.TemporaryDirectory(prefix='dotfiles-borders-') as scratch:
+        source = Path(scratch) / 'JankyBorders'
+        latest, failed = clone_latest_tag(request, source)
+        if failed:
+            return failed
+        made = processes.run(['make', '-C', str(source)], output=Output.QUIET, timeout=BORDERS_BUILD_SECONDS)
+        if not made.ok:
+            return Result(
+                False, f'borders {latest} did not build: make exited {made.returncode}: {last_lines(made)}', kind=Kind.COMMAND_FAILED
+            )
+        binary = source / 'bin' / 'borders'
+        signed = processes.run(['codesign', '--force', '--sign', '-', str(binary)], output=Output.QUIET)
+        if not signed.ok:
+            return Result(False, f'codesign exited {signed.returncode} on {binary}: {last_lines(signed)}', kind=Kind.COMMAND_FAILED)
+        if unplaced := place(binary, entry.executable):
+            return unplaced
+    return confirm_on_path(f'borders {latest}', entry.executable)
+
+
+def mas(request: Request) -> Result:
+    """mas's latest tag built in release mode with the swift.org toolchain that `runtimes.swift` pins.
+
+    MacPorts' mas fails every build on its Intel builder, and an Intel Mac's command line tools carry a
+    Swift older than mas declares. Their SDK still serves, so the build names it.
+    """
+    entry = request.entry
+    api = f'https://{routing.GITHUB_API}'
+    if kept := left_alone(request, evidence.reported_version(entry.executable) is not None, api, git_repo(entry)):
+        return kept
+    if stopped := cannot_reach(request, 'mas', api, git_repo(entry)):
+        return stopped
+    swift = toolchain.SWIFT_LATEST / 'usr' / 'bin' / 'swift'
+    if not swift.is_file():
+        return Result(False, f'mas builds with {swift}, which is absent: dotfiles toolchains apply', kind=Kind.PREREQUISITE_MISSING)
+    sdk = processes.run(['xcrun', '--show-sdk-path'], output=Output.QUIET)
+    if not sdk.ok:
+        return Result(False, 'xcrun names no macOS SDK: xcode-select --install', kind=Kind.PREREQUISITE_MISSING)
+
+    with tempfile.TemporaryDirectory(prefix='dotfiles-mas-') as scratch:
+        source = Path(scratch) / 'mas'
+        latest, failed = clone_latest_tag(request, source)
+        if failed:
+            return failed
+        err_console.print(f'mas {latest}: building with {swift}', soft_wrap=True)
+        build = [str(swift), 'build', '-c', 'release', '--product', 'mas', '--package-path', str(source)]
+        built = processes.run(build, env={'SDKROOT': sdk.stdout.strip()}, output=Output.QUIET, timeout=MAS_BUILD_SECONDS)
+        if not built.ok:
+            return Result(
+                False, f'mas {latest} did not build: swift build exited {built.returncode}: {last_lines(built)}', kind=Kind.COMMAND_FAILED
+            )
+        if unplaced := place(source / '.build' / 'release' / 'mas', entry.executable):
+            return unplaced
+    return confirm_on_path(f'mas {latest}', entry.executable)
+
+
 def place(binary: Path, executable: str) -> Result | None:
     """Put one unpacked binary in `~/.local/bin` under the name it is called by, or say why not.
 
@@ -1068,6 +1172,8 @@ INSTALLERS: dict[str, Installer] = {
     'bats': bats,
     'rust-analyzer': rust_analyzer,
     'git-from-source': git_from_source,
+    'borders': borders,
+    'mas': mas,
 }
 """Which function installs which entry.
 

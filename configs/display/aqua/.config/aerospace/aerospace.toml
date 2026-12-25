@@ -8,8 +8,9 @@ persistent-workspaces = ['A', 'D', 'E', 'M', 'S', 'X', 'Z']
 start-at-login = true
 
 # JankyBorders for the focused window, and SketchyBar for the top bar. zsh -c loads
-# .zshenv, so the bar's plugins find ~/.local/bin on the PATH it hands them.
-after-startup-command = ['exec-and-forget borders', 'exec-and-forget zsh -c sketchybar']
+# .zshenv, so borders is found where a MacPorts Mac builds it into ~/.local/bin, and
+# the bar's plugins find ~/.local/bin on the PATH it hands them.
+after-startup-command = ['exec-and-forget zsh -c borders', 'exec-and-forget zsh -c sketchybar']
 
 # The bar's workspace pills and its mode pill
 exec-on-workspace-change = ['/bin/bash', '-c',
