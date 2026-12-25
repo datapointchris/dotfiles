@@ -697,8 +697,10 @@ def pending_port_selections(port: str) -> dict[str, str] | None:
 
     A versioned port, such as `kubectl-1.38` or `ruby40`, installs its command under a
     versioned name and joins a group. The plain `kubectl` or `ruby` reaches PATH only
-    once `port select --set` chooses it. Only an option that a requested port owns
-    counts, so `python313`, pulled in as a dependency, never takes over `python3`.
+    once `port select --set` chooses it. Only an option that a requested port owns, or
+    one named for a requested port, counts. So `python313`, pulled in as a dependency,
+    never takes over `python3`. The name covers `postgresql18`, whose option file
+    belongs to `postgresql_select-18`.
 
     A group holding two requested options is left alone, because no declaration says
     which one the box wants. None means MacPorts could not be asked.
@@ -723,7 +725,7 @@ def pending_port_selections(port: str) -> dict[str, str] | None:
     wanted = set(requested.stdout.split())
     chosen: dict[str, list[str]] = {}
     for path, (group, option) in files.items():
-        if owners.get(path) in wanted:
+        if owners.get(path) in wanted or option in wanted:
             chosen.setdefault(group, []).append(option)
     return {group: options[0] for group, options in chosen.items() if len(options) == 1}
 

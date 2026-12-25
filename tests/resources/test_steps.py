@@ -335,10 +335,12 @@ def test_unbinding_the_resize_keys_keeps_what_theme_font_and_the_terminal_wrote(
 
 FAKE_PORT = """#!/bin/sh
 case "$*" in
-  "-q select --summary") printf 'kubectl  none    kubectl1.38 none\\npython3  none    python313 none\\nruby     ruby40  ruby40 none\\n' ;;
-  "-q echo requested") printf 'kubectl-1.38\\nruby40\\n' ;;
+  "-q select --summary") printf '%s\\n' 'kubectl  none    kubectl1.38 none' 'postgresql none postgresql18 none' \\
+    'python3  none    python313 none' 'ruby     ruby40  ruby40 none' ;;
+  "-q echo requested") printf 'kubectl-1.38\\npostgresql18\\nruby40\\n' ;;
   provides*) shift; for f in "$@"; do case "$f" in
     *kubectl1.38) echo "$f is provided by: kubectl-1.38" ;;
+    *postgresql18) echo "$f is provided by: postgresql_select-18" ;;
     *python313) echo "$f is provided by: python313" ;;
   esac; done ;;
 esac
@@ -347,14 +349,15 @@ esac
 
 def test_only_a_requested_ports_option_is_pending_where_its_group_has_none(fake_bin: Path) -> None:
     """kubectl-1.38 was asked for and its group has nothing chosen, so plain kubectl
-    is off PATH. python313 arrived as a dependency, and choosing it would replace the
+    is off PATH. postgresql18 was asked for, though postgresql_select-18 owns its
+    option's file. python313 arrived as a dependency, and choosing it would replace the
     python3 every other tool resolves. ruby's group already has its option."""
     executable(fake_bin, 'port', FAKE_PORT)
 
     state = steps.observe('port-selections', ANY_RUN)
 
     assert state.verdict is Verdict.MISSING
-    assert state.detail == 'kubectl has kubectl1.38 installed and none selected'
+    assert state.detail == 'kubectl has kubectl1.38 installed and none selected, postgresql has postgresql18 installed and none selected'
 
 
 # ─────────────────────────────────────────────────────────────────────────────

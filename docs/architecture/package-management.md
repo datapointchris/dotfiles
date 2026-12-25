@@ -122,8 +122,10 @@ installed, so asking brew first would report the profile's manager as wrong.
 MacPorts installs versioned tools such as `kubectl-1.38` and `ruby40` without
 their plain command. Its `port select` groups choose which one `kubectl` or
 `ruby` names. The `port-selections` step in `install/system.yml` selects an
-option only where a requested port owns it and the group has nothing chosen.
-That leaves a dependency's option unselected, such as the Python that another port needs.
+option only where the group has nothing chosen. The option also has to belong to a
+requested port, or carry a requested port's name. PostgreSQL needs the name,
+because a separate `postgresql_select-18` port owns its option's file. That leaves
+a dependency's option unselected, such as the Python that another port needs.
 A table of port to option was rejected, because it would drift with each version
 bump.
 
