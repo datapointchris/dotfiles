@@ -33,8 +33,9 @@ merge happens on GitHub and the branch is deleted there, so `land` never runs
 and nothing disposes of the directory. `sweep` is what collects them, from wherever
 you are standing, and it removes one only when the tree is clean, no session is in
 it, its changes are already on the base branch, and the remote branch it was pushed
-to is gone. `drop` remains the verb for work you are abandoning rather than
-finishing.
+to is gone. `list` marks each tree that test would remove as finished, judged on
+origin's refs as the last fetch left them, since `list` fetches nothing. `drop`
+remains the verb for work you are abandoning rather than finishing.
 
 `list`, `show` and `choose` read every repo on the machine rather than the one you
 happen to be standing in: the worktrees exist because several sessions are running
@@ -138,6 +139,9 @@ WARNING = '▲'
 INFO = '●'
 
 COLUMNS = ('LOCATION', 'BRANCH', 'AHEAD', 'STATE', 'SESSION')
+
+FINISHED = 'finished'
+"""The STATE cell of a tree `sweep` would remove."""
 
 # What a caller retries with different arguments, as against a run that failed on its own terms.
 # argparse already exits 2 for a flag it cannot parse; a refusal whose remedy is a flag is the
@@ -472,6 +476,10 @@ class Worktree:
     # The forest root this member stands in, so a reader on another box can name it
     # without reading this box's disk.
     forest: Path | None = None
+    # Whether `sweep` would remove it, judged by `sweep_verdicts`.
+    finished: bool = False
+    # Why `sweep` would keep it. None for a finished tree and for a checkout, which no sweep removes.
+    kept: Kept | None = None
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -488,6 +496,8 @@ class Worktree:
             'landing': self.landing,
             'changed_paths': None if self.changed_paths is None else list(self.changed_paths),
             'agent_session': self.agent_session,
+            'finished': self.finished,
+            'kept': None if self.kept is None else self.kept.name.lower(),
             'sessions': None
             if self.sessions is None
             else [
@@ -1053,9 +1063,19 @@ def discover(repo_filter: str | None) -> tuple[list[Worktree], tuple[str, ...]]:
     Local reads only. `sweep` fetches before it describes, and does it in the open
     rather than behind a flag here, because the failures of that fetch decide
     whether its verdicts mean anything.
+
+    Each tree carries sweep's verdict, from the function sweep decides with. It is
+    judged on origin's refs as the last fetch left them, so a branch deleted on the
+    remote since then reads as live until the next fetch prunes it.
     """
     rows, miss = narrow(scan(worktree_root()), repo_filter)
-    return describe_all(rows, live_sessions()), miss
+    worktrees = describe_all(rows, live_sessions())
+    verdicts = {verdict.worktree.path: verdict.kept for verdict in sweep_verdicts(worktrees, set(), process_directories())}
+    marked = [
+        replace(worktree, finished=worktree.path in verdicts and verdicts[worktree.path] is None, kept=verdicts.get(worktree.path))
+        for worktree in worktrees
+    ]
+    return marked, miss
 
 
 def fetch_checkouts(rows: Sequence[tuple[str, bool, Path]]) -> set[Path]:
@@ -1220,6 +1240,64 @@ def held_by(worktree: Worktree, evidence: Evidence) -> Kept | None:
     return None
 
 
+@dataclass(frozen=True)
+class Verdict:
+    """What a sweep decides about one linked worktree: keep it, and why, or remove it."""
+
+    worktree: Worktree
+    # The checkout the tree was cut from, which a removal goes through.
+    owner: Path
+    # None where the sweep removes it.
+    kept: Kept | None
+
+
+def sweep_verdicts(worktrees: Sequence[Worktree], unreached: set[Path], directories: Sequence[Path] | None) -> list[Verdict]:
+    """Every linked worktree among these with what a sweep decides about it.
+
+    `sweep` and `list` both decide here, so the listing and the removal never disagree
+    on the same refs. `unreached` holds the checkouts whose fetch failed, and
+    `directories` what `process_directories` read.
+
+    Owner by path rather than by `repo`, which is a directory basename and so is not
+    unique across a machine: two checkouts named `thing` in different directories are
+    two repos with one name. A removal follows from this, so it asks git which checkout
+    owns each tree rather than joining on a string that can collide.
+    """
+    owners: dict[Path, Path] = {}
+    remotes: dict[Path, frozenset[str] | None] = {}
+    for worktree in worktrees:
+        if worktree.checkout:
+            continue
+        owner = primary_checkout(worktree.path)
+        if owner is None:
+            continue
+        owners[worktree.path] = owner
+        if owner not in remotes:
+            remotes[owner] = remote_branches(owner)
+
+    measured: list[tuple[Worktree, Evidence]] = []
+    for worktree in worktrees:
+        if worktree.checkout or worktree.path not in owners:
+            continue
+        owner = owners[worktree.path]
+        evidence = Evidence(
+            published=published(worktree.path, worktree.branch),
+            fetched=owner not in unreached,
+            remote=remotes[owner],
+            landed=landed(worktree.path, worktree.base),
+            # A forest's session or build stands at its root and works every member from there.
+            occupied=None if directories is None else works_in(directories, worktree.forest or worktree.path),
+        )
+        measured.append((worktree, evidence))
+
+    # A second pass, because whether a forest member's siblings are finished is the first pass's answer about them.
+    alone = {worktree.path for worktree, evidence in measured if held_by(worktree, evidence) is None}
+    return [
+        Verdict(worktree, owners[worktree.path], held_by(worktree, replace(evidence, siblings_finished=siblings_finished(worktree, alone))))
+        for worktree, evidence in measured
+    ]
+
+
 def session_cell(worktree: Worktree) -> str:
     """`?` where nobody could be asked, the same mark an unreadable ahead count gets."""
     if worktree.sessions is None:
@@ -1228,8 +1306,10 @@ def session_cell(worktree: Worktree) -> str:
 
 
 def cells(worktree: Worktree) -> tuple[str, ...]:
+    """A finished tree is always clean, so its state cell reads `finished` in place of `clean`."""
     ahead = '?' if worktree.ahead is None else str(worktree.ahead)
-    return (display_path(worktree.path), worktree.branch, ahead, str(worktree.state), session_cell(worktree))
+    state = FINISHED if worktree.finished else str(worktree.state)
+    return (display_path(worktree.path), worktree.branch, ahead, state, session_cell(worktree))
 
 
 def render_table(worktrees: Sequence[Worktree]) -> list[str]:
@@ -1267,6 +1347,8 @@ def cmd_list(repo_filter: str | None, as_json: bool) -> int:
 
     for line in render_table(worktrees):
         OUT.print(line, markup=False, highlight=False)
+    if finished := sum(worktree.finished for worktree in worktrees):
+        say_info(f"{finished} {FINISHED}: merged, with the remote branch deleted. 'worktree sweep' removes them")
     return 0
 
 
@@ -2554,50 +2636,10 @@ def cmd_sweep(repo_filter: str | None, assume_yes: bool) -> int:
         say_miss(miss)
         return 0
     unreached = fetch_checkouts(rows)
-    worktrees = describe_all(rows, live_sessions())
-    directories = process_directories()
-
-    # Owner by path rather than by `repo`, which is a directory basename and so is not
-    # unique across a machine: ~/code/thing and ~/tools/thing are two repos with one
-    # name. This is the command that deletes, so it asks git which checkout owns each
-    # tree rather than joining on a string that can collide.
-    owners: dict[Path, Path] = {}
-    remotes: dict[Path, frozenset[str] | None] = {}
-    for worktree in worktrees:
-        if worktree.checkout:
-            continue
-        owner = primary_checkout(worktree.path)
-        if owner is None:
-            continue
-        owners[worktree.path] = owner
-        if owner not in remotes:
-            remotes[owner] = remote_branches(owner)
-
-    measured: list[tuple[Worktree, Evidence]] = []
-    for worktree in worktrees:
-        if worktree.checkout or worktree.path not in owners:
-            continue
-        owner = owners[worktree.path]
-        evidence = Evidence(
-            published=published(worktree.path, worktree.branch),
-            fetched=owner not in unreached,
-            remote=remotes[owner],
-            landed=landed(worktree.path, worktree.base),
-            # A forest's session or build stands at its root and works every member from there.
-            occupied=None if directories is None else works_in(directories, worktree.forest or worktree.path),
-        )
-        measured.append((worktree, evidence))
-
-    # A second pass, because whether a forest member's siblings are finished is the first pass's answer about them.
-    alone = {worktree.path for worktree, evidence in measured if held_by(worktree, evidence) is None}
-    finished: list[Worktree] = []
-    kept: list[tuple[Worktree, Kept]] = []
-    for worktree, evidence in measured:
-        reason = held_by(worktree, replace(evidence, siblings_finished=siblings_finished(worktree, alone)))
-        if reason is None:
-            finished.append(worktree)
-        else:
-            kept.append((worktree, reason))
+    verdicts = sweep_verdicts(describe_all(rows, live_sessions()), unreached, process_directories())
+    owners = {verdict.worktree.path: verdict.owner for verdict in verdicts}
+    finished = [verdict.worktree for verdict in verdicts if verdict.kept is None]
+    kept = [(verdict.worktree, verdict.kept) for verdict in verdicts if verdict.kept is not None]
 
     for worktree, reason in kept:
         say_info(f'{display_path(worktree.path)} — kept, {reason}')

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/datapointchris/dotfiles/schemas/worktree-list.schema.json",
+  "title": "worktree list --json",
+  "description": "What `worktree list --json` prints on stdout: every working tree under $WORKTREE_ROOT, or one repo's, each checkout ahead of the worktrees cut from it. An empty array where none is there. Warnings go to stderr.",
+  "type": "array",
+  "items": {"$ref": "#/$defs/worktree"},
+  "$defs": {
+    "worktree": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo", "path", "forest", "checkout", "branch", "base", "ahead", "behind", "state", "detached", "landing", "changed_paths", "agent_session", "finished", "kept", "sessions"],
+      "properties": {
+        "repo": {"type": "string", "description": "The repo, by the end of origin's URL, or by its checkout's directory name where origin has no host."},
+        "path": {"type": "string", "description": "The working tree, as an absolute path."},
+        "forest": {"type": "string", "description": "The workforest root holding the tree as a member, as an absolute path. Empty for any other tree."},
+        "checkout": {"type": "boolean", "description": "Whether this is the repo's primary checkout rather than a worktree cut from it."},
+        "branch": {"type": "string", "description": "The branch checked out, or the branch a stopped landing's record names. `HEAD` for a detached HEAD no landing names."},
+        "base": {"type": "string", "description": "The repo's default branch, which ahead, behind and changed_paths count against on origin."},
+        "ahead": {"type": ["integer", "null"], "description": "Commits on HEAD that origin/<base> lacks. Null where origin/<base> was never fetched."},
+        "behind": {"type": ["integer", "null"], "description": "Commits on origin/<base> that HEAD lacks. Null where origin/<base> was never fetched."},
+        "state": {"enum": ["clean", "dirty"], "description": "Whether `git status --porcelain` printed anything: dirty for uncommitted or untracked changes."},
+        "detached": {"type": "boolean", "description": "Whether HEAD is detached with no landing record naming its branch."},
+        "landing": {"type": "boolean", "description": "Whether a `worktree land` stopped here, and running it again finishes it."},
+        "changed_paths": {"type": ["array", "null"], "items": {"type": "string"}, "description": "Every path changed since the tree left origin/<base>, committed or not, sorted. Null where origin/<base> is unreadable."},
+        "agent_session": {"type": ["string", "null"], "description": "The session that made HEAD, from the git.commit_made record this machine wrote, where HEAD is ahead of the base. Null otherwise."},
+        "finished": {"type": "boolean", "description": "Whether `worktree sweep` would remove the tree: clean, nobody in it, its changes on origin/<base>, and its remote branch deleted. Judged on origin's refs as the last fetch left them, since list fetches nothing. Always false for a checkout."},
+        "kept": {
+          "enum": [null, "dirty", "session", "sessions_unreadable", "process", "processes_unreadable", "landing_stopped", "detached", "unfetched_remote", "unfetched_base", "unreadable_landing", "unlanded", "unpublished", "remote_live", "remote_unreadable", "forest_unfinished"],
+          "description": "Why `worktree sweep` would keep the tree, the first reason its checks reach. dirty: uncommitted changes. session: a session stands in it. sessions_unreadable: claude-sessions could not say. process: a running process works in it. processes_unreadable: the machine could not say. landing_stopped: a landing stopped here. detached: a detached HEAD. unfetched_remote: origin could not be reached. unfetched_base: origin/<base> was never fetched. unreadable_landing: git could not say whether its changes are on the base. unlanded: merging it would still change the base. unpublished: never pushed under its own name. remote_live: its remote branch still exists. remote_unreadable: git could not list origin's branches. forest_unfinished: another member of its forest is not finished. Null for a finished tree and for a checkout."
+        },
+        "sessions": {"type": ["array", "null"], "items": {"$ref": "#/$defs/session"}, "description": "The live Claude Code sessions standing in the tree or below it, or anywhere in its forest. Null where claude-sessions could not be asked, empty where it answered and nobody is there."}
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "status", "waiting", "cwd", "tmux", "pid"],
+      "properties": {
+        "name": {"type": "string", "description": "The session's name, as claude-sessions reports it."},
+        "status": {"type": "string", "description": "The session's status, as claude-sessions reports it."},
+        "waiting": {"type": ["string", "null"], "description": "What the session waits on, where it waits."},
+        "cwd": {"type": "string", "description": "The session's working directory."},
+        "tmux": {"type": ["string", "null"], "description": "The pane the session runs in, as `<session>:@<window>.%<pane>`, where it runs in one."},
+        "pid": {"type": ["integer", "null"], "description": "The process the registry is keyed on, where it carried one."}
+      }
+    }
+  }
+}

@@ -35,10 +35,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 WORKTREE = REPO / 'apps' / 'common' / 'worktree'
+LIST_SCHEMA = json.loads((REPO / 'schemas' / 'worktree-list.schema.json').read_text())
 
 # `worktree` runs under `uv run --script`, and the fixtures below give it a
 # throwaway HOME so nothing reads real config. uv's cache hangs off HOME, so
@@ -1542,6 +1544,7 @@ class TestListing:
         (alpha / 'unstaged.txt').write_text('half\n')
 
         listed = json.loads(run(fleet['primary'], 'list', '--json').stdout)
+        jsonschema.validate(listed, LIST_SCHEMA)
         worktree = next(row for row in listed if row['path'] == str(alpha))
 
         assert worktree['repo'] == 'primary'
@@ -1550,6 +1553,28 @@ class TestListing:
         assert worktree['ahead'] == 1
         assert worktree['state'] == 'dirty'
         assert worktree['changed_paths'] == ['unstaged.txt', 'x']
+
+    def test_a_tree_sweep_would_remove_reads_finished_once_a_fetch_prunes_its_branch(self, fleet, run):
+        """`list` fetches nothing, so a branch deleted on origin reads live until a fetch prunes it."""
+        alpha = merged_worktree(fleet['primary'], fleet['roots'], run, 'alpha')
+        run(fleet['primary'], 'new', 'beta')
+        beta = fleet['roots'] / 'primary' / 'beta'
+
+        def verdicts() -> dict[str, tuple[bool, str | None]]:
+            listed = json.loads(run(fleet['primary'], 'list', '--json').stdout)
+            jsonschema.validate(listed, LIST_SCHEMA)
+            return {row['path']: (row['finished'], row['kept']) for row in listed if not row['checkout']}
+
+        assert verdicts()[str(alpha)] == (False, 'remote_live')
+
+        git(fleet['primary'], 'fetch', '-q', '--prune')
+
+        assert verdicts() == {str(alpha): (True, None), str(beta): (False, 'unpublished')}
+        table = run(fleet['primary'], 'list')
+        states = {line.split()[1]: line.split()[3] for line in table.stdout.splitlines()[1:]}
+        assert states['alpha'] == 'finished'
+        assert states['beta'] == 'clean'
+        assert "1 finished: merged, with the remote branch deleted. 'worktree sweep' removes them" in plain(table.stderr)
 
     def test_json_of_an_empty_set_is_an_empty_array(self, fleet, run):
         """An empty here-string was one empty row in the shell version, and its
