@@ -1027,6 +1027,10 @@ steps:
   - name: alfred-preferences-synced
     description: Alfred reading the preferences folder synced through iCloud Drive, where one is there
     os_family: darwin
+  # After the row above, because the synced preferences are what give Alfred cmd+space.
+  - name: macos-shortcuts-off-alfred-hotkey
+    description: macOS leaving Alfred's hotkey to Alfred, where a search shortcut shares its chord
+    os_family: darwin
 
   # A fresh install applies nothing until the schedule's next turn, hours away,
   # so Ghostty, tmux and Neovim keep their stock look until then. A box

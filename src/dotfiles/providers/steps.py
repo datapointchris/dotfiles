@@ -850,13 +850,14 @@ def symbolic_hotkeys() -> dict[str, object] | None:
     return None
 
 
-def shortcuts_on_terminal_keys(domain: dict[str, object]) -> list[str]:
+Shortcuts = dict[str, tuple[str, list[int]]]
+
+
+def shortcuts_on(shortcuts: Shortcuts, domain: dict[str, object]) -> list[str]:
     entries = domain.get('AppleSymbolicHotKeys')
     entries = entries if isinstance(entries, dict) else {}
     return [
-        label
-        for key, (label, _) in TERMINAL_KEY_SHORTCUTS.items()
-        if not isinstance(entries.get(key), dict) or entries[key].get('enabled') is not False
+        label for key, (label, _) in shortcuts.items() if not isinstance(entries.get(key), dict) or entries[key].get('enabled') is not False
     ]
 
 
@@ -864,13 +865,17 @@ def terminal_keys_free() -> State:
     domain = symbolic_hotkeys()
     if domain is None:
         return State(Verdict.UNKNOWN, f'defaults export {SYMBOLIC_HOTKEYS} printed no plist', repair=Repair.NONE)
-    taken = shortcuts_on_terminal_keys(domain)
+    taken = shortcuts_on(TERMINAL_KEY_SHORTCUTS, domain)
     if not taken:
         return State(Verdict.MATCHED)
     return State(Verdict.STALE, f'macOS still takes {", ".join(taken)}')
 
 
 def free_terminal_keys() -> Result:
+    return turn_off_shortcuts(TERMINAL_KEY_SHORTCUTS, 'the Mission Control and input source shortcuts on tmux keys are off')
+
+
+def turn_off_shortcuts(shortcuts: Shortcuts, done: str) -> Result:
     """Rewrite the whole domain from its own export, then have the running session
     reread it, which is what System Settings does after a toggle.
 
@@ -882,7 +887,7 @@ def free_terminal_keys() -> Result:
         return Result(False, f'defaults export {SYMBOLIC_HOTKEYS} printed no plist, so nothing was written', kind=Kind.COMMAND_FAILED)
     entries = domain.get('AppleSymbolicHotKeys')
     entries = dict(entries) if isinstance(entries, dict) else {}
-    for key, (_, parameters) in TERMINAL_KEY_SHORTCUTS.items():
+    for key, (_, parameters) in shortcuts.items():
         held = entries.get(key)
         held = dict(held) if isinstance(held, dict) else {}
         held.setdefault('value', {'parameters': parameters, 'type': 'standard'})
@@ -897,7 +902,7 @@ def free_terminal_keys() -> Result:
         return Result(False, f'defaults import {SYMBOLIC_HOTKEYS} failed: {imported.transcript.strip()}', kind=Kind.WRITE_FAILED)
     # Absent on a macOS that moved it, where the shortcuts take at the next login instead.
     run([ACTIVATE_SETTINGS, '-u'], output=Output.QUIET)
-    return Result(True, 'the Mission Control and input source shortcuts on tmux keys are off', kind=Kind.APPLIED)
+    return Result(True, done, kind=Kind.APPLIED)
 
 
 ALERTS_PROFILE = 'com.datapointchris.dotfiles.background-item-alerts-off'
@@ -1150,6 +1155,73 @@ def kept_after_launch(synced: Path, version: str) -> bool:
     return True
 
 
+SPOTLIGHT_SHORTCUTS: Shortcuts = {
+    '64': ('Show Spotlight search', [32, 49, 1048576]),
+    '65': ('Show Finder search window', [32, 49, 1572864]),
+}
+"""macOS's two search shortcuts, cmd+space and cmd+option+space, by their ids in AppleSymbolicHotKeys."""
+
+MODIFIER_KEYS = 0x1E0000
+"""Shift, control, option and command, the bits that Alfred's hotkey and AppleSymbolicHotKeys share."""
+
+ALFRED_DEFAULT_HOTKEY = (49, 524288)
+"""option+space, which Alfred answers until its hotkey preferences name another."""
+
+
+def alfred_hotkey() -> tuple[int, int]:
+    """The key code and modifiers of Alfred's hotkey, read from the folder that `prefs.json` points Alfred at."""
+    prefs = read_alfred_prefs() or {}
+    local = Path(str(prefs.get('current', ''))) / 'preferences' / 'local' / str(prefs.get('localhash', ''))
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, plistlib.InvalidFileException):
+        held = plistlib.loads((local / 'hotkey' / 'prefs.plist').read_bytes())['default']
+        return int(held['key']), int(held['mod']) & MODIFIER_KEYS
+    return ALFRED_DEFAULT_HOTKEY
+
+
+def shortcuts_on_alfred_hotkey(domain: dict[str, object]) -> Shortcuts:
+    """Each search shortcut on Alfred's chord, read from its entry where macOS holds one."""
+    key, modifiers = alfred_hotkey()
+    entries = domain.get('AppleSymbolicHotKeys')
+    entries = entries if isinstance(entries, dict) else {}
+    colliding: Shortcuts = {}
+    for shortcut, (label, parameters) in SPOTLIGHT_SHORTCUTS.items():
+        held = entries.get(shortcut)
+        value = held.get('value') if isinstance(held, dict) else None
+        chord = value.get('parameters') if isinstance(value, dict) else None
+        chord = chord if isinstance(chord, list) and len(chord) == 3 else parameters
+        if (chord[1], chord[2] & MODIFIER_KEYS) == (key, modifiers):
+            colliding[shortcut] = (label, parameters)
+    return colliding
+
+
+def alfred_hotkey_free() -> State:
+    """Whether macOS leaves Alfred's hotkey to Alfred.
+
+    The synced preferences give Alfred cmd+space, which Spotlight also answers
+    by default, so one press opens both.
+    """
+    if not app_installed(ALFRED):
+        return State(Verdict.MATCHED, 'Alfred is not installed')
+    domain = symbolic_hotkeys()
+    if domain is None:
+        return State(Verdict.UNKNOWN, f'defaults export {SYMBOLIC_HOTKEYS} printed no plist', repair=Repair.NONE)
+    taken = shortcuts_on(shortcuts_on_alfred_hotkey(domain), domain)
+    if not taken:
+        return State(Verdict.MATCHED)
+    return State(Verdict.STALE, f"{', '.join(taken)} also answers Alfred's hotkey, so one press opens both")
+
+
+def free_alfred_hotkey() -> Result:
+    domain = symbolic_hotkeys()
+    if domain is None:
+        return Result(False, f'defaults export {SYMBOLIC_HOTKEYS} printed no plist, so nothing was written', kind=Kind.COMMAND_FAILED)
+    colliding = shortcuts_on_alfred_hotkey(domain)
+    if not colliding:
+        return Result(True, "no macOS search shortcut shares Alfred's hotkey", kind=Kind.UNCHANGED)
+    labels = ', '.join(label for label, _ in colliding.values())
+    return turn_off_shortcuts(colliding, f"{labels} is off, which leaves Alfred's hotkey to Alfred")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # theme and font: something on screen, changing on its schedule, its history synced
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1348,6 +1420,7 @@ STEPS: dict[str, tuple[Observer, Applier]] = {
     'macos-shortcuts-off-terminal-keys': (anywhere(terminal_keys_free), unprivileged(free_terminal_keys)),
     'background-item-alerts-off': (anywhere(background_item_alerts_off), unprivileged(offer_alerts_profile)),
     'alfred-preferences-synced': (anywhere(alfred_synced), unprivileged(point_alfred_at_icloud)),
+    'macos-shortcuts-off-alfred-hotkey': (anywhere(alfred_hotkey_free), unprivileged(free_alfred_hotkey)),
     'theme-on-schedule': (anywhere(on_schedule('theme')), unprivileged(put_on_schedule('theme'))),
     'font-on-schedule': (anywhere(on_schedule('font')), unprivileged(put_on_schedule('font'))),
     'theme-history-synced': (anywhere(history_synced('theme')), unprivileged(sync_history('theme'))),
