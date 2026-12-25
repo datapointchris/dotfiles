@@ -1253,7 +1253,9 @@ def unmeasurable_advice(observed: Observed, item: DesiredItem, *, bundlable: boo
     `--cached`. The second names what the lookup met, such as a status or a spent
     rate limit, because "refresh" there would advise the thing that just failed.
     Every row that met one GitHub refusal carries the same sentence, so the run's
-    shared fix prints it once.
+    shared fix prints it once. Where the item's precondition is unmet, the sentence
+    adds that precondition's step, because GitHub answers an anonymous read of a
+    private repo with a bare 404.
 
     Offline has no command at all: what is missing is a newer bundle, not a network
     call this run could make instead. And a kind no bundle carries has no next step
@@ -1268,6 +1270,8 @@ def unmeasurable_advice(observed: Observed, item: DesiredItem, *, bundlable: boo
     if not observed.consulted_network:
         return 'this run answered from cache; drop `--cached` to measure upstream'
     failure = observed.unanswered.get(wanted_release(item).key, 'upstream did not answer')
+    if not observed.met.holds(item.precondition):
+        return f'nothing here says what is newest: {failure}; {item.precondition.advice}'
     return f'nothing here says what is newest: {failure}'
 
 

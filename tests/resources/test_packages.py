@@ -570,14 +570,14 @@ def test_a_public_tool_beside_a_blocked_private_one_is_still_offered(
     declared = {
         'github_releases': [
             {'name': 'lazygit', 'repo': 'jesseduffield/lazygit'},
-            {'name': 'learning', 'repo': 'datapointchris/learning', 'requires_github_auth': True},
+            {'name': 'notebook', 'repo': 'owner/notebook', 'requires_github_auth': True},
         ]
     }
-    live = session(tmp_path, declared, {'machine': 'box', 'platform': 'linux', 'github_releases': ['lazygit', 'learning']})
+    live = session(tmp_path, declared, {'machine': 'box', 'platform': 'linux', 'github_releases': ['lazygit', 'notebook']})
 
     assert {change.item: change.repair for change in changes(live)} == {
         'ghrelease/lazygit': Repair.AUTOMATIC,
-        'ghrelease/learning': Repair.BY_HAND,
+        'ghrelease/notebook': Repair.BY_HAND,
     }
 
 
@@ -587,6 +587,24 @@ def test_a_private_repo_with_a_token_is_repairable(tmp_path: Path, fake_bin: Pat
     live = session(tmp_path, declared, {'machine': 'box', 'platform': 'linux', 'git_uv_tools': ['safekeep']})
 
     assert changes(live)[0].repair is Repair.AUTOMATIC
+
+
+def test_an_installed_private_release_read_without_credentials_names_the_login(
+    tmp_path: Path, fake_bin: Path, release_cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub answers an anonymous read of a private repo with a bare 404, which names no fix."""
+    monkeypatch.setattr(ev, 'have_github_credentials', lambda: False)
+    released('notebook', 'notebook version 1.0.0')
+    declared = {'github_releases': [{'name': 'notebook', 'repo': 'owner/notebook', 'requires_github_auth': True}]}
+    live = session(tmp_path, declared, {'machine': 'box', 'platform': 'linux', 'github_releases': ['notebook']})
+    observed = packages.RESOURCE.observe(live, live.plan)
+    unread = dc.replace(observed, consulted_network=True, unanswered={'owner/notebook': 'api.github.com answered 404 Not Found'})
+
+    found = packages.currency_of(live.plan.for_resource('packages')[0], unread)
+
+    assert found[0].verdict is Verdict.UNKNOWN
+    assert '404 Not Found' in found[0].advice
+    assert 'gh auth login' in found[0].advice
 
 
 # ─────────────────────────────────────────────────────────────────────────────
