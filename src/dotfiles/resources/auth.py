@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses as dc
+import json
 import os
 import shutil
 import sqlite3
@@ -273,10 +274,9 @@ def keychain_cli(tool: str, login: str = '') -> Probe:
 
     `auth status` rather than `auth token`, which inverts what `gh` wants and was
     measured rather than assumed. Status loads the token from the keychain and
-    reports on it without making an HTTP call at all — `nomad/cli/internal/cli/auth.go`
-    is the shared implementation, where logged out is `ErrNotLoggedIn` and exit 1 —
-    so it is 4-5ms whichever state the machine is in. `auth token` refreshes, which
-    costs 215ms on exactly the machine where the answer is yes.
+    reports on it without making an HTTP call at all, so it is 4-5ms whichever
+    state the machine is in. `auth token` refreshes, which costs 215ms on exactly
+    the machine where the answer is yes. `--json` is what `logged_in_status` reads.
 
     One closure for all of them rather than near-identical functions per tool:
     they share a command set and an issuer, and a difference between them would be
@@ -290,14 +290,33 @@ def keychain_cli(tool: str, login: str = '') -> Probe:
     def probe(session: Session) -> Credential:
         if not shutil.which(tool):
             return uninstalled(tool)
-        answer = run([tool, 'auth', 'status'], output=Output.QUIET, timeout=evidence.PROBE_SECONDS)
-        if answer.ok:
-            return Credential(Verdict.MATCHED, answer.stdout.strip().splitlines()[0] if answer.stdout.strip() else 'logged in')
+        answer = run([tool, 'auth', 'status', '--json'], output=Output.QUIET, timeout=evidence.PROBE_SECONDS)
         if (unanswered := unanswered_credential(tool, answer)) is not None:
             return unanswered
-        return Credential(Verdict.MISSING, 'the OS keychain holds no token', advice=f'log in with `{login_command}`')
+        return logged_in_status(tool, answer.stdout, login_command)
 
     return probe
+
+
+def logged_in_status(tool: str, printed: str, login_command: str) -> Credential:
+    """What `<tool> auth status --json` says, read by field rather than exit code.
+
+    Some of these CLIs exit 0 while logged out, so the exit code answers nothing
+    across the roster. Over SSH a Mac's login keychain is locked to the
+    session, and each CLI names that in `keyring_note`. That row is unmeasured
+    rather than missing, because the token may well be there.
+    """
+    try:
+        status = json.loads(printed)
+    except ValueError:
+        status = None
+    if not isinstance(status, dict):
+        return Credential(Verdict.UNKNOWN, f'`{tool} auth status --json` printed no JSON object')
+    if status.get('logged_in'):
+        return Credential(Verdict.MATCHED, f'logged in as {status["client_id"]}' if status.get('client_id') else 'logged in')
+    if note := status.get('keyring_note'):
+        return Credential(Verdict.UNKNOWN, f'the keychain could not be read: {note}')
+    return Credential(Verdict.MISSING, 'the OS keychain holds no token', advice=f'log in with `{login_command}`')
 
 
 def atuin_syncs(session: Session) -> bool:
@@ -338,9 +357,24 @@ def atuin_session(session: Session) -> bool:
     a locked store is a question that could not be asked rather than a resource
     that could not be examined.
     """
-    if (data_home(session) / 'atuin' / 'session').is_file():
+    return any(holds_session(directory) for directory in atuin_data_dirs(session))
+
+
+def atuin_data_dirs(session: Session) -> tuple[Path, ...]:
+    """Each directory atuin keeps its data in, the XDG one and `$ATUIN_HOME/data`.
+
+    A machine whose atuin predates `ATUIN_HOME` keeps the XDG directory. A fresh
+    install of atuin 18.29 on macOS 27 wrote `~/.atuin/data`, which `atuin info`
+    printed with `ATUIN_HOME` unset.
+    """
+    declared = os.environ.get('ATUIN_HOME')
+    return (data_home(session) / 'atuin', (Path(declared) if declared else session.home / '.atuin') / 'data')
+
+
+def holds_session(directory: Path) -> bool:
+    if (directory / 'session').is_file():
         return True
-    meta = data_home(session) / 'atuin' / 'meta.db'
+    meta = directory / 'meta.db'
     if not meta.is_file():
         return False
     try:
@@ -455,7 +489,9 @@ def jira(session: Session) -> Credential:
 
 PROBES: dict[str, Probe] = {
     'gh': github,
-    'doit': keychain_cli('doit'),
+    'content-library': keychain_cli('content-library'),
+    'doit': keychain_cli('doit', login='doit auth login "https://doit.$HOMELAB_DOMAIN"'),
+    'fleet': keychain_cli('fleet'),
     'homelab': keychain_cli('homelab'),
     'learning': keychain_cli('learning'),
     'life': keychain_cli('life'),

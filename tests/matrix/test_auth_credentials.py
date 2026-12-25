@@ -25,7 +25,6 @@ import pytest
 
 from dotfiles.vocabulary import ExitCode
 from matrix.harness import ANSWERS as RUNS_AND_SAYS_NOTHING
-from matrix.harness import REFUSED
 from matrix.harness import Invocation
 from matrix.harness import Sandbox
 from matrix.harness import resource
@@ -40,12 +39,12 @@ state, and the state is what the row is measuring. A file-answered probe is
 exercised too — `atuin` — because the two halves of `PROBES` fail differently.
 """
 
-LOGGED_IN = '#!/bin/sh\nprintf "Logged in as synthetic\\n"\nexit 0\n'
-LOGGED_OUT = REFUSED
-"""What `<tool> auth status` does on either side of a login.
+LOGGED_IN = '#!/bin/sh\nprintf \'{"logged_in": true, "client_id": "synthetic"}\\n\'\nexit 0\n'
+LOGGED_OUT = '#!/bin/sh\nprintf \'{"logged_in": false}\\n\'\nexit 1\n'
+"""What `<tool> auth status --json` prints on either side of a login.
 
-Exit status alone, because that is all the probe reads: `ErrNotLoggedIn` is exit
-1 in the shared implementation the four CLIs use.
+The `logged_in` field rather than the exit status, which some of the CLIs leave
+at 0 while logged out.
 """
 
 PE_HEADER = b'MZ\x90\x00\x03\x00\x00\x00not a real executable'
@@ -341,7 +340,7 @@ def test_auth_show_lists_the_roster_that_check_reports_one_row_of(sandbox: Sandb
     ran = cli('auth', 'show', '--json')
 
     assert ran.document == {
-        'life': {'verdict': 'matched', 'detail': 'Logged in as synthetic'},
+        'life': {'verdict': 'matched', 'detail': 'logged in as synthetic'},
         'meso': {'verdict': 'missing', 'detail': 'the OS keychain holds no token'},
     }
 

@@ -26,7 +26,7 @@ from dotfiles.resources import Verdict
 from dotfiles.resources import auth
 from dotfiles.session import Session
 
-KEYCHAIN_CLIS = ('doit', 'homelab', 'learning', 'life', 'meso', 'nomad', 'projects', 'slate', 'ypl')
+KEYCHAIN_CLIS = ('content-library', 'doit', 'fleet', 'homelab', 'learning', 'life', 'meso', 'nomad', 'projects', 'slate', 'ypl')
 
 
 def executable(directory: Path, name: str, script: str = '#!/bin/sh\nexit 0\n') -> Path:
@@ -67,6 +67,7 @@ def xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         'JIRA_API_TOKEN',
         'JIRA_CONFIG_FILE',
         'ATUIN_CONFIG_DIR',
+        'ATUIN_HOME',
     ):
         monkeypatch.delenv(name, raising=False)
     return tmp_path
@@ -76,7 +77,7 @@ def changes(session: Session) -> tuple:
     return auth.RESOURCE.diff(session.plan, auth.RESOURCE.observe(session, session.plan))
 
 
-LOCAL_PROBES = {f'{tool} auth status' for tool in KEYCHAIN_CLIS} | {'bbkt config path token'}
+LOCAL_PROBES = {f'{tool} auth status --json' for tool in KEYCHAIN_CLIS} | {'bbkt config path token'}
 """Every subprocess this resource is allowed to run, named as `<tool> <arguments>`.
 
 **The tool is half the whitelist, and it is the discriminating half.** The cheap
@@ -123,7 +124,7 @@ def test_every_subprocess_a_probe_runs_is_a_local_one(xdg: Path, fake_bin: Path)
 def test_a_logged_out_cli_is_reported_and_never_repaired(xdg: Path, fake_bin: Path, tool: str) -> None:
     """A login is a browser flow. `apply` attempting one would put a prompt in
     front of every headless box, so the finding carries the command instead."""
-    executable(fake_bin, tool, '#!/bin/sh\nexit 1\n')
+    executable(fake_bin, tool, '#!/bin/sh\necho \'{"logged_in": false}\'\nexit 1\n')
 
     (found,) = changes(build(xdg, tool))
 
@@ -135,9 +136,22 @@ def test_a_logged_out_cli_is_reported_and_never_repaired(xdg: Path, fake_bin: Pa
 
 @pytest.mark.parametrize('tool', KEYCHAIN_CLIS)
 def test_a_logged_in_cli_produces_no_finding(xdg: Path, fake_bin: Path, tool: str) -> None:
-    executable(fake_bin, tool, '#!/bin/sh\necho "Logged in"\nexit 0\n')
+    executable(fake_bin, tool, '#!/bin/sh\necho \'{"logged_in": true}\'\nexit 0\n')
 
     assert changes(build(xdg, tool)) == ()
+
+
+def test_a_keychain_locked_to_the_session_is_unmeasured_rather_than_logged_out(xdg: Path, fake_bin: Path) -> None:
+    """Over SSH a Mac's login keychain is locked to the session. The token may well be
+    there, and advising a login would send a person to repeat one that worked."""
+    note = 'the login keychain is locked and this session cannot prompt to unlock it'
+    executable(fake_bin, 'doit', f'#!/bin/sh\necho \'{{"logged_in": false, "keyring_note": "{note}"}}\'\nexit 1\n')
+
+    (found,) = changes(build(xdg, 'doit'))
+
+    assert found.verdict is Verdict.UNKNOWN
+    assert note in found.detail
+    assert not found.advice
 
 
 def test_a_keychain_cli_is_asked_with_status_rather_than_token(xdg: Path, fake_bin: Path) -> None:
@@ -150,7 +164,7 @@ def test_a_keychain_cli_is_asked_with_status_rather_than_token(xdg: Path, fake_b
 
     changes(build(xdg, 'life'))
 
-    assert log.read_text().split() == ['auth', 'status']
+    assert log.read_text().split() == ['auth', 'status', '--json']
 
 
 @pytest.mark.parametrize('tool', ['nomad', 'bbkt'])
@@ -258,8 +272,8 @@ def test_the_row_counts_the_credentials_found_rather_than_claiming_all_are(xdg: 
     """This resource reaches its converged sentence under `plan` whatever it found,
     because nothing here is ever actionable — so a summary asserting every tool is
     authenticated would contradict the rows printed right above it."""
-    executable(fake_bin, 'life', '#!/bin/sh\nexit 0\n')
-    executable(fake_bin, 'meso', '#!/bin/sh\nexit 1\n')
+    executable(fake_bin, 'life', '#!/bin/sh\necho \'{"logged_in": true}\'\n')
+    executable(fake_bin, 'meso', '#!/bin/sh\necho \'{"logged_in": false}\'\nexit 1\n')
     session = build(xdg, 'life', 'meso')
 
     observed = auth.RESOURCE.observe(session, session.plan)
@@ -317,20 +331,24 @@ def test_a_github_token_answers_for_a_machine_with_no_gh_binary(xdg: Path, fake_
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def atuin_data() -> Path:
-    """`~/.local/share/atuin`, under the sandboxed root, made ready to write into."""
-    directory = Path(os.environ['XDG_DATA_HOME']) / 'atuin'
+def atuin_data(directory: Path | None = None) -> Path:
+    """`~/.local/share/atuin` unless another is named, under the sandboxed root, made ready to write into."""
+    directory = directory or Path(os.environ['XDG_DATA_HOME']) / 'atuin'
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
 
 def atuin_meta(**rows: str) -> Path:
+    return atuin_meta_in(atuin_data(), rows)
+
+
+def atuin_meta_in(directory: Path, rows: dict[str, str]) -> Path:
     """A `meta.db` shaped the way atuin 18 writes one.
 
     Built rather than copied from this machine, so the test says what the schema
     has to look like instead of inheriting whatever the desk happens to hold.
     """
-    meta = atuin_data() / 'meta.db'
+    meta = directory / 'meta.db'
     with contextlib.closing(sqlite3.connect(meta)) as store:
         store.execute('create table meta (key text primary key, value text)')
         store.executemany('insert into meta values (?, ?)', rows.items())
@@ -338,11 +356,14 @@ def atuin_meta(**rows: str) -> Path:
     return meta
 
 
-def test_an_atuin_session_row_is_the_whole_answer(xdg: Path, fake_bin: Path) -> None:
+@pytest.mark.parametrize('home_relative', [None, Path('.atuin') / 'data'], ids=['xdg', 'atuin-home'])
+def test_an_atuin_session_row_is_the_whole_answer(xdg: Path, fake_bin: Path, home_relative: Path | None) -> None:
     """Where atuin 18 keeps the token: a `session` row in `meta.db`, with
-    `files_migrated` beside it marking the move off the old file."""
+    `files_migrated` beside it marking the move off the old file. A fresh install
+    keeps it under `~/.atuin/data` rather than the XDG directory."""
     executable(fake_bin, 'atuin')
-    atuin_meta(host_id='019f9508d27e', session='6A0yy0Abamd', files_migrated='true')
+    rows = {'host_id': '019f9508d27e', 'session': '6A0yy0Abamd', 'files_migrated': 'true'}
+    atuin_meta_in(atuin_data(xdg / home_relative if home_relative else None), rows)
 
     assert changes(build(xdg, 'atuin')) == ()
 

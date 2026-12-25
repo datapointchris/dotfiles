@@ -110,6 +110,11 @@ no overlay. It installs `gh` with the `interactive-shell` tool set. Then run
 `gh auth login`, clone the overlay, add it and its tool sets to the profile, and
 apply again.
 
+Run every login, and any `dotfiles check` whose auth rows you mean to read, in
+the Mac's own Terminal. An SSH session cannot unlock the login keychain, so the
+CLIs that keep a token there cannot read it. `check` over SSH reports their rows
+as unmeasured, quoting the CLI's own note, rather than as missing.
+
 ## Arch Linux
 
 Do a base install, ensure `git` and `sudo` are present, then run `install.sh`
