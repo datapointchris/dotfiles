@@ -307,6 +307,7 @@ class PackagesResource:
                     detail=evidence.detail,
                     advice=advice_for(item, repair, blocking),
                     desired=item,
+                    privileged=registry.needs_root(item, plan.machine),
                 )
                 changes.append(through_bundle(missing, item, observed))
             elif observed.reinstall:
@@ -322,6 +323,7 @@ class PackagesResource:
                         advice=advice_for(item, repair),
                         desired=item,
                         observed=observed.reported.get(item.address, ''),
+                        privileged=registry.needs_root(item, plan.machine),
                     )
                 )
             elif not route.bundled and (elsewhere := installed_elsewhere(item, observed)) is not None:

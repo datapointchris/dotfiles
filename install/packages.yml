@@ -1379,7 +1379,7 @@ custom_installers:
     command: git
     url: https://cdn.kernel.org/pub/software/scm/git
     excludes_os_family: darwin
-    description: git built from kernel.org's tarball into ~/.local, where the distribution's git predates config-declared hooks
+    description: git built from kernel.org's tarball into /usr/local, where the distribution's git predates config-declared hooks
 
   # Installed before font and theme, which source it for their `update` command
   # and daily update notice. Both bootstrap it themselves if it is missing, so

@@ -424,9 +424,17 @@ class CustomProvider(VendoredProvider):
             return found
         return ev.Evidence(Verdict.MISSING, f'{item.name} is installed, but {", ".join(absent)} is not')
 
-    def fetch(self, session: MachineContext, item: DesiredItem) -> providers.Result:
+    def needs_root(self, item: DesiredItem, machine: machines.Machine) -> bool:
+        return item.name in custom.ESCALATES
+
+    def install(self, session: MachineContext, change: Change, item: DesiredItem, privilege: Escalates) -> Outcome:
+        if arrived := self._arrived(change, item):
+            return arrived
+        return Outcome.from_result(change, self.fetch(session, item, privilege=privilege))
+
+    def fetch(self, session: MachineContext, item: DesiredItem, *, privilege: Escalates | None = None) -> providers.Result:
         entry = entry_as(item.entry, catalogs.CustomInstaller)
-        return custom.install(entry, coordinates.target_for(session.machine.coordinates), routes=session.routes)
+        return custom.install(entry, coordinates.target_for(session.machine.coordinates), routes=session.routes, privilege=privilege)
 
 
 @dc.dataclass(frozen=True, slots=True)

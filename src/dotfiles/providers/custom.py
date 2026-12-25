@@ -60,6 +60,9 @@ from dotfiles import versions
 from dotfiles.coordinates import Target
 from dotfiles.output import err_console
 from dotfiles.output import warn
+from dotfiles.privilege import Escalates
+from dotfiles.privilege import PrivilegeUnavailable
+from dotfiles.privilege import refusal
 from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
@@ -88,6 +91,8 @@ class Request:
     entry: catalog.CustomInstaller
     target: Target
     routes: routing.Routes = dc.field(default_factory=routing.Routes)
+    privilege: Escalates | None = None
+    """The run's door to root, for an installer that writes outside the home. `ESCALATES` names each."""
 
     def blocked(self, url: str) -> str:
         """'' where this run reaches the URL's host, else the clause saying why not."""
@@ -98,12 +103,14 @@ class Request:
 Installer = Callable[[Request], Result]
 
 
-def install(entry: catalog.CustomInstaller, target: Target, *, routes: routing.Routes | None = None) -> Result:
+def install(
+    entry: catalog.CustomInstaller, target: Target, *, routes: routing.Routes | None = None, privilege: Escalates | None = None
+) -> Result:
     """Converge one custom installer, whatever converging means for it."""
     installer = INSTALLERS.get(entry.name)
     if installer is None:
         return Result(False, f'nothing in providers.custom installs {entry.name}', kind=Kind.DECLARATION_INVALID)
-    return installer(Request(entry, target, routes or routing.Routes()))
+    return installer(Request(entry, target, routes or routing.Routes(), privilege))
 
 
 def hosts(entry: catalog.CustomInstaller, target: Target) -> routing.ItemHosts:
@@ -885,26 +892,30 @@ GIT_MAKE_FLAGS = ('NO_RUST=YesPlease', 'NO_TCLTK=YesPlease', 'NO_GETTEXT=YesPlea
 
 GIT_BUILD_SECONDS = 1800
 
+GIT_PREFIX = Path('/usr/local')
+"""Where git is installed, and the prefix compiled into it, by which it finds its helpers and templates.
+
+Outside the home, because a unit that hides the home still has to run git. A desk's walled run is one.
+"""
+
+ESCALATES = frozenset({'git-from-source'})
+"""The installers that write as root, and are handed the run's privilege for it."""
+
 
 def git_tarball(entry: catalog.CustomInstaller) -> str:
     return f'{entry.url}/git-{GIT_VERSION}.tar.xz'
 
 
-def git_prefix() -> Path:
-    """Where `make install` lays out git's tree. The build compiles this path into the binary, which finds its helpers there."""
-    return local_dir() / 'share' / 'git-from-source'
-
-
 def falls_short(entry: catalog.CustomInstaller) -> str:
     """Why a tool already on PATH still needs its installer, or ''. A read.
 
-    Only git has a reason. A build in `~/.local/bin` other than the pinned release is behind, because
+    Only git has a reason. A build under `/usr/local` other than the pinned release is behind, because
     nothing else updates it. With no build there, a git on PATH at or above the floor stands, so the
     git that Arch's or Homebrew's own updates keep is never shadowed.
     """
     if entry.name != 'git-from-source':
         return ''
-    built = bin_dir() / entry.executable
+    built = GIT_PREFIX / 'bin' / entry.executable
     if built.exists():
         reported = evidence.reported_version(str(built))
         return (
@@ -919,18 +930,20 @@ def falls_short(entry: catalog.CustomInstaller) -> str:
 
 
 def git_from_source(request: Request) -> Result:
-    """kernel.org's tarball at the pinned release, checked against its SHA-256, built into its own prefix.
+    """kernel.org's tarball at the pinned release, checked against its SHA-256, built as this user and installed as root.
 
-    The binary is copied into `~/.local/bin`, ahead of the distribution's git on PATH. The copy still
-    finds its helpers, because the build compiles the prefix's absolute path into it.
+    `make install` lays the tree out under a staging directory, and root copies it into `/usr/local`.
+    So the Makefile of an archive off the internet never runs as root, as `replace_goroot` keeps Go's.
     """
     entry = request.entry
     tarball_url = git_tarball(entry)
-    built = bin_dir() / entry.executable
+    built = GIT_PREFIX / 'bin' / entry.executable
     if kept := left_alone(request, built.exists(), tarball_url):
         return kept
     if stopped := cannot_reach(request, 'git', tarball_url):
         return stopped
+    if request.privilege is None:
+        return Result(False, f'git installs under {GIT_PREFIX} as root, and this run holds no privilege', kind=Kind.PRIVILEGE_UNAVAILABLE)
 
     with tempfile.TemporaryDirectory(prefix='dotfiles-git-') as scratch:
         staging = Path(scratch)
@@ -948,19 +961,42 @@ def git_from_source(request: Request) -> Result:
         if not (source / 'Makefile').is_file():
             return Result(False, f'the git tarball holds no git-{GIT_VERSION}/Makefile', kind=Kind.ARCHIVE_INCOMPLETE)
 
-        err_console.print(f'git {GIT_VERSION}: building into {git_prefix()}', soft_wrap=True)
-        make = ['make', '-C', str(source), f'-j{os.cpu_count() or 1}', f'prefix={git_prefix()}', *GIT_MAKE_FLAGS, 'all', 'install']
+        image = staging / 'image'
+        err_console.print(f'git {GIT_VERSION}: building for {GIT_PREFIX}', soft_wrap=True)
+        jobs = f'-j{os.cpu_count() or 1}'
+        make = ['make', '-C', str(source), jobs, f'prefix={GIT_PREFIX}', f'DESTDIR={image}', *GIT_MAKE_FLAGS, 'all', 'install']
         made = processes.run(make, output=Output.QUIET, timeout=GIT_BUILD_SECONDS)
         if not made.ok:
             tail = ' '.join(made.transcript.strip().splitlines()[-3:])
             return Result(False, f'git {GIT_VERSION} did not build: make exited {made.returncode}: {tail}', kind=Kind.COMMAND_FAILED)
-    if unplaced := place(git_prefix() / 'bin' / 'git', entry.executable):
-        return unplaced
+        if failed := copy_in_as_root(image / GIT_PREFIX.relative_to('/'), GIT_PREFIX, request.privilege):
+            return failed
 
     reported = evidence.reported_version(str(built))
     if not versions.exactly(reported or '', GIT_VERSION):
         return Result(False, f'{built} reports {reported or "no version"} after the build of {GIT_VERSION}', kind=Kind.VERIFY_FAILED)
-    return confirm_on_path(f'git {GIT_VERSION}', entry.executable)
+    found = shutil.which(entry.executable)
+    if found is None or Path(found) != built:
+        return Result(False, f'git {GIT_VERSION} is at {built}, and PATH finds {found or "no git"} first', kind=Kind.NOT_ON_PATH)
+    return Result(True, f'git {GIT_VERSION} installed', kind=Kind.APPLIED)
+
+
+def copy_in_as_root(tree: Path, prefix: Path, privilege: Escalates) -> Result | None:
+    """Copy a staged tree over `prefix` as root, so root owns each file. None once it lands.
+
+    `--preserve=links` keeps git's builtins as hard links to one binary. `--remove-destination` unlinks
+    each file it replaces rather than writing into it, so a git that runs meanwhile keeps its own copy.
+    """
+    try:
+        copied = privilege.run(
+            ['cp', '-R', '--preserve=mode,timestamps,links', '--remove-destination', f'{tree}/.', f'{prefix}/'],
+            reason=f'install git {GIT_VERSION} into {prefix}',
+        )
+    except PrivilegeUnavailable:
+        return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
+    if not copied.ok:
+        return Result(False, f'could not write {prefix}: {copied.transcript.strip()}', kind=Kind.WRITE_FAILED)
+    return None
 
 
 # ─────────────────────────────────────────────────────────────────────────────

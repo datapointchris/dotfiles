@@ -72,6 +72,12 @@ def bash(fake_bin: Path) -> None:
     (fake_bin / 'bash').symlink_to(BASH)
 
 
+@pytest.fixture
+def git_under_home(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """git installs under `/usr/local`, and `put_in_place` puts every binary under the test's home."""
+    monkeypatch.setattr(custom, 'GIT_PREFIX', home / '.local')
+
+
 def put_in_place(home: Path, entry: catalog.CustomInstaller) -> Path:
     """This tool at an old version: its checkout where it has one, and its binary."""
     if entry.installed_path:
@@ -152,6 +158,7 @@ ONE_PER_FUNCTION = sorted({function: name for name, function in custom.INSTALLER
 
 
 @pytest.mark.parametrize('tool', ONE_PER_FUNCTION)
+@pytest.mark.usefixtures('git_under_home')
 def test_an_installed_tool_is_left_alone_offline(
     declared: dict[str, catalog.CustomInstaller], home: Path, bundle: Path, upstreams: FakeUpstreams, tool: str
 ) -> None:
@@ -167,6 +174,7 @@ def test_an_installed_tool_is_left_alone_offline(
 
 
 @pytest.mark.parametrize('tool', ONE_PER_FUNCTION)
+@pytest.mark.usefixtures('git_under_home')
 def test_an_absent_tool_no_bundle_carries_is_refused_offline_and_names_what_it_needed(
     declared: dict[str, catalog.CustomInstaller], home: Path, bundle: Path, upstreams: FakeUpstreams, tool: str
 ) -> None:
