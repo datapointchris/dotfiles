@@ -410,11 +410,16 @@ class CustomProvider(VendoredProvider):
         is gone, which shows up as a failing `load` line in a suite rather than in
         any verdict. Same shape as `ReleaseProvider` above, and named explicitly
         rather than through `super()` for the same slotted-dataclass reason.
+
+        A binary on PATH can also be too old for what runs it. Debian's git is the case.
         """
         found = Provider.evidence(self, item, installed)
         if found.verdict is not Verdict.MATCHED:
             return found
-        absent = custom.missing_parts(entry_as(item.entry, catalogs.CustomInstaller))
+        entry = entry_as(item.entry, catalogs.CustomInstaller)
+        if short := custom.falls_short(entry):
+            return ev.Evidence(Verdict.MISSING, short)
+        absent = custom.missing_parts(entry)
         if not absent:
             return found
         return ev.Evidence(Verdict.MISSING, f'{item.name} is installed, but {", ".join(absent)} is not')
