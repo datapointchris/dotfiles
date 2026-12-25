@@ -23,6 +23,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from dotfiles import logging
+from dotfiles import tool_homes
 from dotfiles.redaction import redacted
 from dotfiles.redaction import yields_credential
 
@@ -172,9 +173,15 @@ def run(
 
     A missing binary is exit 127, not an exception, because a machine may
     legitimately lack one, such as `hyprctl` on a box with no compositor.
+
+    **A child gets each tool home this repo declares, where the environment sets none.**
+    A launchd job or a bare `ssh` command reads no file that sets them. Without them
+    `go install` writes to `~/go/bin`, where no provider looks. A value the launching
+    shell exported still wins. A shell older than the move names an old home, and
+    the link `tool_homes` leaves there reaches the new one.
     """
     argv = tuple(command)
-    environment = with_github_token_for_git({**os.environ, **(env or {})})
+    environment = with_github_token_for_git({**tool_homes.environment(), **os.environ, **(env or {})})
     for name in unset:
         environment.pop(name, None)
     directory = str(cwd) if cwd else None

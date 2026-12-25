@@ -70,7 +70,7 @@ for a person to remove.
 
 `go install` and a release download keep no receipt, so nothing can be asked who
 put a file there. Their rows name the file instead: `go:actionlint` is the
-`actionlint` binary in `~/go/bin`, and `release:<name>` is a plain file in
+`actionlint` binary in `~/.local/share/go/bin`, and `release:<name>` is a plain file in
 `~/.local/bin`. That also covers a replacement under a new name, which never
 puts a second copy of anything on PATH. jactionlint replaced actionlint that
 way. A link is never deleted this way, because `~/.local/bin` also holds uv's

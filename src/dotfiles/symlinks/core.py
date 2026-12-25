@@ -15,6 +15,7 @@ from typing import NamedTuple
 from dotfiles import coordinates as axes
 from dotfiles import paths
 from dotfiles import refusal
+from dotfiles import tool_homes
 from dotfiles.output import err_console
 from dotfiles.symlinks import template
 from dotfiles.vocabulary import ExitCode
@@ -85,6 +86,10 @@ EXCLUDE_PATTERNS = [
     '.pytest_cache/',
 ]
 
+TOOL_DATA_HOMES = tuple(f'{home.place}/' for home in tool_homes.HOMES if home.place.parts[:2] == ('.local', 'share'))
+"""Each tool home under `~/.local/share`, where a tool keeps its installs and data and
+nothing is deployed. Read from `tool_homes`, which owns where each one is."""
+
 # Directories to skip entirely during symlink searches (never descend into these)
 #
 # `~/Library` names its expensive subtrees rather than the whole directory.
@@ -117,11 +122,9 @@ EXCLUDE_SEARCH_DIRS = [
     '.local/share/Trash/',
     'snap/',
     'node_modules/',
-    '.npm/',
     '.nvm/',
     '.pyenv/',
-    '.cargo/',
-    '.rustup/',
+    *TOOL_DATA_HOMES,
     '.rbenv/',
     '.git/',
     'venv/',

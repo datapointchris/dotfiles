@@ -53,6 +53,7 @@ from dotfiles import github_release
 from dotfiles import paths
 from dotfiles import processes
 from dotfiles import routing
+from dotfiles import tool_homes
 from dotfiles.coordinates import Target
 from dotfiles.output import err_console
 from dotfiles.output import warn
@@ -118,12 +119,17 @@ def hosts(entry: catalog.CustomInstaller, target: Target) -> routing.ItemHosts:
 
 
 def installed_path(declared: str, target: Target) -> str:
-    """A declared `installed_path` as it reads on `target`, with `{target}` filled by its Rust triple.
+    """A declared `installed_path` as it reads on `target`, with `{target}` filled by its Rust
+    triple and each tool home's variable, such as `{RUSTUP_HOME}`, by its place.
 
     rustup names a toolchain's directory after the triple, so one spelling cannot
-    serve a Mac and a Linux desk.
+    serve a Mac and a Linux desk. `tool_homes` owns where each home is, so the row
+    names the variable rather than the place.
     """
-    return declared.replace('{target}', cargo.triple(target))
+    filled = declared.replace('{target}', cargo.triple(target))
+    for variable, place in tool_homes.environment().items():
+        filled = filled.replace(f'{{{variable}}}', place)
+    return filled
 
 
 def missing_parts(entry: catalog.CustomInstaller) -> tuple[str, ...]:
@@ -869,7 +875,7 @@ def rust_analyzer(request: Request) -> Result:
 
     The toolchain is named because a bare `component add` acts on the active one,
     which inside a pinned repo is that repo's. The binary is run by its path in the
-    toolchain, because `~/.cargo/bin/rust-analyzer` is rustup's proxy and is there
+    toolchain, because `~/.local/share/cargo/bin/rust-analyzer` is rustup's proxy and is there
     whether or not the component is.
     """
     landed = Path(installed_path(request.entry.installed_path, request.target)).expanduser()

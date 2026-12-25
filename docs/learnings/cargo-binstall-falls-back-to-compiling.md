@@ -60,7 +60,7 @@ A `--bin-dir` would fix that layout and break every root-level one: binstall
 searches nowhere else once given one, and a miss compiles. So on Linux git-delta is
 a `github_releases` row. Its function in `providers/releases.py` names the path
 inside the archive, and `supersedes: ['cargo:git-delta']` removes the crate's copy
-from `~/.cargo/bin`. A Mac keeps the crate, because upstream publishes no x86_64
+from `~/.local/share/cargo/bin`. A Mac keeps the crate, because upstream publishes no x86_64
 macOS build, and binstall takes cargo-quickinstall's. cargo-quickinstall covers
 `eza`, `oxker` and `broot` on x86_64 macOS too, where upstream publishes nothing.
 
@@ -91,8 +91,8 @@ flag somebody forgot, and the two hosts that timed out are ten lines above it.
 - A refused *download* host produces the same source build with every asset in
   place: the crates.io API and the release host are two hosts, and only the second
   has to be blocked. `dotfiles network check` says which half is answering.
-- Cargo owning a binary is a fact with a receipt. `~/.cargo/.crates.toml` lists
+- Cargo owning a binary is a fact with a receipt. `~/.local/share/cargo/.crates.toml` lists
   every binary cargo placed, and a file missing from it is one `cargo install`
-  will not write over — which is what anything filling `~/.cargo/bin` by another
+  will not write over — which is what anything filling `~/.local/share/cargo/bin` by another
   route leaves behind. A binary cargo owns at the resolved version is skipped
   unless `--force` is passed, which is why `--reinstall` passes it.

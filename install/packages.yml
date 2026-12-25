@@ -932,7 +932,7 @@ github_releases:
   # paths built from the crate name. It missed the binary and compiled. A Mac keeps
   # the crate: upstream publishes no x86_64 macOS build, and cargo-quickinstall's
   # build is what binstall takes there. `supersedes` removes the crate's copy,
-  # which `~/.cargo/bin` puts ahead of this on PATH.
+  # which `~/.local/share/cargo/bin` puts ahead of this on PATH.
   - name: git-delta
     repo: dandavison/delta
     command: delta
@@ -1011,7 +1011,7 @@ github_releases:
   # The datapointchris fork, which loads btop-format theme files and reloads them
   # on SIGUSR2. A release rather than a crate: crates.io carries only upstream,
   # and binstall names the download from the crates.io version. `supersedes`
-  # removes upstream's crate, which `~/.cargo/bin` puts ahead of this on PATH.
+  # removes upstream's crate, which `~/.local/share/cargo/bin` puts ahead of this on PATH.
   - name: abtop
     config: [.config/abtop]
     repo: datapointchris/abtop
@@ -1024,7 +1024,7 @@ github_releases:
   # release rather than `go install`: the fork keeps upstream's module path so
   # its commits stay offerable upstream, and `go install` refuses a module
   # fetched from a path other than the one it declares. `supersedes` removes the
-  # upstream build `go install` left in ~/go/bin.
+  # upstream build `go install` left in ~/.local/share/go/bin.
   - name: mermaid-ascii
     repo: datapointchris/mermaid-ascii
     description: Renders Mermaid flowcharts and sequence diagrams as terminal box-drawing text
@@ -1209,7 +1209,7 @@ github_releases:
     tags: [cli, personal]
 
   # `supersedes` removes the doit uv tool, whose one script is `doit-python`, and
-  # `~/go/bin/doit-tui`. This binary runs every verb, `tui` included, so nothing
+  # `~/.local/share/go/bin/doit-tui`. This binary runs every verb, `tui` included, so nothing
   # calls either.
   - name: doit
     repo: datapointchris/doit
@@ -1226,7 +1226,7 @@ github_releases:
   # The waybar weather pill runs it, and hides the pill when it is missing. The
   # release, never `go install`: the release embeds the forecast page that npm
   # builds, and a source build carries only a placeholder. `supersedes` deletes
-  # the `~/go/bin` copy that a `go_tools` entry installed.
+  # the `~/.local/share/go/bin` copy that a `go_tools` entry installed.
   - name: weatherboard
     repo: datapointchris/weatherboard
     description: The weather from Open-Meteo as a waybar pill with a forecast card, and the forecast in a native window
@@ -1336,12 +1336,13 @@ custom_installers:
     description: Agent that reads host, cgroup and service metrics and sends them on (InfluxData's signed tarball)
 
   # For editing Rust, so a tool set names it only for boxes where Rust is written.
-  # A Rust CLI needs none of it. `{target}` is the box's Rust target triple.
-  # rustup's proxy on PATH is there without the component, so the path in the
-  # toolchain is the only evidence. docs/reference/platforms/tools.md says why no
-  # other copy of the binary works.
+  # A Rust CLI needs none of it. `{target}` is the box's Rust target triple, and
+  # `{RUSTUP_HOME}` is where src/dotfiles/tool_homes.py puts rustup. rustup's proxy
+  # on PATH is there without the component, so the path in the toolchain is the
+  # only evidence. docs/reference/platforms/tools.md says why no other copy of the
+  # binary works.
   - name: rust-analyzer
-    installed_path: ~/.rustup/toolchains/stable-{target}/bin/rust-analyzer
+    installed_path: "{RUSTUP_HOME}/toolchains/stable-{target}/bin/rust-analyzer"
     description: Rust language server, added to rustup's stable toolchain
 
   # Installed before font and theme, which source it for their `update` command
@@ -1983,7 +1984,7 @@ go_tools:
   # Pinned to the rev the repos' pre-commit hook runs, so a local lint answers
   # what the hook will. v2 takes GNU-style flags only, and its module path ends
   # in /v2. `supersedes` deletes the rhysd/actionlint binary this replaced,
-  # which a machine that installed it before the rename still has in ~/go/bin.
+  # which a machine that installed it before the rename still has in ~/.local/share/go/bin.
   - name: jactionlint
     package: github.com/jdx/jactionlint/v2/cmd/jactionlint
     github_repo: jdx/jactionlint

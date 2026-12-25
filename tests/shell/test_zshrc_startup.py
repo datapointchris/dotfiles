@@ -39,7 +39,7 @@ SHELL_LIBRARIES = (
 not the other fails on a `source` that has nothing to do with the subject."""
 
 BARE_PATH = '/usr/bin:/bin'
-"""No `~/.local/bin` and no `~/.cargo/bin`, which is where every optional tool
+"""No `~/.local/bin` and no `~/.local/share/cargo/bin`, which is where every optional tool
 here installs. The temp home has neither anyway; naming the PATH says so."""
 
 FLAGS_OFF = (

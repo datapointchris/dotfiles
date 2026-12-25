@@ -42,6 +42,7 @@ from dotfiles import downloads
 from dotfiles import github_release
 from dotfiles import paths
 from dotfiles import processes
+from dotfiles import tool_homes
 from dotfiles import versions
 from dotfiles.coordinates import OSFamily
 from dotfiles.coordinates import Target
@@ -314,14 +315,14 @@ def uv_version() -> str | None:
 
 RUSTUP_URL = 'https://sh.rustup.rs'
 
-CARGO_BIN = Path('.cargo/bin')
+CARGO_BIN = tool_homes.relative_place('CARGO_HOME') / 'bin'
 
 
 def install_rust(*, offline: bool) -> Result:
     """rustup, which is what puts `rustc` and `cargo` on the machine.
 
     `--no-modify-path` because PATH belongs to this repo: `.zshenv` already names
-    `~/.cargo/bin`, and letting rustup append its own line to a shell rc would put
+    `CARGO_BIN`, and letting rustup append its own line to a shell rc would put
     a second writer on a file the symlink pass owns.
 
     Nothing stages rustup in the offline bundle, so an offline run is refused with
@@ -355,8 +356,8 @@ GO_ENV_SECONDS = 10.0
 """`go env` reads and writes one small file — no proxy, no network — so this
 bounds a stuck subprocess rather than a slow download."""
 
-GO_BIN = Path('go/bin')
-"""Where `go install` writes, relative to home — `GOPATH/bin` with GOPATH unset.
+GO_BIN = tool_homes.relative_place('GOPATH') / 'bin'
+"""Where `go install` writes, relative to home: `GOPATH/bin`, with GOPATH where `tool_homes` puts it.
 
 Beside `GO_ROOT` rather than in `gotool` because `TOOL_PATH_DIRS` has to name it
 and cannot import a module that imports this one. `gotool.gobin()` reads it from
@@ -462,7 +463,7 @@ def install_go(target: Target, privilege: Escalates, *, offline: bool, module_en
         return Result(False, f'{GO_ROOT / "bin" / "go"} does not run after installing {release}', kind=Kind.VERIFY_FAILED)
 
     put_on_path(GO_ROOT / 'bin')
-    set_go_env(module_env, GO_ROOT / 'bin' / 'go')
+    set_go_env(go_env_wanted(module_env), GO_ROOT / 'bin' / 'go')
     return Result(True, installed.transcript.strip(), kind=Kind.APPLIED)
 
 
@@ -557,8 +558,27 @@ def go_env_setting(go: str | Path, name: str) -> str | None:
     return asked.stdout.strip() if asked.ok else None
 
 
-def set_go_env(module_env: str, go: str | Path | None = None) -> Result:
-    """Put the declared module settings into the Go env file.
+def go_env_file_setting(go: str | Path, name: str) -> str | None:
+    """What the Go env file holds for one variable, or Go's default where it holds none.
+
+    An exported GOPATH answers `go env GOPATH` ahead of the file, and `processes.run`
+    exports the declared one. Go reads its env file wherever the OS variable is unset.
+    """
+    asked = processes.run([str(go), 'env', name], output=Output.QUIET, timeout=GO_ENV_SECONDS, unset=(name,))
+    return asked.stdout.strip() if asked.ok else None
+
+
+def go_env_wanted(module_env: str) -> dict[str, str]:
+    """What the Go env file should hold: the module setting, and the GOPATH `tool_homes` declares.
+
+    The file reaches every `go`, whatever started it. An exported GOPATH reaches only
+    the processes that inherit it, and a launchd job inherits none.
+    """
+    return {'GONOSUMDB': module_env, 'GOPATH': str(tool_homes.place('GOPATH'))}
+
+
+def set_go_env(settings: dict[str, str], go: str | Path | None = None) -> Result:
+    """Put the declared settings into the Go env file.
 
     Written to that file rather than to shell config because tool installs run
     non-interactively and never source one.
@@ -584,10 +604,12 @@ def set_go_env(module_env: str, go: str | Path | None = None) -> Result:
     binary = str(go) if go else go_command()
     if not binary:
         return Result(False, f'there is no go at {GO_ROOT / "bin" / "go"} to configure', kind=Kind.PREREQUISITE_MISSING)
-    written = processes.run([binary, 'env', '-w', f'GONOSUMDB={module_env}'], output=Output.QUIET, timeout=GO_ENV_SECONDS)
+    assignments = [f'{name}={value}' for name, value in settings.items()]
+    written = processes.run([binary, 'env', '-w', *assignments], output=Output.QUIET, timeout=GO_ENV_SECONDS)
     if not written.ok:
-        return Result(False, f'`go env -w GONOSUMDB` exited {written.returncode}: {written.transcript.strip()}', kind=Kind.COMMAND_FAILED)
-    return Result(True, f'GONOSUMDB={module_env}', kind=Kind.APPLIED)
+        named = ' '.join(settings)
+        return Result(False, f'`go env -w {named}` exited {written.returncode}: {written.transcript.strip()}', kind=Kind.COMMAND_FAILED)
+    return Result(True, ' '.join(assignments), kind=Kind.APPLIED)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

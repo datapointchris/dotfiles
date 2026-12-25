@@ -285,7 +285,7 @@ def owner_of(path: str) -> str:
     """The package that put a file there, or '' when no manager claims it.
 
     Empty for a file this repo installed itself — a release binary in
-    `~/.local/bin`, a Go tool in `~/go/bin` — which is the answer, not a failure:
+    `~/.local/bin`, a Go tool in `~/.local/share/go/bin` — which is the answer, not a failure:
     those are placed by a provider rather than by a package manager, and the
     caller is asking precisely whether something *else* put a copy on PATH.
 

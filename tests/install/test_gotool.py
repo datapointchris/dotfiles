@@ -57,7 +57,7 @@ def unreachable_proxy(go: Path) -> Path:
 
 @pytest.fixture
 def installed(home: Path) -> Path:
-    return home / 'go' / 'bin' / 'gdu'
+    return home / '.local' / 'share' / 'go' / 'bin' / 'gdu'
 
 
 @pytest.fixture
@@ -173,7 +173,8 @@ def test_an_offline_run_that_installs_nothing_says_which_directory_stopped_it(
 ) -> None:
     if not writable:
         stage(staged)
-        (home / 'go').write_text('a file where the directory goes')
+        (home / '.local' / 'share').mkdir(parents=True, exist_ok=True)
+        (home / '.local' / 'share' / 'go').write_text('a file where the directory goes')
 
     result = gotool.install(GDU, offline=True, floor='')
 

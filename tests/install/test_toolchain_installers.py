@@ -154,7 +154,7 @@ def test_go_replaces_the_whole_tree_and_is_ready_for_the_tools_built_with_it(
     assert [path.relative_to(goroot) for path in goroot.rglob('*') if path.is_file()] == [Path('bin/go')]
     assert recorded(escalated)[-1] == ['chown', '-R', '0:0', str(goroot)]
     assert 'narrating' not in capfd.readouterr().err
-    assert recorded(argv) == [['version'], ['env', '-w', f'GONOSUMDB={MODULE_ENV}']]
+    assert recorded(argv) == [['version'], ['env', '-w', f'GONOSUMDB={MODULE_ENV}', f'GOPATH={home}/.local/share/go']]
     assert os.environ['PATH'].split(os.pathsep)[0] == str(goroot / 'bin')
 
 
@@ -241,15 +241,15 @@ def test_a_go_that_did_not_land_whole_is_a_failure(
 
 RUSTUP = """
 printf '%s\\n' "$@" > "$HOME/rustup-argv"
-/bin/mkdir -p "$HOME/.cargo/bin"
-printf '#!/bin/sh\\necho rustc 1.90.0\\n' > "$HOME/.cargo/bin/rustc"
+/bin/mkdir -p "$CARGO_HOME/bin"
+printf '#!/bin/sh\\necho rustc 1.90.0\\n' > "$CARGO_HOME/bin/rustc"
 """
 
 
 @pytest.mark.parametrize(
     ('script', 'offline', 'kind'),
     [
-        pytest.param(RUSTUP + '/bin/chmod +x "$HOME/.cargo/bin/rustc"\n', False, Kind.APPLIED, id='installed'),
+        pytest.param(RUSTUP + '/bin/chmod +x "$CARGO_HOME/bin/rustc"\n', False, Kind.APPLIED, id='installed'),
         pytest.param(RUSTUP, False, Kind.VERIFY_FAILED, id='no-rustc-that-runs'),
         pytest.param(RUSTUP, True, Kind.NOT_IN_BUNDLE, id='offline'),
     ],

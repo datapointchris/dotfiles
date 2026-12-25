@@ -32,6 +32,7 @@ from collections.abc import Callable
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
+from typing import ClassVar
 
 from dotfiles import catalog as catalogs
 from dotfiles import coordinates
@@ -116,6 +117,14 @@ class Provider:
     A toolchain is the second kind: nothing declares Go, and a machine has it
     because it declared `go_tools`. So the section is what a *subscription* names,
     and `BY_SECTION` indexes only the providers that have one.
+    """
+
+    writes_tool_home_readers: ClassVar[bool] = False
+    """Whether this provider writes a file that names a tool home, such as a unit's
+    `ExecStart`, a launchd job's `PATH` or the Go env file's GOPATH.
+
+    `reconcile.retires_the_links` keeps the links the move left until a walk has run
+    every such provider, so a new writer says so here.
     """
 
     ownable: bool = True
@@ -1166,6 +1175,8 @@ class GoToolchain(ToolchainProvider):
     already built.
     """
 
+    writes_tool_home_readers = True
+
     def hosts(self, item: DesiredItem, target: coordinates.Target) -> routing.ItemHosts:
         return routing.ItemHosts(
             version=routing.hosts_of([toolchain.GO_VERSION_URL]),
@@ -1358,6 +1369,8 @@ class StepProvider(SystemConfigProvider):
 class UserTimerProvider(SystemConfigProvider):
     """The `user_timers` rows, each a systemd user timer or a LaunchAgent."""
 
+    writes_tool_home_readers = True
+
     def state(
         self, entry: catalogs.SystemConfig, stores: dict[macdefaults.Domain, dict[str, object] | None], session: MachineContext
     ) -> sysconfig.State:
@@ -1370,6 +1383,8 @@ class UserTimerProvider(SystemConfigProvider):
 @dc.dataclass(frozen=True, slots=True)
 class UserServiceProvider(SystemConfigProvider):
     """The `user_services` rows, each a systemd user service or a LaunchAgent."""
+
+    writes_tool_home_readers = True
 
     def plan(self, machine: machines.Machine, declaration: catalogs.Catalog, planned: tuple[DesiredItem, ...]) -> tuple[DesiredItem, ...]:
         """The rows whose program the first pass installs or an apps tree links, and no others."""

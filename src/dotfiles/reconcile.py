@@ -44,6 +44,7 @@ from dotfiles import refusal
 from dotfiles import registry
 from dotfiles import runs
 from dotfiles import sinks
+from dotfiles import tool_homes
 from dotfiles import validate
 from dotfiles import vocabulary
 from dotfiles.event import Event
@@ -77,6 +78,7 @@ from dotfiles.output import warn
 from dotfiles.plan import Plan
 from dotfiles.plan import Stage
 from dotfiles.providers import bundle
+from dotfiles.resources import UNCONVERGED
 from dotfiles.resources import Change
 from dotfiles.resources import Examined
 from dotfiles.resources import Outcome
@@ -965,6 +967,41 @@ def writes_generation(selection: engine.Selection) -> bool:
     return 'symlinks' in selection.resources and selection.reaches(Stage.SYMLINKS)
 
 
+def retires_the_links(selection: engine.Selection, entries: frozenset[str], events: Sequence[Event]) -> bool:
+    """Whether this walk wrote again every file this repo deploys or generates that names a tool home.
+
+    The symlink pass deploys the shell, desktop and environment files. Each provider
+    that writes a unit, a launchd job or the Go env file says so with
+    `writes_tool_home_readers`. A link the move left stays while any of them was left
+    out of the walk, could not be examined, refused, failed, or left a row it could
+    neither measure nor repair. What every other provider did leaves the links alone,
+    because a box that never converges a package would otherwise keep them for good.
+    """
+    if entries or selection.through is not None or 'symlinks' not in selection.resources:
+        return False
+    writers = [provider for provider in registry.PROVIDERS if provider.writes_tool_home_readers]
+    if not all(
+        provider.resource in selection.resources and (selection.providers is None or provider.name in selection.providers)
+        for provider in writers
+    ):
+        return False
+    names = frozenset(provider.name for provider in writers)
+    resources = {'symlinks', *(provider.resource for provider in writers)}
+    for event in events:
+        if isinstance(event.payload, Refusal):
+            if event.resource in resources:
+                return False
+            continue
+        change = event.payload.change if isinstance(event.payload, Outcome) else event.payload
+        if not isinstance(change, Change) or not (change.resource == 'symlinks' or change.item.partition('/')[0] in names):
+            continue
+        if isinstance(event.payload, Outcome) and event.payload.status in UNCONVERGED:
+            return False
+        if isinstance(event.payload, Change) and (change.unmeasured or change.declined):
+            return False
+    return True
+
+
 def walked_apply(
     session: Session,
     selection: engine.Selection,
@@ -995,6 +1032,11 @@ def walked_apply(
         ):
             return unstaged
 
+    # Before the measure pass, because a provider measured against an empty new
+    # home would plan a reinstall of every tool the old one still holds.
+    for moved in tool_homes.move_into_place():
+        (hint if moved.done else warn)(moved.said)
+
     planned = measured_walk(session, selection)
     if again := requested_bundle(session, planned, request_bundle):
         planned = remeasured(session, selection, planned, again)
@@ -1008,6 +1050,9 @@ def walked_apply(
         render_result(unexamined, err_console)
 
     planned, performed = perform(session, selection, planned)
+    if retires_the_links(selection, entries, [*planned, *performed]):
+        for retired in tool_homes.retire_links():
+            hint(retired.said)
 
     # After the walk rather than inside it: the three jobs are consequences of a
     # deployment rather than measured drift, and nothing between the symlink stage

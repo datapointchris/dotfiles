@@ -1044,7 +1044,7 @@ def test_a_cargo_package_with_no_cached_crate_names_the_index_file(tmp_path: Pat
 def test_a_cargo_package_reports_the_version_of_the_binary_it_measured(
     tmp_path: Path, fake_bin: Path, release_cache: Path, monkeypatch: pytest.MonkeyPatch, elsewhere: str | None
 ) -> None:
-    """A systemd unit's PATH has no `~/.cargo/bin`, so every Rust CLI there read
+    """A systemd unit's PATH has no `~/.local/share/cargo/bin`, so every Rust CLI there read
     "would not report a version" and was never upgraded. A second copy ahead on
     PATH answered for a binary the declaration does not own."""
     cargo_installed('fd', 'fd 10.2.0')
@@ -1266,7 +1266,7 @@ def installs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     that is missed does not fail — it *installs*, on the machine running the
     suite: this fixture covered two providers when a third converted, and the
     resulting run rebuilt a Go tool out of proxy.golang.org and wrote it into
-    `~/go/bin`.
+    `~/.local/share/go/bin`.
     """
     attempted: list[str] = []
 

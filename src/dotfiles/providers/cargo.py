@@ -211,7 +211,7 @@ def from_binstall(entry: catalog.CargoPackage, target: Target, *, reinstall: boo
         Add --force to overwrite
 
     `from_bundle` is what produces an unowned one. It goes through `place`,
-    which copies the file into `~/.cargo/bin` and writes no row in
+    which copies the file into `~/.local/share/cargo/bin` and writes no row in
     `.crates.toml`, so cargo has no record of it. The machine that most needs the
     compile strategy is therefore the one where it cannot run — a firewalled box
     reaches crates.io and no release host, so every crate falls to `compile`, and

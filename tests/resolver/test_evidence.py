@@ -23,7 +23,7 @@ from dotfiles.session import Session
 @pytest.fixture
 def gobin(tmp_path, monkeypatch) -> Path:
     home = tmp_path / 'home'
-    directory = home / 'go' / 'bin'
+    directory = home / '.local' / 'share' / 'go' / 'bin'
     directory.mkdir(parents=True)
     monkeypatch.setenv('HOME', str(home))
     return directory

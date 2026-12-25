@@ -26,6 +26,7 @@ from dotfiles import output
 from dotfiles import paths
 from dotfiles import profile as profiles
 from dotfiles import reconcile
+from dotfiles import tool_homes
 from dotfiles import validate
 from dotfiles.event import Event
 from dotfiles.event import Refusal
@@ -231,8 +232,11 @@ def test_the_non_interactive_shell_sees_what_the_run_installed() -> None:
     exported = [line for line in zshenv.splitlines() if line.startswith('export PATH=')]
     assert exported, '.zshenv no longer sets PATH'
 
+    line = exported[0]
+    for variable, place in tool_homes.environment(Path('$HOME')).items():
+        line = line.replace(f'${variable}/', f'{place}/')
     for directory in toolchain.TOOL_PATH_DIRS:
-        assert directory in exported[0], f'{directory} is on the run PATH but not on a non-interactive shell PATH'
+        assert directory in line, f'{directory} is on the run PATH but not on a non-interactive shell PATH'
 
 
 # ─────────────────────────────────────────────────────────────────────────────
