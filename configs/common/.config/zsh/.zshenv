@@ -81,3 +81,12 @@ export CLAUDE_CODE_SHELL
 # systemd unit reads none of this file, so environment.d/scratch-on-disk.conf sets
 # the same for the sessions a unit starts.
 export CLAUDE_CODE_TMPDIR=/var/tmp
+
+# On macOS Claude Code keeps its login in a Keychain item. When
+# CLAUDE_SECURESTORAGE_CONFIG_DIR is set, even to ~/.claude, the item's name
+# carries a hash of that directory. A session with a CLAUDE_CONFIG_DIR of its own
+# needs the variable to reach the desk's login. So every session sets it, and all
+# of them read one item. To run a second account side by side, unset it.
+if [[ "$OSTYPE" == darwin* ]]; then
+  export CLAUDE_SECURESTORAGE_CONFIG_DIR="$HOME/.claude"
+fi
