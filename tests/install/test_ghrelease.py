@@ -516,7 +516,7 @@ def spied(fake_bin: Path, program: str, *, refuses: str = '') -> Path:
 def test_a_declared_agent_is_a_loaded_daemon_running_the_placed_binary(
     upstreams: FakeUpstreams, home: Path, fake_bin: Path, declare: Declare, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`bootstrap` refuses a label already loaded, so the old definition is booted out first.
+    """`bootstrap` refuses a label launchd still holds, so the old definition is booted out and waited out first.
 
     launchd loads the file at the next login whatever `launchctl` says, so its refusal only
     warns. A Linux box is supervised by its unit, and a Mac owes nothing for a release that
@@ -529,7 +529,7 @@ def test_a_declared_agent_is_a_loaded_daemon_running_the_placed_binary(
     assert ghrelease.install(entry, LINUX).ok
     assert not agents.exists()
 
-    record = spied(fake_bin, 'launchctl')
+    record = spies.launchd(fake_bin)
     assert ghrelease.install(entry, DARWIN).ok
 
     placed = plistlib.loads((agents / 'com.example.demo.plist').read_bytes())
@@ -537,10 +537,10 @@ def test_a_declared_agent_is_a_loaded_daemon_running_the_placed_binary(
     assert placed['ProgramArguments'] == [str(home / '.local' / 'bin' / 'demo'), 'serve', f'--home={home}/demo']
     assert (placed['KeepAlive'], placed['RunAtLoad']) == (True, True)
     assert placed['StandardErrorPath'].endswith('demo-errors.log')
-    assert [line.split()[0] for line in record.read_text().splitlines()] == ['bootout', 'bootstrap']
+    assert [call[0] for call in spies.recorded(record)] == ['bootout', 'print', 'bootstrap']
 
     assert 'next login' not in capsys.readouterr().err
-    spied(fake_bin, 'launchctl', refuses='bootstrap')
+    spies.launchd(fake_bin, refuses='bootstrap')
     assert ghrelease.install(entry, DARWIN).ok
     assert 'next login' in capsys.readouterr().err
 
@@ -602,13 +602,13 @@ def test_a_check_names_each_way_an_agent_is_not_running_what_was_declared(
     entry = declare(agent=AGENT)
     assert ghrelease.unsupervised('demo', 'demo') == '', 'no launchd to ask'
 
-    spied(fake_bin, 'launchctl')
+    spies.launchd(fake_bin)
     assert 'does not exist' in ghrelease.unsupervised('demo', 'demo')
     ghrelease.install(entry, DARWIN)
     assert ghrelease.unsupervised('demo', 'demo') == ''
     assert ghrelease.unsupervised('owes-none', 'demo') == ''
 
-    spied(fake_bin, 'launchctl', refuses='print')
+    spies.launchd(fake_bin, refuses='print')
     assert 'has not loaded it' in ghrelease.unsupervised('demo', 'demo')
     monkeypatch.setitem(releases.AGENTS, 'demo', LaunchAgent(AGENT.label, ('serve',)))
     assert 'differs from what this repo declares' in ghrelease.unsupervised('demo', 'demo')

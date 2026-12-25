@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import plistlib
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,11 @@ from dotfiles.processes import Completed
 from dotfiles.processes import Output
 
 __all__ = ['agent_path', 'available', 'loaded', 'reload', 'serialize']
+
+# Twice the `exit timeout = 5` that `launchctl print` reported for every dotfiles agent on macOS 27,
+# 2026-12-25: launchd sends SIGKILL at five seconds, and the rest covers its teardown after.
+BOOTOUT_WAIT_SECONDS = 10
+POLL_SECONDS = 0.25
 
 
 def available() -> bool:
@@ -77,9 +83,27 @@ def reload(label: str) -> Completed:
     Without the bootout, a job whose plist changed keeps the definition launchd
     already holds and the command reports success — so an interval or an argument
     that moved in this repo never takes.
+
+    `bootout` returns once it has sent SIGTERM, and launchd holds the label until the
+    process exits. A `bootstrap` inside that window fails with `5: Input/output error`,
+    so the wait for the label to leave sits between the two.
     """
-    processes.run(['launchctl', 'bootout', f'{domain()}/{label}'], output=Output.QUIET)
+    bootout = ['launchctl', 'bootout', f'{domain()}/{label}']
+    processes.run(bootout, output=Output.QUIET)
+    if not released(label):
+        held = f'launchd still held {label} {BOOTOUT_WAIT_SECONDS}s after its bootout'
+        return Completed(command=tuple(bootout), returncode=processes.TIMED_OUT, transcript=held)
     return processes.run(['launchctl', 'bootstrap', domain(), str(agent_path(label))], output=Output.QUIET)
+
+
+def released(label: str) -> bool:
+    """Whether launchd let go of the job within `BOOTOUT_WAIT_SECONDS`."""
+    deadline = time.monotonic() + BOOTOUT_WAIT_SECONDS
+    while loaded(label):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(POLL_SECONDS)
+    return True
 
 
 def domain() -> str:

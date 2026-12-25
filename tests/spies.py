@@ -37,6 +37,13 @@ SPY = """#!/bin/sh
 {answer}
 """
 
+LAUNCHD = """case "$1" in
+  bootstrap) label=${{3##*/}}; printf held > {held}/"${{label%.plist}}" ;;
+  bootout) : > {held}/"${{2##*/}}" ;;
+  print) [ -s {held}/"${{2##*/}}" ] || exit 113 ;;
+esac"""
+"""A label is held while its file has content. Emptying it rather than `rm` keeps the fake to builtins."""
+
 WORK = """
 import os, sys
 argv = sys.argv[1:]
@@ -67,6 +74,21 @@ def install_spy(bin_dir: Path, record: Path, *, name: str = 'spy', code: int = 0
     else:
         answer = f"printf '%s' {shlex.quote(said)}\nexit {code}"
     return executable(bin_dir, name, SPY.format(mark=MARK, record=shlex.quote(str(record)), answer=answer))
+
+
+def launchd(bin_dir: Path, *, refuses: str = '') -> Path:
+    """A `launchctl` that holds a label from its `bootstrap` until its `bootout`, recording each argv.
+
+    `print` answers from what it holds, as launchd does, so a caller waiting on a bootout
+    sees the label leave. The verb `refuses` names exits 1.
+    """
+    held = bin_dir / 'launchd-held'
+    held.mkdir(exist_ok=True)
+    refusal = f'[ "$1" = {shlex.quote(refuses)} ] && exit 1\n' if refuses else ''
+    record = bin_dir / 'launchctl.argv'
+    answer = refusal + LAUNCHD.format(held=shlex.quote(str(held)))
+    executable(bin_dir, 'launchctl', SPY.format(mark=MARK, record=shlex.quote(str(record)), answer=answer))
+    return record
 
 
 def is_spy(program: Path) -> bool:
