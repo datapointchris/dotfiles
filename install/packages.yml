@@ -1278,6 +1278,16 @@ github_releases:
     description: A plan for learning music production, edited as text
     tags: [cli, personal]
 
+  # `supersedes` removes the Python psyche's uv tool, and the uv tool it was once named.
+  - name: psyche
+    config: [.config/psyche]
+    repo: datapointchris/psyche
+    release_tag_prefix: "cli/"
+    requires_github_auth: true
+    description: Relate outside items to the person's own notes, reading and saving through the content library
+    tags: [cli, personal]
+    supersedes: ['uv:psyche', 'uv:digest']
+
   - name: nomad
     config: [.config/nomad]
     repo: datapointchris/nomad
@@ -2029,13 +2039,6 @@ uv_tools:
 # the lock otherwise. src/dotfiles/providers/uvtool.py carries both reasons.
 
 git_uv_tools:
-  - name: psyche
-    config: [.config/psyche]
-    repo: https://github.com/datapointchris/psyche.git
-    requires_github_auth: true
-    supersedes: ['uv:digest']
-    description: Analyze web articles and sources parsed elsewhere with Claude, building a searchable knowledge base
-
   - name: homelab
     config: [.config/homelab]
     repo: https://github.com/datapointchris/homelab.git

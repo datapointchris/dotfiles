@@ -410,6 +410,7 @@ cache_completion life life completion zsh
 cache_completion learning learning completion zsh
 cache_completion meso meso completion zsh
 cache_completion nomad nomad completion zsh
+cache_completion psyche psyche completion zsh
 cache_completion slate slate completion zsh
 cache_completion doit doit shell completion zsh
 # ifiles and ypl complete names by calling their servers — remote paths, and
@@ -514,7 +515,6 @@ fi
 # so these are the slow ones.
 cache_eval dectl env _DECTL_COMPLETE=source_zsh dectl
 cache_eval indy env _INDY_COMPLETE=source_zsh indy
-cache_eval psyche env _PSYCHE_COMPLETE=source_zsh psyche
 cache_eval syncer env _SYNCER_COMPLETE=source_zsh syncer
 cache_eval safekeep env _SAFEKEEP_COMPLETE=source_zsh safekeep
 

@@ -549,6 +549,7 @@ ASSETS: dict[str, Callable[[str, Target], ReleaseArtifact]] = {
     'nomad': go_release_cli('nomad'),
     'ntfy': ntfy,
     'producer': go_release_cli('producer'),
+    'psyche': go_release_cli('psyche'),
     'shellcheck': shellcheck,
     'slate': go_release_cli('slate'),
     'syncthing': syncthing,
