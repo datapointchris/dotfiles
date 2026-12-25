@@ -195,6 +195,7 @@ INSTALLING = {
     ('go', 'install'),
     ('cargo', 'install'),
     ('cargo', 'binstall'),
+    ('cargo-binstall', '-y'),
     ('npm', 'install'),
     ('uv', 'tool'),
     ('uv', 'python'),

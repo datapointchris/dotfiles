@@ -1,10 +1,10 @@
 """The runtimes and the plugins, measured through the two nouns that own them.
 
-Both resources are planned from something other than a subscription, which is what
-this module is mostly about. A machine gets Go because it declared `go_tools`, and
-the `runtimes` section carries only the floor — so every assertion here about
-*which* runtime is wanted names the section that pulled it in rather than the
-runtime. The plugin managers are the same shape from the other side: TPM's row
+Both resources are planned mostly from something other than a subscription, which is
+what this module is mostly about. A machine gets Go because it declared `go_tools`,
+and Rust only where it names `rust` under `runtimes`, since a Rust CLI installs
+without it. So an assertion here about *which* runtime is wanted names the section
+or the name that pulled it in. The plugin managers are the same shape from the other side: TPM's row
 exists because the `tmux_plugins` clone was planned, and lazy's because the
 manifest names a feature with no catalog section behind it.
 
@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from spies import install_spy
 
 from dotfiles.coordinates import Target
 from dotfiles.providers import Kind
@@ -78,7 +79,10 @@ PLUGINS: dict[str, Any] = {
 
 BARE: dict[str, Any] = {'machine': 'box', 'platform': 'linux'}
 
-RUNTIME_ROWS = ('uv-toolchain/uv', 'go-toolchain/go', 'rust-toolchain/rust', 'node-toolchain/node')
+RUST: dict[str, Any] = {**BARE, 'runtimes': ['rust']}
+"""A box that names the Rust toolchain, which is the only way one gets it."""
+
+RUNTIME_ROWS = ('uv-toolchain/uv', 'go-toolchain/go', 'rust-toolchain/rust', 'rust-toolchain/left-behind', 'node-toolchain/node')
 PLUGIN_ROWS = ('shell-plugin/forgit', 'tpm/tpm', 'tmux-sync/tpm', 'yazi-plugin/git', 'nvim-sync/lazy')
 """Every address either resource can print, so a row's absence is asserted as
 directly as its presence. A test naming only what it expects passes just as well
@@ -122,6 +126,24 @@ def rustup_placed(sandbox: Sandbox, script: str) -> Path:
     return executable(cargo_bin, 'rustc', script)
 
 
+def rustup_left_behind(sandbox: Sandbox) -> Path:
+    """rustup's layout in this repo's tool homes, beside two CLIs cargo-binstall placed.
+
+    `rustc` is a hard link to `rustup`, as rustup's proxies are. The `rust-analyzer`
+    here is a file of its own, as a crate's binary under a proxy's name would be.
+    """
+    cargo_home = sandbox.home / '.local' / 'share' / 'cargo'
+    (cargo_home / 'bin').mkdir(parents=True, exist_ok=True)
+    rustup = executable(cargo_home / 'bin', 'rustup', '#!/bin/sh\nprintf "%s\\n" "rustc 1.97.1 (8bab26f4f 2026-07-14)"\n')
+    os.link(rustup, cargo_home / 'bin' / 'rustc')
+    executable(cargo_home / 'bin', 'rg', '#!/bin/sh\nexit 0\n')
+    executable(cargo_home / 'bin', 'rust-analyzer', '#!/bin/sh\nexit 0\n')
+    (cargo_home / '.crates.toml').write_text('[v1]\n"ripgrep 14.1.1 (registry+https://github.com/rust-lang/crates.io-index)" = ["rg"]\n')
+    (cargo_home / 'env').write_text('#!/bin/sh\n# rustup shell setup\n')
+    (sandbox.home / '.local' / 'share' / 'rustup' / 'toolchains' / 'stable').mkdir(parents=True)
+    return cargo_home
+
+
 def declares(sandbox: Sandbox, **gates: Any) -> None:
     """The plugin catalog, with this machine subscribing to exactly `gates`."""
     sandbox.declare(packages=PLUGINS, profile={**BARE, **gates})
@@ -133,8 +155,8 @@ def reached_through(caught: pytest.ExceptionInfo[BaseException], module: str) ->
     "A run reached the network" is a weak claim on its own: an `apply` refreshes
     currency as well as installing, so a raise could as easily have come from the
     release lookup as from the runtime being asked for. The frame is what says
-    which, and it is what makes these two assertions about `needed_by` rather than
-    about the guard.
+    which, and it is what makes the assertion about the runtime rather than about
+    the guard.
     """
     return any(Path(entry.path).name == module for entry in caught.traceback)
 
@@ -212,7 +234,8 @@ def lazy_lockfile(sandbox: Sandbox, plugin: str = 'gitsigns.nvim') -> None:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# A runtime is wanted because a section resolved, never because it was declared
+# A runtime is wanted because a section resolved or the box names it, never
+# because the catalog declares it
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -221,14 +244,15 @@ def lazy_lockfile(sandbox: Sandbox, plugin: str = 'gitsigns.nvim') -> None:
     [
         ({}, ('uv-toolchain/uv',)),
         ({'go_tools': ['task']}, ('uv-toolchain/uv', 'go-toolchain/go')),
-        ({'cargo_packages': ['ripgrep']}, ('uv-toolchain/uv', 'rust-toolchain/rust')),
+        ({'cargo_packages': ['ripgrep']}, ('uv-toolchain/uv',)),
         ({'npm_globals': ['bash-language-server']}, ('uv-toolchain/uv', 'node-toolchain/node')),
+        ({'runtimes': ['rust']}, ('uv-toolchain/uv', 'rust-toolchain/rust')),
         (
-            {'go_tools': ['task'], 'cargo_packages': ['ripgrep'], 'npm_globals': ['bash-language-server']},
-            RUNTIME_ROWS,
+            {'go_tools': ['task'], 'cargo_packages': ['ripgrep'], 'npm_globals': ['bash-language-server'], 'runtimes': ['rust']},
+            ('uv-toolchain/uv', 'go-toolchain/go', 'rust-toolchain/rust', 'node-toolchain/node'),
         ),
     ],
-    ids=['declares-nothing', 'go_tools', 'cargo_packages', 'npm_globals', 'every-tool-section'],
+    ids=['declares-nothing', 'go_tools', 'cargo_packages', 'npm_globals', 'names-rust', 'every-tool-section'],
 )
 def test_a_runtime_is_planned_by_the_tool_section_that_needs_it(
     sandbox: Sandbox,
@@ -237,9 +261,9 @@ def test_a_runtime_is_planned_by_the_tool_section_that_needs_it(
     subscribes: dict[str, Any],
     wanted: tuple[str, ...],
 ) -> None:
-    """The whole derivation, from the front door. No manifest boolean names a
-    runtime — those were removed because one could be set with no tools at all —
-    so the tool list is the only thing that decides."""
+    """The whole derivation, from the front door. A tool list decides every runtime
+    but Rust, which a box names under `runtimes`, because a Rust CLI installs
+    through cargo-binstall with no toolchain on the box."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
     sandbox.declare(packages=RUNTIMES, profile={**BARE, **subscribes})
 
@@ -251,9 +275,9 @@ def test_a_runtime_is_planned_by_the_tool_section_that_needs_it(
 def test_declaring_a_runtime_in_the_catalog_puts_it_on_no_machine(
     sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation]
 ) -> None:
-    """`runtimes` is read for floors and subscribed to by nobody, which is what
-    `registry.UNPROVIDED` says about it. A machine declaring no tools gets uv and
-    nothing else, however many rows the catalog carries."""
+    """A catalog row is a floor and an install method, and plans nothing. A machine
+    declaring no tools and naming no runtime gets uv and nothing else, however many
+    rows the catalog carries."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
     sandbox.declare(packages=RUNTIMES, profile=BARE)
 
@@ -263,6 +287,45 @@ def test_declaring_a_runtime_in_the_catalog_puts_it_on_no_machine(
     assert reported(listed, RUNTIME_ROWS) == {'uv-toolchain/uv'}
     assert counted.exit_code == ExitCode.CONVERGED
     assert resource(counted, 'toolchains')['findings'] == []
+
+
+@pytest.mark.parametrize(
+    ('profile', 'found'),
+    [({**BARE, 'cargo_packages': ['ripgrep']}, {'rust-toolchain/left-behind': 'stale'}), (RUST, {})],
+    ids=['asks-for-no-rust', 'names-rust'],
+)
+def test_a_toolchain_the_box_does_not_ask_for_is_found_for_removal(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation], profile: dict[str, Any], found: dict[str, str]
+) -> None:
+    """A Rust CLI is no reason for the toolchain, so a box with one and no `rust` under
+    `runtimes` finds rustup's toolchain as drift that `apply` removes."""
+    only_the_sandbox_on_path(sandbox, monkeypatch)
+    sandbox.declare(packages=RUNTIMES, profile=profile)
+    rustup_left_behind(sandbox)
+
+    row = resource(cli('toolchains', 'plan', '--json'), 'toolchains')
+
+    assert {change['item']: change['verdict'] for change in row['findings']} == found
+
+
+def test_removing_a_left_behind_toolchain_keeps_every_rust_cli(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation]
+) -> None:
+    """Never `rustup self uninstall`, which deletes all of `CARGO_HOME`. A binary that
+    is not the same file as `rustup` stays, under a proxy's name too, and so does
+    the receipt that lets cargo-binstall upgrade it."""
+    only_the_sandbox_on_path(sandbox, monkeypatch)
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
+    cargo_home = rustup_left_behind(sandbox)
+
+    applied = cli('toolchains', 'apply')
+
+    assert applied.exit_code == ExitCode.CONVERGED, applied.output
+    assert sorted(path.name for path in (cargo_home / 'bin').iterdir()) == ['rg', 'rust-analyzer']
+    assert (cargo_home / '.crates.toml').is_file()
+    assert not (cargo_home / 'env').exists()
+    assert not (sandbox.home / '.local' / 'share' / 'rustup').exists()
+    assert cli('toolchains', 'plan').exit_code == ExitCode.CONVERGED
 
 
 def test_a_machine_that_needs_a_runtime_it_lacks_is_drift_rather_than_an_issue(
@@ -280,7 +343,7 @@ def test_a_machine_that_needs_a_runtime_it_lacks_is_drift_rather_than_an_issue(
     verb adopting the other's.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile=RUST)
 
     planned = resource(cli('toolchains', 'plan', '--json'), 'toolchains')
     checked = resource(cli('toolchains', 'check', '--json'), 'toolchains')
@@ -324,7 +387,7 @@ def test_a_runtime_is_measured_against_the_floor_its_catalog_row_declares(
     `stale` — a distinction this table exists to draw and the count erased.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile=RUST)
     if reports is not None:
         rustup_placed(sandbox, f'#!/bin/sh\nprintf "%s\\n" "{reports}"\n')
 
@@ -342,7 +405,7 @@ def test_a_runtime_in_place_that_will_not_answer_counts_as_absent(
     """A half-extracted install leaves a `rustc` where the row looks that exits 1 on
     `--version`."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile=RUST)
     rustup_placed(sandbox, REFUSED)
 
     ran = cli('toolchains', 'plan')
@@ -384,7 +447,7 @@ def test_the_runtimes_that_install_under_home_ask_for_no_password(
     without acquiring anything — and a plan of two missing runtimes states nought.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep'], 'npm_globals': ['bash-language-server']})
+    sandbox.declare(packages=RUNTIMES, profile={**RUST, 'npm_globals': ['bash-language-server']})
 
     ran = cli('toolchains', 'plan', '--json')
     findings = resource(ran, 'toolchains')['findings']
@@ -421,7 +484,7 @@ def test_applying_a_missing_runtime_is_stopped_at_the_network_it_would_reach(
     about the developer's `/usr/local`.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile=RUST)
 
     with pytest.raises(ReachedTheNetwork) as reached:
         cli('toolchains', 'apply')
@@ -435,7 +498,7 @@ def test_an_offline_apply_with_no_staged_bundle_says_so_and_stops(
     """The bundle directory is deliberately absent until a test stages one, because
     `stage_bundle` reads an existing directory as already-staged."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
+    sandbox.declare(packages=RUNTIMES, profile=RUST)
 
     ran = cli('toolchains', 'apply', '--offline')
 
@@ -446,7 +509,7 @@ def test_an_offline_apply_with_no_staged_bundle_says_so_and_stops(
 @pytest.mark.parametrize(
     ('subscribes', 'helper', 'code', 'says'),
     [
-        ({'cargo_packages': ['ripgrep']}, None, ExitCode.CONVERGED, 'https://sh.rustup.rs'),
+        ({'runtimes': ['rust']}, None, ExitCode.CONVERGED, 'https://sh.rustup.rs'),
         ({'npm_globals': ['bash-language-server']}, 'fnm', ExitCode.CONVERGED, 'nodejs.org'),
         ({'npm_globals': ['bash-language-server']}, None, ExitCode.ISSUE, 'fnm is not on PATH'),
     ],
@@ -827,37 +890,35 @@ def test_an_offline_plugins_apply_refuses_the_clone_nothing_staged(
 def test_narrowing_a_write_to_a_section_reaches_the_runtime_that_section_needs(
     sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation]
 ) -> None:
-    """`registry.serving` is what puts the runtime in the selection: narrowing to
-    `cargo_packages` and dropping rust asks for something that cannot install, and
-    did — `cargo binstall bat` exiting 127 with `cargo: No such file or directory`.
+    """`registry.serving` is what puts the runtime in the selection: narrowing to a
+    section and dropping its runtime asks for something that cannot install, and
+    did, as `cargo binstall bat` exiting 127 with `cargo: No such file or directory`.
 
-    The network guard is the proof the runtime was reached. Nothing here is
-    installable offline, so an apply that got as far as rustup is an apply that
-    honored `needed_by`.
+    Node's install without fnm is the proof the runtime was reached, because only
+    `toolchain.install_node` says fnm is missing. The npm spy fails, so the package
+    after it installs nothing.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
-    sandbox.installed('rg', 'ripgrep 14.1.1')
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'npm_globals': ['bash-language-server']})
+    install_spy(sandbox.bin, sandbox.root / 'npm-argv', name='npm', code=1)
 
-    with pytest.raises(ReachedTheNetwork) as reached:
-        cli('packages', 'apply', '--source', 'cargo_packages')
+    ran = cli('packages', 'apply', '--source', 'npm_globals')
 
-    assert reached_through(reached, 'toolchain.py')
+    assert 'fnm is not on PATH' in unwrapped(ran.output)
 
 
 def test_narrowing_a_read_to_a_section_reports_the_runtime_it_selected(
     sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation]
 ) -> None:
     """A preview that cannot express the write's scope is not a rehearsal of it.
-    The runtime is in the selection deliberately, so it belongs in the answer —
-    either as a second row or folded into the one that is printed."""
+    The runtime is in the selection deliberately, so it belongs in the answer."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
-    sandbox.installed('rg', 'ripgrep 14.1.1')
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'npm_globals': ['bash-language-server']})
 
-    ran = cli('packages', 'plan', '--source', 'cargo_packages', '--json')
+    ran = cli('packages', 'plan', '--source', 'npm_globals', '--json')
 
     assert ran.exit_code == ExitCode.DRIFT
+    assert [change['item'] for change in resource(ran, 'toolchains')['findings']] == ['node-toolchain/node']
 
 
 def test_narrowing_to_one_entry_keeps_the_runtime_that_entry_needs(
@@ -866,21 +927,19 @@ def test_narrowing_to_one_entry_keeps_the_runtime_that_entry_needs(
     """`--entry` is the same narrowing one row below `--source`, so it answers
     `needed_by` the same way.
 
-    A narrowing flag reaches the whole run, or what it cannot
-    reach is left out of the run: a run narrowed to `ripgrep`
-    on a machine with no rustup would otherwise plan a cargo install and nothing
-    that can perform one. `resolve._named` keeps the runtime because
-    `registry.required_by` says the section needs it, and the frame the guard
-    raises from is what says the runtime was reached rather than the release cache.
+    A narrowing flag reaches the whole run, or what it cannot reach is left out of
+    the run: a run narrowed to `bash-language-server` on a machine with no Node
+    would otherwise plan an npm install and nothing that can perform one.
+    `resolve._named` keeps the runtime because `registry.required_by` says the
+    section needs it.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep']})
-    sandbox.installed('rg', 'ripgrep 14.1.1')
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'npm_globals': ['bash-language-server']})
+    install_spy(sandbox.bin, sandbox.root / 'npm-argv', name='npm', code=1)
 
-    with pytest.raises(ReachedTheNetwork) as reached:
-        cli('apply', '--entry', 'ripgrep')
+    ran = cli('apply', '--entry', 'bash-language-server')
 
-    assert reached_through(reached, 'toolchain.py')
+    assert 'fnm is not on PATH' in unwrapped(ran.output)
 
 
 def test_narrowing_to_one_entry_drops_the_runtimes_nothing_named_needs(
@@ -888,22 +947,24 @@ def test_narrowing_to_one_entry_drops_the_runtimes_nothing_named_needs(
 ) -> None:
     """The other half: only the *required* runtime survives, not every runtime.
 
-    `go` is `needed_by: go_tools` and this run names a cargo package, so a
-    narrowing that kept it would be widening under another name — and the four
-    toolchain rows are exactly where that would go unnoticed, since `plan` prints
-    them whenever anything pulls them in.
+    `go` is `needed_by: go_tools` and this run names an npm package, so a
+    narrowing that kept it would be widening under another name. The toolchain
+    rows are where that would go unnoticed, since `plan` prints them whenever
+    anything pulls them in. Rust's removal row is the same: a run narrowed to one
+    npm package never removes a toolchain.
 
     Through the composite verb, because that is the door with no resource scope of
-    its own: `toolchains plan --entry ripgrep` names an entry that noun does not
-    reach and is refused, which is a different assertion and one the selection
-    matrix already makes.
+    its own: `toolchains plan --entry bash-language-server` names an entry that noun
+    does not reach and is refused, which is a different assertion and one the
+    selection matrix already makes.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'cargo_packages': ['ripgrep'], 'go_tools': ['task']})
+    sandbox.declare(packages=RUNTIMES, profile={**BARE, 'npm_globals': ['bash-language-server'], 'go_tools': ['task']})
+    rustup_left_behind(sandbox)
 
-    ran = cli('plan', '--entry', 'ripgrep')
+    ran = cli('plan', '--entry', 'bash-language-server')
 
-    assert reported(ran, RUNTIME_ROWS) == {'rust-toolchain/rust'}
+    assert reported(ran, RUNTIME_ROWS) == {'node-toolchain/node'}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -950,7 +1011,8 @@ def test_a_name_no_planned_runtime_carries_is_refused_naming_the_ones_this_machi
     verb: str, sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation]
 ) -> None:
     """`go` is a runtime the registry has and this machine does not plan, so it is
-    refused and left off the list."""
+    refused and left off the list. Rust's removal row is on it, because
+    `--entry left-behind` runs the removal alone."""
     only_the_sandbox_on_path(sandbox, monkeypatch)
     sandbox.declare(packages=RUNTIMES, profile={**BARE, 'npm_globals': ['bash-language-server']})
 
@@ -958,7 +1020,7 @@ def test_a_name_no_planned_runtime_carries_is_refused_naming_the_ones_this_machi
 
     assert ran.exit_code == ExitCode.USAGE
     assert 'named go' in ran.stderr
-    assert 'this run reaches: node, uv' in ran.stderr
+    assert 'this run reaches: left-behind, node, uv' in ran.stderr
 
 
 # ─────────────────────────────────────────────────────────────────────────────

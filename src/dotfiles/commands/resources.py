@@ -83,9 +83,9 @@ def report_and_exit(
 
     Every one, because a selection can hold more than the noun it was typed under:
     `needed_by` puts a runtime in it whenever the section wanting that runtime
-    resolves, so `packages plan --source cargo_packages` measures the Rust
-    toolchain too. Reporting the first row alone exited 0 on a machine whose
-    rehearsed write would have had a whole toolchain to install.
+    resolves, so `packages plan --source go_tools` measures the Go toolchain too.
+    Reporting the first row alone exited 0 on a machine whose rehearsed write
+    would have had a whole toolchain to install.
 
     **The same document the composite verbs emit, for one row and for nine.** This
     door answered a bare object for a single result and an array for several, so
@@ -174,9 +174,9 @@ def selected(resource: str, source: str | None, entries: frozenset[str] = frozen
     as fine as a selection gets, so a single entry has none of its own and is
     filtered out of the plan instead — but what those entries *need* is a
     selection question, and leaving it here made the two flags disagree about one
-    machine: `packages plan --source cargo_packages` walked the Rust toolchain and
-    `packages plan --package ripgrep` did not, so the second rehearsed a run that
-    would have failed with `cargo: No such file or directory`.
+    machine: `packages plan --source go_tools` walked the Go toolchain and
+    `packages plan --package task` did not, so the second rehearsed a run whose
+    `go install` had no `go` to run.
 
     `reconcile.narrowed` reduces the selection afterwards to whatever providers
     the narrowed plan left, so a prerequisite offered here and not wanted costs a

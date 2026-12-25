@@ -6,16 +6,16 @@ so every question about *one installer* costs a whole machine — a ten-minute r
 whose container is then thrown away.
 
 **A set does not declare its prerequisites, because the declaration already
-carries them.** `registry.ToolchainProvider.needed_by` says the Rust toolchain is
-wanted when `cargo_packages` resolve, and `registry.serving` is what turns that
-into a selection — so `--source cargo_packages` over a bare base installs rustup
-and then the tools. The only thing a set needs supplied is the part no section
-declares: an OS with a package manager, curl, git and unzip on it, which is what
-the base image is.
+carries them.** `registry.ToolchainProvider.needed_by` says Go is wanted when
+`go_tools` resolve, and `registry.serving` is what turns that into a selection,
+so `--source go_tools` over a bare base installs Go and then the tools. `cargo_packages` needs no toolchain at all, because cargo-binstall
+downloads each crate's release. The only thing a set needs supplied is the part
+no section declares: an OS with a package manager, curl, git and unzip on it,
+which is what the base image is.
 
-A selection that narrows to one provider and drops the toolchain it needs fails
-every tool in that section with `cargo: No such file or directory` — the
-declaration right and the selection wrong.
+A selection that narrows to one provider and drops the runtime it needs fails
+every tool in that section, as `cargo binstall` once did with `cargo: No such
+file or directory`: the declaration right and the selection wrong.
 
 What this tier cannot answer is anything about *order* — whether the symlink pass
 ran before tpm read the config it deploys is a question about a whole machine, and

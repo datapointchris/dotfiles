@@ -207,6 +207,9 @@ class Profile:
     git_uv_tools: tuple[str | PinnedRow, ...] = ()
     """The git_uv_tools rows that this box installs, beyond those that its tool sets name."""
 
+    runtimes: tuple[str | PinnedRow, ...] = ()
+    """The runtimes rows that this box installs whether or not a tool it names needs one, beyond those that its tool sets name."""
+
     shell_plugins: bool | None = None
     """Install every shell_plugins row."""
 
@@ -282,9 +285,8 @@ def written_out(platform: PlatformAxes) -> axes.Coordinates:
     )
 
 
-UNNAMED_SECTIONS = frozenset({'runtimes', 'macos_casks', 'mas_apps'})
-"""Catalog sections in which a profile names no row. A runtime installs because a
-tool needs it, and a Mac takes every cask and App Store app the catalog lists."""
+UNNAMED_SECTIONS = frozenset({'macos_casks', 'mas_apps'})
+"""Catalog sections in which a profile names no row, because a Mac takes every cask and App Store app the catalog lists."""
 
 
 def plain(value: Any) -> Any:

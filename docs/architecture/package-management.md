@@ -44,6 +44,29 @@ tools go into an offline bundle. Online, binstall is handed the same name as its
 download URL, so both channels install the same file. The fields that do it are
 `CargoPackage` in `src/dotfiles/catalog.py`.
 
+**A Rust CLI needs no Rust toolchain, so a box gets rustup only where it names
+`rust` under `runtimes`.** The provider runs the `cargo-binstall` binary rather
+than `cargo binstall`, so no `cargo` has to exist. A fresh stable toolchain
+(rustc 1.101.0) measured 1.6 GB in `RUSTUP_HOME` with `du -sh` on 2026-12-25, and
+a box that installs Rust CLIs but never writes Rust has no use for it. Only a box
+that writes Rust or compiles a crate needs it, so the tool set for those boxes
+names it. A planned `rust-analyzer` also plans rustup, since it is a component of
+rustup's stable toolchain.
+
+Where no `cargo` is on PATH, binstall runs with its compile strategy off. A crate
+with no published binary for the target then fails with exit 94 and says so,
+rather than compiling for minutes and leaving a binary that `cargo-binstall` names
+as installed from source. Such a crate belongs on a box that names the toolchain,
+or in `system_packages`.
+
+Every other box plans the rust row as `rust-toolchain/left-behind`. Its apply
+removes what rustup put in this repo's tool homes: `RUSTUP_HOME`, rustup's `env`
+script, and rustup with each proxy that is the same file as it. Every Rust CLI
+and `.crates.toml` stay, which is why the removal never runs `rustup self
+uninstall`: that deletes all of `CARGO_HOME`. A rustup that a package manager
+installed elsewhere is left alone. *Rejected:* gating rustup on `cargo_packages`,
+which put the whole toolchain on every box that installs one Rust CLI.
+
 ### Tier 3: System Package Managers (Stable)
 
 apt, brew and pacman, into `/usr/bin` at the lowest PATH priority. Use them for

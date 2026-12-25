@@ -341,6 +341,85 @@ def install_rust(*, offline: bool) -> Result:
     return Result(True, reported.transcript.strip(), kind=Kind.APPLIED)
 
 
+RUST_LEFT_BEHIND = 'left-behind'
+"""The rust row's name on a box that does not ask for Rust, whose install removes what `rust_left_behind` finds."""
+
+RUSTUP_BINARIES = (
+    'rustc',
+    'rustdoc',
+    'cargo',
+    'rust-lldb',
+    'rust-gdb',
+    'rust-gdbgui',
+    'rls',
+    'cargo-clippy',
+    'clippy-driver',
+    'cargo-miri',
+    'rust-analyzer',
+    'rustfmt',
+    'cargo-fmt',
+)
+"""The proxies rustup links to itself in `CARGO_BIN`, as rustup's `TOOLS` and `DUP_TOOLS` name them."""
+
+RUSTUP_ENV_HEADER = '# rustup shell setup'
+"""The second line of the `env` script rustup writes into `CARGO_HOME`, even under `--no-modify-path`."""
+
+
+def rust_left_behind() -> tuple[Path, ...]:
+    """What a rustup in this repo's tool homes holds, on a box that no longer asks for it, rustup last.
+
+    That is `RUSTUP_HOME`, rustup's `env` script, and each name in `RUSTUP_BINARIES`
+    that is the same file as `rustup`. A Rust CLI that cargo placed under one of
+    those names is another file, so it stays, as `.crates.toml` does.
+
+    Empty where `CARGO_BIN` holds no rustup. A `RUSTUP_HOME` beside a rustup that a
+    package manager installed belongs to that rustup.
+    """
+    rustup = cargo.cargo_bin() / 'rustup'
+    if not rustup.is_file():
+        return ()
+    proxies = [rustup.parent / name for name in RUSTUP_BINARIES if (rustup.parent / name).exists()]
+    home = tool_homes.place('RUSTUP_HOME')
+    script = rustup.parent.parent / 'env'
+    return (
+        *([home] if home.exists() else []),
+        *([script] if written_by_rustup(script) else []),
+        *(proxy for proxy in proxies if os.path.samefile(proxy, rustup)),
+        rustup,
+    )
+
+
+def written_by_rustup(script: Path) -> bool:
+    try:
+        return RUSTUP_ENV_HEADER in script.read_text().splitlines()[:2]
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def rust_left_said(left: tuple[Path, ...]) -> str:
+    """What `rust_left_behind` found, as one line: each path outside `CARGO_BIN`, then rustup and its proxies by count."""
+    binaries = cargo.cargo_bin()
+    named = [paths.under_home(path) for path in left if path.parent != binaries]
+    proxies = sum(1 for path in left if path.parent == binaries) - 1
+    return ', '.join([*named, f'rustup and {proxies} of its proxies in {paths.under_home(binaries)}'])
+
+
+def remove_rust() -> Result:
+    """Delete what `rust_left_behind` finds, in its order, so rustup is the last to go.
+
+    Never `rustup self uninstall`, which deletes all of `CARGO_HOME`, every Rust CLI
+    and `.crates.toml` with it. A removal stopped partway leaves rustup, so the
+    next apply finds the rest again.
+    """
+    left = rust_left_behind()
+    for path in left:
+        try:
+            tool_homes.remove(path)
+        except OSError as refused:
+            return Result(False, f'could not remove {paths.under_home(path)}: {refused.strerror or refused}', kind=Kind.WRITE_FAILED)
+    return Result(True, f'removed {rust_left_said(left)}', kind=Kind.APPLIED)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # go
 # ─────────────────────────────────────────────────────────────────────────────
@@ -696,8 +775,8 @@ TOOL_PATH_DIRS = (
 """Where a stage finds what an earlier stage installed.
 
 Nothing in a run reads `.zshenv`, so a tool is invisible to the provider that
-consumes it unless it is named here: the cargo provider needs `cargo` from rustup,
-the node toolchain needs the fnm that arrives as a cargo package, and npm-globals
+consumes it unless it is named here: the cargo provider needs the cargo-binstall it
+placed, the node toolchain needs the fnm that arrives as a cargo package, and npm-globals
 needs the Node that fnm links as its default alias. Order mirrors `.zshenv` so a
 run resolves the same binary an interactive shell would.
 

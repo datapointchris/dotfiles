@@ -113,10 +113,10 @@ and nothing above them — and runs `dotfiles packages apply --source <section>`
 over it.
 
 A set never declares its prerequisites. `registry.ToolchainProvider.needed_by`
-already says the Rust toolchain is wanted when `cargo_packages` resolve, so
-`--source cargo_packages` on a bare base brings rustup with it. The base supplies
-only the part no section declares: an OS with a package manager, curl, git and
-unzip.
+already says Go is wanted when `go_tools` resolve, so `--source go_tools` on a
+bare base brings Go with it. `cargo_packages` needs no toolchain, because
+cargo-binstall downloads each crate's release. The base supplies only the part no
+section declares: an OS with a package manager, curl, git and unzip.
 
 The base is tagged `dotfiles-e2e-base:<digest>`, where the digest covers the
 resolved plan at or below that stage plus the source image's id — so a comment
