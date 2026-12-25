@@ -283,6 +283,7 @@ SOURCES: dict[str, Callable[[catalog.CustomInstaller, Target], tuple[Source, ...
     'git-from-source': git_from_source_sources,
     'borders': tagged_clone_sources,
     'mas': tagged_clone_sources,
+    'media-control': tagged_clone_sources,
 }
 
 
@@ -1140,6 +1141,47 @@ def mas(request: Request) -> Result:
     return confirm_on_path(f'mas {latest}', entry.executable)
 
 
+MEDIA_CONTROL_BUILD_SECONDS = 600
+
+
+def media_control(request: Request) -> Result:
+    """media-control's latest tag built with cmake and installed under `~/.local`, as Homebrew installs it under its prefix.
+
+    The script finds its framework at `../Frameworks` from the directory it was started from, and a
+    symlink does not move that. So the install keeps upstream's layout under the prefix.
+    """
+    entry = request.entry
+    api = f'https://{routing.GITHUB_API}'
+    if kept := left_alone(request, evidence.reported_version(entry.executable) is not None, api, git_repo(entry)):
+        return kept
+    if stopped := cannot_reach(request, 'media-control', api, git_repo(entry)):
+        return stopped
+    if not shutil.which('cmake'):
+        return Result(False, 'media-control builds with cmake, which is absent: dotfiles system apply', kind=Kind.PREREQUISITE_MISSING)
+
+    prefix = bin_dir().parent
+    with tempfile.TemporaryDirectory(prefix='dotfiles-media-control-') as scratch:
+        source = Path(scratch) / 'media-control'
+        latest, failed = clone_latest_tag(request, source)
+        if failed:
+            return failed
+        build = Path(scratch) / 'build'
+        steps = (
+            ['cmake', '-S', str(source), '-B', str(build), '-DCMAKE_BUILD_TYPE=Release'],
+            ['cmake', '--build', str(build)],
+            ['cmake', '--install', str(build), '--prefix', str(prefix)],
+        )
+        for step in steps:
+            ran = processes.run(step, output=Output.QUIET, timeout=MEDIA_CONTROL_BUILD_SECONDS)
+            if not ran.ok:
+                return Result(
+                    False,
+                    f'media-control {latest}: {" ".join(step[:2])} exited {ran.returncode}: {last_lines(ran)}',
+                    kind=Kind.COMMAND_FAILED,
+                )
+    return confirm_on_path(f'media-control {latest}', entry.executable)
+
+
 def place(binary: Path, executable: str) -> Result | None:
     """Put one unpacked binary in `~/.local/bin` under the name it is called by, or say why not.
 
@@ -1175,6 +1217,7 @@ INSTALLERS: dict[str, Installer] = {
     'git-from-source': git_from_source,
     'borders': borders,
     'mas': mas,
+    'media-control': media_control,
 }
 """Which function installs which entry.
 

@@ -98,6 +98,10 @@ A MacPorts Mac that wants one of them names another source in its profile:
 | minikube | `github_releases`, with `supersedes` naming brew's copy | Its releases publish a darwin build with a checksum |
 | borders | a `custom_installers` row that builds the latest tag with `make` | JankyBorders publishes no binary, and Homebrew's tap builds it the same way |
 | mas | a `custom_installers` row that builds the latest tag with `swift build` | mas 7 declares Swift tools 6.2, and Intel's command line tools stop at Swift 6.1 |
+| media-control | a `custom_installers` row that builds the latest tag with cmake into `~/.local` | It publishes no binary. Its script finds its framework from where it starts, so a symlinked binary cannot run |
+
+The `cmake` row names only its port. Only a MacPorts Mac builds media-control, so
+no other box installs cmake for it.
 
 mas builds with swift.org's toolchain. `runtimes.swift` pins its release. Planning
 the mas row plans the toolchain too. The package installs into

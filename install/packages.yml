@@ -107,6 +107,12 @@ system_packages:
     pacman: openssl
     description: SSL development libraries
 
+  # What the media-control custom installer builds with. Only a MacPorts Mac builds it,
+  # so only the port column names it.
+  - name: cmake
+    port: cmake
+    description: Build system generator, for the media-control build
+
   # Headers that the git-from-source build compiles against.
   - name: libcurl4-openssl-dev
     apt: libcurl4-openssl-dev
@@ -688,7 +694,8 @@ system_packages:
     brew: switchaudio-osx
     port: switchaudio-osx
     description: Lists and switches macOS audio outputs (provides SwitchAudioSource)
-  # No port: MacPorts carries no media-control.
+  # No port: MacPorts carries no media-control. A MacPorts Mac builds it with the
+  # custom installer of the same name.
   - name: media-control
     brew: media-control
     description: Reads macOS Now Playing, which macOS 15.4 closed to unentitled programs
@@ -1487,6 +1494,13 @@ custom_installers:
   - name: mas
     repo: mas-cli/mas
     description: Mac App Store CLI (built from the latest tag with the pinned Swift toolchain)
+
+  # Builds with the `cmake` row, which only a MacPorts Mac installs. Its script finds
+  # its framework from where it starts, so the install lays out ~/.local's bin, lib
+  # and Frameworks as Homebrew lays out its prefix.
+  - name: media-control
+    repo: ungive/media-control
+    description: Reads macOS Now Playing (built from the latest tag with cmake)
 
   # Installed before font and theme, which source it for their `update` command
   # and daily update notice. Both bootstrap it themselves if it is missing, so
