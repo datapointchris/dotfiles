@@ -1185,6 +1185,15 @@ github_releases:
     description: OpenTelemetry Collector forwarding this machine's telemetry through a disk queue
     tags: [network, observability]
 
+  # For a MacPorts Mac, whose profile names it. MacPorts' minikube failed every 2026
+  # build on its Intel Sequoia builder, and Homebrew has no Intel bottle. Every
+  # other box keeps the system package.
+  - name: minikube
+    repo: kubernetes/minikube
+    supersedes: [minikube]
+    description: Local Kubernetes cluster for learning and experimentation
+    tags: [cli, kubernetes]
+
   # One release covers every workstation, which is why this is not a brew/pacman
   # split: ntfy publishes a universal darwin build and is absent from the pacman
   # repos entirely, so the hand-dropped binary it replaces was the only option.

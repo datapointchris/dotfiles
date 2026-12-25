@@ -368,6 +368,13 @@ def mermaid_ascii(tag: str, target: Target) -> ReleaseArtifact:
     return ReleaseArtifact(f'mermaid-ascii_{system}_{arch}.tar.gz', Archive.TARBALL, path='mermaid-ascii')
 
 
+def minikube(tag: str, target: Target) -> ReleaseArtifact:
+    """The binary itself, named for the OS and Go's arch, with a `.sha256` beside it."""
+    system = 'darwin' if target.is_darwin else 'linux'
+    arch = 'arm64' if target.is_arm else 'amd64'
+    return ReleaseArtifact(f'minikube-{system}-{arch}', Archive.RAW)
+
+
 def neovim(tag: str, target: Target) -> ReleaseArtifact:
     """Installs a tree rather than a binary: `bin/nvim` plus its runtime."""
     system = 'macos' if target.is_darwin else 'linux'
@@ -544,6 +551,7 @@ ASSETS: dict[str, Callable[[str, Target], ReleaseArtifact]] = {
     'learning': go_release_cli('learning'),
     'life': go_release_cli('life'),
     'mermaid-ascii': mermaid_ascii,
+    'minikube': minikube,
     'meso': go_release_cli('meso'),
     'neovim': neovim,
     'nomad': go_release_cli('nomad'),
