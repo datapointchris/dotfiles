@@ -25,18 +25,22 @@ def test_the_conf_systemd_and_the_shells_read_sets_what_the_engine_hands_its_chi
 
 
 def test_an_apply_moves_each_old_home_and_links_it_until_the_box_boots_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    for kept in ('go/bin/fleet', '.kube/cache/discovery', '.docker/buildx/current'):
+    for kept in ('go/bin/gopls', '.kube/cache/discovery', '.docker/buildx/current', '.atuin/data/history.db'):
         (tmp_path / kept).parent.mkdir(parents=True)
         (tmp_path / kept).touch()
     (tmp_path / '.cache' / 'kube').mkdir(parents=True)
     (tmp_path / '.config' / 'docker').mkdir(parents=True)
+    (tmp_path / '.config' / 'atuin').mkdir(parents=True)
 
     first = {moved.left.name: moved.done for moved in tool_homes.move_into_place(tmp_path)}
 
-    assert first == {'go': True, 'cache': True, '.docker': False}, 'a docker config beside the new one is a person to ask'
-    assert (tmp_path / 'go' / 'bin' / 'fleet').resolve() == tmp_path / '.local' / 'share' / 'go' / 'bin' / 'fleet'
+    assert first == {'go': True, 'cache': True, '.docker': False, 'data': True, '.atuin': False}, (
+        'a docker config beside the new one is a person to ask'
+    )
+    assert (tmp_path / 'go' / 'bin' / 'gopls').resolve() == tmp_path / '.local' / 'share' / 'go' / 'bin' / 'gopls'
     assert (tmp_path / '.kube' / 'cache').resolve() == tmp_path / '.cache' / 'kube'
-    assert [moved.left.name for moved in tool_homes.move_into_place(tmp_path)] == ['.docker'], 'a link the move left says nothing'
+    assert (tmp_path / '.atuin' / 'data' / 'history.db').resolve() == tmp_path / '.local' / 'share' / 'atuin' / 'history.db'
+    assert [moved.left.name for moved in tool_homes.move_into_place(tmp_path)] == ['.docker', '.atuin'], 'a link the move left says nothing'
     assert tool_homes.retire_links(tmp_path) == [], 'a link made since the boot stays'
 
     monkeypatch.setattr(tool_homes, 'booted_at', lambda: float('inf'))

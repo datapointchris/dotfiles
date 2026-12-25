@@ -87,9 +87,11 @@ HOMES: tuple[ToolHome, ...] = (
     ToolHome('PARALLEL_HOME', Path('.config/parallel'), Path('.parallel')),
     ToolHome('TENV_ROOT', Path('.local/share/tenv'), Path('.tenv')),
     ToolHome('MINIKUBE_HOME', Path('.local/share/minikube'), Path('.minikube'), holds=Path('.local/share/minikube/.minikube')),
+    # atuin 18.29 ignores XDG_DATA_HOME and keeps a new history in `~/.atuin/data`.
+    # Before the next row, so `~/.atuin` stays until this row's link retires.
+    ToolHome('ATUIN_DATA_DIR', Path('.local/share/atuin'), Path('.atuin/data')),
     # atuin 18 reads `~/.atuin/config.toml` unless this is set, and writes a commented
-    # default there, so the deployed `~/.config/atuin/config.toml` went unread. Its
-    # history stays where atuin found it, and a `~/.atuin` holding a database stays.
+    # default there, so the deployed `~/.config/atuin/config.toml` went unread.
     ToolHome('ATUIN_CONFIG_DIR', Path('.config/atuin'), Path('.atuin'), written_again=('config.toml',)),
     ToolHome(None, Path('.local/state/bash/history'), Path('.bash_history')),
 )
