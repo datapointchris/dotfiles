@@ -109,7 +109,7 @@ defaults:
 keybindings: {}
 # Explicit because gh-dash allows one wildcard per owner and these repos sit
 # under ~/tools, ~/code, ~/webapps and ~/. The list starts from the registry:
-#   jq -r '.owner as $o | .repos[] | "    \($o)/\(.name): \(.path)"' ~/dev/repos.json | sort
+#   jq -r '.owner as $o | .repos[] | "    \($o)/\(.name): \(.path)"' <registry> | sort
 # Then drop every repo whose name or path would identify the employer, and every
 # fleet-only tool. This file is committed to a public repo and the registry is not,
 # so the generated list is a candidate set and never the answer.

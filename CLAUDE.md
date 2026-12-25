@@ -23,8 +23,8 @@ offline bundle carries uv and the blocked apps, never the engine or the base.
   rather than a checkout here. `worktree land` catches `main` up afterwards. Then
   `cd ~/dotfiles && dotfiles update` rebuilds the engine. `dotfiles --version` prints the version
   and the commit that built it.
-- **`EnterWorktree(path=…)` refuses when the session's directory is outside this repo.** From `~/dev`,
-  drive the worktree by absolute path instead.
+- **`EnterWorktree(path=…)` refuses when the session's directory is outside this repo.** From any
+  other directory, drive the worktree by absolute path instead.
 - **Change the machine with the installed `dotfiles`, never `uv run dotfiles`.** The installed
   engine deploys its packaged base from any directory. `uv run` walks up from its own source to the
   checkout around it. In a worktree, an apply from there deploys the branch's config over the
