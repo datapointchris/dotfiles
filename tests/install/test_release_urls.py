@@ -196,7 +196,7 @@ def test_a_bundle_refuses_a_tampered_asset_under_the_name_its_provider_gives_it(
     entry: Any = next(e for e in catalog.load().section(section) if e.names_its_asset and '{' in getattr(e, e.asset_fields[1]))
     asset = BUNDLED[section].named(entry, 'v1.2.3')
     upstreams.tampered.add(asset)
-    upstreams.publish_release(BUNDLED[section].repo(entry), 'v1.2.3', **{asset: b'other bytes'})
+    upstreams.publish_release(BUNDLED[section].repo(entry), 'v1.2.3', {asset: b'other bytes'})
     upstreams.publish_crate(entry.name, '1.2.3')
     item = planning.DesiredItem(
         section=section,

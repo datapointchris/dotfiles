@@ -21,7 +21,8 @@ machine the archlinux cell skips and reports the same false pass.
 from __future__ import annotations
 
 import pytest
-from harness import machine_verdict
+
+from e2e.harness import machine_verdict
 
 
 def test_a_present_image_runs() -> None:

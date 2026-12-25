@@ -14,7 +14,7 @@ hands over to a Python.
 
 A plain module and not a `conftest.py`: two conftests are both the module
 `conftest` to an importer, so `from conftest import ...` resolves to whichever
-one the tool looked at first. `tests/shell/shells.py` is the same shape.
+one the tool looked at first. `tests/shells.py` is the same shape.
 """
 
 from __future__ import annotations

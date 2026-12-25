@@ -15,6 +15,7 @@ import json
 import re
 import urllib.parse
 from collections.abc import Iterable
+from collections.abc import Mapping
 from typing import Any
 
 import httpx2
@@ -93,25 +94,29 @@ class FakeUpstreams:
         self,
         repo: str,
         tag: str,
+        assets: Mapping[str, bytes] | None = None,
         *,
         checksums: bool = True,
         digests: bool = True,
         draft: bool = False,
         prerelease: bool = False,
-        **assets: bytes,
     ) -> None:
         """One release, newer than every other its repo holds, with a `checksums.txt` derived from its assets.
+
+        `assets` maps each asset's name to its bytes. It is one mapping rather than a
+        keyword per asset, so no asset name can land on a flag below.
 
         `checksums=False` leaves that file out, and an asset named `checksums.txt` is
         served in its place. `digests=False` is a release uploaded before GitHub computed
         a digest per asset. A repo offers no checksum at all only with both.
         """
-        published = {name: WRONG_DIGEST if name in self.tampered else sha256(body) for name, body in assets.items()}
-        if checksums and assets:
+        files = dict(assets or {})
+        published = {name: WRONG_DIGEST if name in self.tampered else sha256(body) for name, body in files.items()}
+        if checksums and files:
             listed = ''.join(f'{digest}  {name}\n' for name, digest in published.items())
-            assets = {CHECKSUMS: listed.encode(), **assets}
+            files = {CHECKSUMS: listed.encode(), **files}
         described = []
-        for name, body in assets.items():
+        for name, body in files.items():
             asset = {
                 'id': len(self.uploads),
                 'name': name,
@@ -123,7 +128,7 @@ class FakeUpstreams:
             described.append(asset)
         held = self.releases.setdefault(repo, {})
         held.pop(tag, None)
-        held[tag] = Release(assets, {'tag_name': tag, 'draft': draft, 'prerelease': prerelease, 'assets': described})
+        held[tag] = Release(files, {'tag_name': tag, 'draft': draft, 'prerelease': prerelease, 'assets': described})
 
     def publish_tags(self, repo: str, *tags: str) -> None:
         """Tags with no release behind them, which is all `aws/aws-cli` and `git/git` publish."""

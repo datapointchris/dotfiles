@@ -24,11 +24,12 @@ import re
 import shutil
 
 import pytest
-from harness import ARCHLINUX
-from harness import UNDER_TEST
-from harness import WSL
-from harness import Machine
-from harness import docker
+
+from e2e.harness import ARCHLINUX
+from e2e.harness import UNDER_TEST
+from e2e.harness import WSL
+from e2e.harness import Machine
+from e2e.harness import docker
 
 pytestmark = pytest.mark.docker
 

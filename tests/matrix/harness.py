@@ -662,8 +662,11 @@ class Invocation:
     exit_code: int
     stdout: str
     stderr: str
-    document: Any | None = None
+    document: Any = None
     """Whatever `--json` put on stdout, parsed. None when the run emitted none.
+
+    Typed `Any`, which already admits None, so a test indexes the document it
+    asked for without first proving the run emitted one.
 
     A field rather than a call at each assertion, because the contract being
     measured is that a `--json` run puts a parseable document on *stdout* — so

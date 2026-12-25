@@ -14,27 +14,7 @@ import importlib
 import subprocess
 from pathlib import Path
 
-import harness
 import pytest
-from harness import ARCHLINUX
-from harness import CONTAINER_PATH_DIRS
-from harness import ENVIRONMENTS
-from harness import PROBE_AGENT
-from harness import SHADOW_BIN
-from harness import SHADOW_LOG
-from harness import SHADOW_REFUSAL
-from harness import Environment
-from harness import ShadowCall
-from harness import blocked_host_args
-from harness import copies_script
-from harness import declared_items
-from harness import exec_script
-from harness import measured_network
-from harness import probe_of
-from harness import probe_script
-from harness import reachable_probes
-from harness import shadow_source
-from harness import shell_path
 
 from dotfiles import network
 from dotfiles import paths
@@ -42,6 +22,26 @@ from dotfiles.plan import DesiredItem
 from dotfiles.plan import Precondition
 from dotfiles.plan import Reason
 from dotfiles.plan import Stage
+from e2e import harness
+from e2e.harness import ARCHLINUX
+from e2e.harness import CONTAINER_PATH_DIRS
+from e2e.harness import ENVIRONMENTS
+from e2e.harness import PROBE_AGENT
+from e2e.harness import SHADOW_BIN
+from e2e.harness import SHADOW_LOG
+from e2e.harness import SHADOW_REFUSAL
+from e2e.harness import Environment
+from e2e.harness import ShadowCall
+from e2e.harness import blocked_host_args
+from e2e.harness import copies_script
+from e2e.harness import declared_items
+from e2e.harness import exec_script
+from e2e.harness import measured_network
+from e2e.harness import probe_of
+from e2e.harness import probe_script
+from e2e.harness import reachable_probes
+from e2e.harness import shadow_source
+from e2e.harness import shell_path
 
 # ─────────────────────────────────────────────────────────────────────────────
 # The measured network

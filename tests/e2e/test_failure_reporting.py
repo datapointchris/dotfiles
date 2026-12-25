@@ -20,9 +20,10 @@ test pinned to one fails when the sentence is reworded and nothing is wrong.
 from __future__ import annotations
 
 import pytest
-from harness import Machine
-from harness import failed_outcomes
-from harness import run_record
+
+from e2e.harness import Machine
+from e2e.harness import failed_outcomes
+from e2e.harness import run_record
 
 pytestmark = pytest.mark.docker
 

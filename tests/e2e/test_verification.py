@@ -23,17 +23,18 @@ failure it exists to catch.
 from __future__ import annotations
 
 import pytest
-from harness import Declared
-from harness import Machine
-from harness import Sweep
-from harness import declared_items
-from harness import declared_links
-from harness import deployed_script
-from harness import probed
-from harness import recorded_as
-from harness import refusals
-from harness import registry_names
-from harness import unexplained_copies
+
+from e2e.harness import Declared
+from e2e.harness import Machine
+from e2e.harness import Sweep
+from e2e.harness import declared_items
+from e2e.harness import declared_links
+from e2e.harness import deployed_script
+from e2e.harness import probed
+from e2e.harness import recorded_as
+from e2e.harness import refusals
+from e2e.harness import registry_names
+from e2e.harness import unexplained_copies
 
 pytestmark = pytest.mark.docker
 

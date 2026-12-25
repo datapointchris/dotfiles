@@ -62,14 +62,14 @@ def released(upstreams: FakeUpstreams, tmp_path: Path, monkeypatch: pytest.Monke
     elsewhere = {'checksums.txt': b'aaaa  some-other-tool.tar.gz\n'}
     # ripgrep's Windows sidecars are CertUtil output, whose digest names no asset.
     certutil = {f'{ASSET}.sha256': f'SHA256 hash of {ASSET}:\r\n{DIGEST}\r\nCertUtil: completed successfully.\r\n'.encode()}
-    upstreams.publish_release(REPO, 'cli/listed', digests=False, **asset)
-    upstreams.publish_release(REPO, 'sidecar', digests=False, **asset, **certutil)
-    upstreams.publish_release(REPO, 'other-bytes', **{ASSET: b'rebuilt since'})
-    upstreams.publish_release(REPO, 'digest-only', checksums=False, **asset)
-    upstreams.publish_release(REPO, 'omitted', **asset, **elsewhere)
-    upstreams.publish_release(REPO, 'omitted-without-digest', digests=False, **asset, **elsewhere)
-    upstreams.publish_release(REPO, 'nothing-to-check', checksums=False, digests=False, **asset)
-    upstreams.publish_release(REPO, 'checksums-refused', **asset)
+    upstreams.publish_release(REPO, 'cli/listed', asset, digests=False)
+    upstreams.publish_release(REPO, 'sidecar', {**asset, **certutil}, digests=False)
+    upstreams.publish_release(REPO, 'other-bytes', {ASSET: b'rebuilt since'})
+    upstreams.publish_release(REPO, 'digest-only', asset, checksums=False)
+    upstreams.publish_release(REPO, 'omitted', {**asset, **elsewhere})
+    upstreams.publish_release(REPO, 'omitted-without-digest', {**asset, **elsewhere}, digests=False)
+    upstreams.publish_release(REPO, 'nothing-to-check', asset, checksums=False, digests=False)
+    upstreams.publish_release(REPO, 'checksums-refused', asset)
     upstreams.flaky[f'https://github.com/{REPO}/releases/download/checksums-refused/checksums.txt'] = 1
     upstreams.serve(f'https://api.github.com/repos/{REPO}/releases/tags/captive-portal', b'<html>Sign in</html>')
     upstreams.flaky[f'https://api.github.com/repos/{REPO}/releases/tags/no-route'] = 1

@@ -24,14 +24,15 @@ import time
 from pathlib import Path
 
 import yaml
-from harness import DESK
-from harness import DOCKER_DIR
-from harness import Environment
-from harness import Machine
-from harness import container_name
-from harness import docker
-from harness import exec_script
-from harness import profile_document
+
+from e2e.harness import DESK
+from e2e.harness import DOCKER_DIR
+from e2e.harness import Environment
+from e2e.harness import Machine
+from e2e.harness import container_name
+from e2e.harness import docker
+from e2e.harness import exec_script
+from e2e.harness import profile_document
 
 NETWORK = 'dotfiles-e2e-exchange'
 """The docker network both containers join, so each resolves the other by name."""

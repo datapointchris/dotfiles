@@ -76,7 +76,7 @@ def test_two_runs_stage_the_checksums_file_at_different_paths_and_leave_neither(
     """
     monkeypatch.setenv('GITHUB_TOKEN', 'ghp_synthetic')
     upstreams.private.add(REPO)
-    upstreams.publish_release(REPO, 'v1.0.0', digests=False, **{'tool.tar.gz': b'payload'})
+    upstreams.publish_release(REPO, 'v1.0.0', {'tool.tar.gz': b'payload'}, digests=False)
     payload = tmp_path / 'tool.tar.gz'
     payload.write_bytes(b'payload')
     staged: list[Path] = []
@@ -291,7 +291,7 @@ def test_a_token_goes_to_github_and_to_no_other_host(upstreams: FakeUpstreams, m
     The browser URL redirects to the asset CDN, which is S3 behind a signed URL.
     """
     monkeypatch.setenv('GITHUB_TOKEN', 'ghp_synthetic')
-    upstreams.publish_release(REPO, 'v1.0.0', **{'tool.tar.gz': b'payload'})
+    upstreams.publish_release(REPO, 'v1.0.0', {'tool.tar.gz': b'payload'})
     ours = [f'{API}/releases/latest', f'https://github.com/{REPO}/releases/download/v1.0.0/tool.tar.gz']
     others = [
         'https://objects.githubusercontent.com/signed',

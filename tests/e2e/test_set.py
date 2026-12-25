@@ -25,7 +25,8 @@ ran before tpm read the config it deploys is a question about a whole machine, a
 from __future__ import annotations
 
 import pytest
-from harness import Machine
+
+from e2e.harness import Machine
 
 pytestmark = pytest.mark.docker
 

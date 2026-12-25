@@ -6,6 +6,7 @@ box here: its platform, and the tool sets and lists its profile would name.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from dotfiles import profile as profiles
 
 
 def resolved(
-    platform: str, *, machine: str = 'box', base: Path | None = None, home: Path | None = None, **declared: Any
+    platform: str | Mapping[str, str], *, machine: str = 'box', base: Path | None = None, home: Path | None = None, **declared: Any
 ) -> machines.Machine:
     """One profile, written out in the call, composed with the base's tool sets and flags."""
     root = base or paths.repo_root()

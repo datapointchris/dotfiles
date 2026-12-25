@@ -194,7 +194,7 @@ test_cmd "my-app help" "my-app --help"
 
 ### Library Tests
 
-Create or update tests in `tests/shell/`. `shells.py` runs a snippet in a fresh
+Create or update tests in `tests/shell/`. `tests/shells.py` runs a snippet in a fresh
 shell with one library sourced and hands back stdout, stderr and the exit code
 kept apart:
 

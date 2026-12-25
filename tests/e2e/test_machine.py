@@ -17,13 +17,14 @@ from __future__ import annotations
 
 import json
 
-import exchange
 import pytest
-from harness import Machine
-from harness import declared_items
-from harness import failed_outcomes
-from harness import run_record
-from harness import shadow_calls
+
+from e2e import exchange
+from e2e.harness import Machine
+from e2e.harness import declared_items
+from e2e.harness import failed_outcomes
+from e2e.harness import run_record
+from e2e.harness import shadow_calls
 
 pytestmark = pytest.mark.docker
 

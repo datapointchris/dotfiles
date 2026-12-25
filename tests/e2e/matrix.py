@@ -16,10 +16,10 @@ cost, and what failed. That file is what `task test:report` reads — the same
 shape as `dotfiles report` and deliberately not part of it, because how the tests
 did is not a fact about this machine.
 
-    uv run python tests/e2e/matrix.py                                   # every level
-    uv run python tests/e2e/matrix.py --through existing-install         # skip the hour
-    uv run python tests/e2e/matrix.py --level section-over-base          # one rung
-    uv run python tests/e2e/matrix.py --environment wsl                  # one column
+    PYTHONPATH=tests uv run python -m e2e.matrix                                   # every level
+    PYTHONPATH=tests uv run python -m e2e.matrix --through existing-install         # skip the hour
+    PYTHONPATH=tests uv run python -m e2e.matrix --level section-over-base          # one rung
+    PYTHONPATH=tests uv run python -m e2e.matrix --environment wsl                  # one column
 """
 
 from __future__ import annotations
@@ -35,14 +35,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import levels
-from harness import CHECKOUT
-from harness import ENVIRONMENTS
-from harness import UNDER_TEST
-from harness import image_exists
-from levels import Level
-
 from dotfiles import paths
+from e2e import levels
+from e2e.harness import CHECKOUT
+from e2e.harness import ENVIRONMENTS
+from e2e.harness import UNDER_TEST
+from e2e.harness import image_exists
+from e2e.levels import Level
 
 RUNS_DIR = paths.state_home() / 'test-runs'
 """Logs and one record per matrix run, named for when it started.

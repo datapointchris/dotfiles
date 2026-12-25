@@ -163,23 +163,19 @@ pretty = true
 ignore_missing_imports = true
 check_untyped_defs = true
 warn_return_any = false
-# `mypy .` sees two files named conftest.py and, with no __init__.py anywhere
-# under tests/, maps both to the module `conftest`. Deriving the name from the
-# path instead makes them tests.conftest and tests.e2e.conftest. Adding
-# __init__.py would fix mypy and break pytest, which resolves `harness` by
-# putting the first directory without one on sys.path.
+# Names each module by its path under a `mypy_path` entry, so tests/cli/conftest.py
+# is `cli.conftest`. Without it, each conftest.py in a directory with no
+# __init__.py is the module `conftest`, and mypy aborts the crawl on the duplicate.
 explicit_package_bases = true
-# `src` is what resolves `dotfiles.*` to the package. Without it, and with
-# ignore_missing_imports on above, every intra-package import is an unresolved
-# name that becomes `Any` — so `mypy .` reports success having checked nothing
-# across a module boundary. `tests/e2e` resolves bare `harness`, matching the
-# pythonpath below.
+# `src` resolves `dotfiles.*` to the package. `tests` resolves the suite's own
+# modules as pytest's pythonpath below does: `spies`, `shells`, `matrix.harness`,
+# `mutation` and `e2e.harness`. An import that neither resolves is an error, and
+# ignore_missing_imports turns it into a silent `Any` instead.
 #
-# `tests` cannot be a third entry, which is why `matrix.harness`, `mutation`,
-# `spies`, `runlogs` and `shells` are still `Any` here. It maps tests/conftest.py
-# to `conftest`, where tests/e2e already maps tests/e2e/conftest.py, and mypy
-# aborts the whole crawl on a duplicate module.
-mypy_path = ["src", "tests/e2e"]
+# Only `tests` holds bare modules, so no two files share a name. tests/e2e is a
+# package for that reason: as bare modules, its conftest and its `matrix` script
+# each shared a name with a file under `tests`.
+mypy_path = ["src", "tests"]
 
 # `standard` replaces the per-rule opt-outs repos used to accumulate; basedpyright
 # defaults to `recommended`, which turns every one of them back on. Named
@@ -199,11 +195,11 @@ markers = [
     "replants: spawns its own pytest per mutant, so it costs minutes of CPU; opt in with --replants",
     "measures_requests: drives the real syspkg.requested; the autouse stub in tests/resources/test_system.py stands aside",
 ]
-# So `harness` imports the same way from tests/e2e and from the root conftest,
-# rather than relying on pytest inserting the test file's directory. `tests` is
-# here for `mutation`, whose modules import each other and are also run as a
-# command — the Taskfile sets PYTHONPATH for that half.
-pythonpath = ["tests/e2e", "tests"]
+# So the suite's own modules import by one name from every directory: the bare
+# helpers in tests/, and the packages `matrix`, `mutation` and `e2e`. The scripts
+# in `mutation` and `e2e` also run as commands, and the Taskfile sets PYTHONPATH
+# for that half.
+pythonpath = ["tests"]
 verbosity_assertions = 2
 
 
@@ -380,6 +376,7 @@ dev = [
     # tests/cli/test_profile.py checks a converted profile against the JSON Schema
     # the repo publishes.
     "jsonschema>=4.23",
+    "types-jsonschema>=4.26.0.20261224",
 ]
 
 # mkdocs is a repo concern, not a runtime one: `uv tool install` deploys this

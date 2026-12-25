@@ -131,7 +131,7 @@ def in_bin(home: Path) -> list[str]:
 def test_a_compressed_binary_lands_as_the_one_executable_it_holds(
     asset: ReleaseArtifact, body: bytes, upstreams: FakeUpstreams, home: Path, declare: Declare
 ) -> None:
-    upstreams.publish_release(REPO, TAG, **{asset.name: body})
+    upstreams.publish_release(REPO, TAG, {asset.name: body})
 
     result = ghrelease.install(declare(asset), LINUX)
 
@@ -155,7 +155,7 @@ def test_an_archive_places_its_extras_and_a_running_unit_that_starts_the_placed_
     spies.install_spy(fake_bin, record, name='systemctl')
     unit = '[Service]\nExecStartPre=/usr/bin/install -d /srv/demo\nExecStart={}/demo serve --no-browser\n'
     body = tarball(**{'demo': PAYLOAD, 'proxy': b'proxy', 'nested/other': b'other', UNIT: unit.format('/usr/bin').encode()})
-    upstreams.publish_release(REPO, TAG, **{'demo.tar.gz': body})
+    upstreams.publish_release(REPO, TAG, {'demo.tar.gz': body})
     asset = ReleaseArtifact('demo.tar.gz', Archive.TARBALL, path='demo', extras=('proxy', 'nested/other', 'absent'), unit=UNIT)
 
     result = ghrelease.install(declare(asset), LINUX)
@@ -176,7 +176,7 @@ def test_a_tree_replaces_the_one_before_it_and_links_its_binary(upstreams: FakeU
     """neovim's runtime is locked to its binary's version, so two releases never share a directory."""
     entry = declare(TREE)
     for tag, runtime in (('v1.2.2', 'old'), (TAG, 'new')):
-        upstreams.publish_release(REPO, tag, **{TREE.name: tarball(**{TREE.path: PAYLOAD, f'demo-linux/share/{runtime}': b''})})
+        upstreams.publish_release(REPO, tag, {TREE.name: tarball(**{TREE.path: PAYLOAD, f'demo-linux/share/{runtime}': b''})})
         result = ghrelease.install(entry, LINUX)
         assert result.ok, result.detail
 
@@ -237,7 +237,7 @@ def test_a_download_that_does_not_hold_what_was_declared_is_refused(
     asset: ReleaseArtifact, body: bytes | None, kind: Kind, upstreams: FakeUpstreams, home: Path, declare: Declare
 ) -> None:
     """A missing unit is a refusal where a missing extra is not. The tool would install and never run."""
-    upstreams.publish_release(REPO, TAG, **{asset.name if body is not None else 'another': body or b''})
+    upstreams.publish_release(REPO, TAG, {asset.name if body is not None else 'another': body or b''})
 
     result = ghrelease.install(declare(asset), LINUX)
 
@@ -261,7 +261,7 @@ EVERYTHING = ReleaseArtifact('demo.tar.gz', Archive.TARBALL, path='demo', extras
 def test_a_file_that_cannot_be_placed_fails_the_install(
     asset: ReleaseArtifact, body: bytes, blocked: str, upstreams: FakeUpstreams, home: Path, declare: Declare
 ) -> None:
-    upstreams.publish_release(REPO, TAG, **{asset.name: body})
+    upstreams.publish_release(REPO, TAG, {asset.name: body})
     (home / blocked / 'in-the-way').mkdir(parents=True)
 
     result = ghrelease.install(declare(asset), LINUX)
@@ -273,7 +273,7 @@ def test_a_release_this_repo_cannot_name_or_reach_on_path_is_refused(
     upstreams: FakeUpstreams, home: Path, declare: Declare, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     unnamed = ghrelease.install(catalog.GithubRelease(name='never-heard-of-it', repo=REPO), LINUX)
-    upstreams.publish_release(REPO, TAG, demo=PAYLOAD)
+    upstreams.publish_release(REPO, TAG, {'demo': PAYLOAD})
     monkeypatch.setenv('PATH', str(home))
     unreachable = ghrelease.install(declare(), LINUX)
 
@@ -303,7 +303,7 @@ def test_an_unverified_download_is_placed_only_where_its_entry_declares_that_ver
     if found == 'tampered':
         upstreams.tampered.add('demo')
     listed = {CHECKSUMS: b'0000  another\n'} if found == 'unlisted' else {}
-    upstreams.publish_release(REPO, TAG, checksums=found == 'tampered', digests=False, **listed, demo=PAYLOAD)
+    upstreams.publish_release(REPO, TAG, {**listed, 'demo': PAYLOAD}, checksums=found == 'tampered', digests=False)
     if found == 'unreadable':
         upstreams.failing.add(API)
 
@@ -340,7 +340,7 @@ def test_a_component_of_a_shared_repo_resolves_among_its_own_tags(upstreams: Fak
 def test_an_install_with_no_tag_says_why_and_never_falls_back_to_the_newest(
     row: dict, offline: bool, says: str, upstreams: FakeUpstreams, home: Path, staging: Path, declare: Declare
 ) -> None:
-    upstreams.publish_release(REPO, TAG, demo=PAYLOAD)
+    upstreams.publish_release(REPO, TAG, {'demo': PAYLOAD})
     entry = declare()
 
     result = ghrelease.install(catalog.GithubRelease(**{'name': entry.name, 'repo': entry.repo, **row}), LINUX, offline=offline)
@@ -382,8 +382,8 @@ def test_a_staged_copy_is_installed_only_as_its_own_release(upstreams: FakeUpstr
     assert (home / '.local' / 'bin' / 'demo').read_bytes() == b'staged'
     assert upstreams.asked == []
 
-    upstreams.publish_release(REPO, 'cli/v1.3.0', demo=PAYLOAD)
-    upstreams.publish_release(REPO, 'cli/v1.4.0', demo=b'newer than the caller asked for')
+    upstreams.publish_release(REPO, 'cli/v1.3.0', {'demo': PAYLOAD})
+    upstreams.publish_release(REPO, 'cli/v1.4.0', {'demo': b'newer than the caller asked for'})
     assert not ghrelease.install(entry, LINUX, tag='cli/v1.3.0', offline=True).ok
     assert upstreams.asked == []
     assert ghrelease.install(entry, LINUX, tag='cli/v1.3.0').ok
@@ -435,7 +435,7 @@ def test_a_companion_is_fetched_at_the_binarys_tag_and_its_absence_fails_the_ins
 ) -> None:
     """Without `fzf-tmux`, fzf installs and its tmux binding does nothing."""
     entry = declare(companions=(COMPANION,))
-    upstreams.publish_release(REPO, TAG, demo=PAYLOAD)
+    upstreams.publish_release(REPO, TAG, {'demo': PAYLOAD})
     unpublished = ghrelease.install(entry, LINUX)
     upstreams.serve(COMPANION.url(TAG), b'companion')
     staged_bundle(staging, {'demo': PAYLOAD}, digested=PAYLOAD)
@@ -457,7 +457,7 @@ def test_a_private_release_installs_through_the_asset_api(
     """A private repo's browser URL is a 404 whatever credential it is sent."""
     monkeypatch.setenv('GITHUB_TOKEN', 'a-token')
     upstreams.private.add(REPO)
-    upstreams.publish_release(REPO, TAG, checksums=False, demo=PAYLOAD)
+    upstreams.publish_release(REPO, TAG, {'demo': PAYLOAD}, checksums=False)
 
     result = ghrelease.install(declare(), LINUX)
 
@@ -478,7 +478,7 @@ def test_a_download_the_asset_api_cannot_give_falls_back_to_the_public_url_and_r
     broken: str, reasons: tuple[str, ...] | None, upstreams: FakeUpstreams, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv('GITHUB_TOKEN', 'a-token')
-    upstreams.publish_release(REPO, TAG, checksums=False, demo=PAYLOAD)
+    upstreams.publish_release(REPO, TAG, {'demo': PAYLOAD}, checksums=False)
     destination = tmp_path / 'demo'
     if broken == 'the asset endpoint resets':
         upstreams.flaky[f'https://{API}/repos/{REPO}/releases/assets/0'] = 1
@@ -522,7 +522,7 @@ def test_a_declared_agent_is_a_loaded_daemon_running_the_placed_binary(
     warns. A Linux box is supervised by its unit, and a Mac owes nothing for a release that
     declares no agent.
     """
-    upstreams.publish_release(REPO, TAG, demo=PAYLOAD)
+    upstreams.publish_release(REPO, TAG, {'demo': PAYLOAD})
     agents = home / 'Library' / 'LaunchAgents'
     assert ghrelease.install(declare(), DARWIN).ok
     entry = declare(agent=AGENT)
@@ -549,7 +549,7 @@ def test_an_authored_unit_starts_the_placed_binary_and_is_compared_whole(
     upstreams: FakeUpstreams, home: Path, fake_bin: Path, declare: Declare, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Alloy's archive ships no user unit, so this repo writes one. `%h` is systemd's own word for the home directory."""
-    upstreams.publish_release(REPO, TAG, demo=PAYLOAD)
+    upstreams.publish_release(REPO, TAG, {'demo': PAYLOAD})
     spied(fake_bin, 'systemctl')
 
     assert ghrelease.install(declare(authored=AUTHORED), LINUX).ok
@@ -573,7 +573,7 @@ def test_a_unit_systemd_will_not_run_fails_the_install_and_a_box_without_systemd
     refuses: str | None, kind: Kind, upstreams: FakeUpstreams, home: Path, fake_bin: Path, declare: Declare
 ) -> None:
     """A user unit nothing enabled never starts, where a plist starts at the next login."""
-    upstreams.publish_release(REPO, TAG, **{WITH_UNIT.name: tarball(**{'demo': PAYLOAD, UNIT: b'[Service]\nExecStart=/usr/bin/demo\n'})})
+    upstreams.publish_release(REPO, TAG, {WITH_UNIT.name: tarball(**{'demo': PAYLOAD, UNIT: b'[Service]\nExecStart=/usr/bin/demo\n'})})
     if refuses:
         spied(fake_bin, 'systemctl', refuses=refuses)
 
@@ -584,7 +584,7 @@ def test_a_unit_systemd_will_not_run_fails_the_install_and_a_box_without_systemd
 def test_a_supervision_file_that_cannot_be_written_fails_the_install(
     how: str, upstreams: FakeUpstreams, home: Path, fake_bin: Path, declare: Declare
 ) -> None:
-    upstreams.publish_release(REPO, TAG, demo=PAYLOAD)
+    upstreams.publish_release(REPO, TAG, {'demo': PAYLOAD})
     spied(fake_bin, 'systemctl')
     (home / 'Library').write_text('not a directory')
     (home / '.config').write_text('not a directory')
@@ -598,7 +598,7 @@ def test_a_check_names_each_way_an_agent_is_not_running_what_was_declared(
     upstreams: FakeUpstreams, home: Path, fake_bin: Path, declare: Declare, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """launchd goes on running the definition it loaded, so a changed one is invisible on the box."""
-    upstreams.publish_release(REPO, TAG, demo=PAYLOAD)
+    upstreams.publish_release(REPO, TAG, {'demo': PAYLOAD})
     entry = declare(agent=AGENT)
     assert ghrelease.unsupervised('demo', 'demo') == '', 'no launchd to ask'
 

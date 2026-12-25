@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import json
 
-import exchange
 import pytest
-from harness import Machine
+
+from e2e import exchange
+from e2e.harness import Machine
 
 pytestmark = pytest.mark.docker
 

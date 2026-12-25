@@ -11,10 +11,9 @@ at source time. The color palette is the clearest case: it is decided once, when
 the file is sourced, so a long-lived shell would answer every later test with
 whatever the first one decided.
 
-A plain module rather than a `conftest.py`, because there is nothing to inject
-and `tests/conftest.py` already carries the warning: two conftests are both the
-module `conftest` to an importer, so `from conftest import ...` resolves to
-whichever one the tool looked at first.
+A plain module rather than a `conftest.py`, because there is nothing to inject.
+It sits at the suite's root rather than beside `tests/shell/`'s tests, so
+`shells` is one name to pytest's `pythonpath` and to mypy's `mypy_path` alike.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[1]
 SHELL_DIR = REPO / 'configs' / 'common' / '.local' / 'shell'
 
 COLOR_KNOBS = ('NO_COLOR', 'FORCE_COLOR', 'TERM')

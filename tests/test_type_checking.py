@@ -60,7 +60,7 @@ WITHOUT_SRC = """\
 [tool.mypy]
 ignore_missing_imports = true
 explicit_package_bases = true
-mypy_path = ["tests/e2e"]
+mypy_path = ["tests"]
 """
 """A mypy configuration with `src` off the path, for the control arm."""
 

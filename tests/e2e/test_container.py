@@ -17,14 +17,15 @@ from __future__ import annotations
 import json
 
 import pytest
-from harness import SHADOW_BIN
-from harness import SHADOW_REFUSAL
-from harness import Machine
-from harness import github_token
-from harness import measured_network
-from harness import reachable_probes
-from harness import reaches
-from harness import shadow_calls
+
+from e2e.harness import SHADOW_BIN
+from e2e.harness import SHADOW_REFUSAL
+from e2e.harness import Machine
+from e2e.harness import github_token
+from e2e.harness import measured_network
+from e2e.harness import reachable_probes
+from e2e.harness import reaches
+from e2e.harness import shadow_calls
 
 pytestmark = pytest.mark.docker
 

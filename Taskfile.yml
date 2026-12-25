@@ -99,42 +99,42 @@ tasks:
   test:matrix:
     desc: 'Every level over every environment — the whole matrix, and it costs an hour'
     cmds:
-      - uv run python tests/e2e/matrix.py --keep {{.CLI_ARGS}}
+      - PYTHONPATH=tests uv run python -m e2e.matrix --keep {{.CLI_ARGS}}
 
   test:matrix:quick:
     desc: 'The matrix without the rung measured in hours: no-container through existing-install'
     cmds:
-      - uv run python tests/e2e/matrix.py --through existing-install --keep {{.CLI_ARGS}}
+      - PYTHONPATH=tests uv run python -m e2e.matrix --through existing-install --keep {{.CLI_ARGS}}
 
   test:level:
     desc: 'One rung by name: task test:level -- --level section-over-base --environment wsl'
     cmds:
-      - uv run python tests/e2e/matrix.py {{.CLI_ARGS}}
+      - PYTHONPATH=tests uv run python -m e2e.matrix {{.CLI_ARGS}}
 
   test:no-container:
     desc: 'Level 0: everything decidable without starting a machine (~2 min)'
     cmds:
-      - uv run python tests/e2e/matrix.py --level no-container {{.CLI_ARGS}}
+      - PYTHONPATH=tests uv run python -m e2e.matrix --level no-container {{.CLI_ARGS}}
 
   test:empty-container:
     desc: 'Level 1: a container with nothing installed in it (~25s each)'
     cmds:
-      - uv run python tests/e2e/matrix.py --level empty-container {{.CLI_ARGS}}
+      - PYTHONPATH=tests uv run python -m e2e.matrix --level empty-container {{.CLI_ARGS}}
 
   test:section-over-base:
     desc: 'Level 2: one packages.yml section over a base image (minutes each)'
     cmds:
-      - uv run python tests/e2e/matrix.py --level section-over-base {{.CLI_ARGS}}
+      - PYTHONPATH=tests uv run python -m e2e.matrix --level section-over-base {{.CLI_ARGS}}
 
   test:existing-install:
     desc: 'Level 3: assert against the install already in the container (~20s each)'
     cmds:
-      - uv run python tests/e2e/matrix.py --level existing-install {{.CLI_ARGS}}
+      - PYTHONPATH=tests uv run python -m e2e.matrix --level existing-install {{.CLI_ARGS}}
 
   test:fresh-install:
     desc: 'Level 4: install whole machines from nothing (20-30 min each, two at a time)'
     cmds:
-      - uv run python tests/e2e/matrix.py --level fresh-install --keep {{.CLI_ARGS}}
+      - PYTHONPATH=tests uv run python -m e2e.matrix --level fresh-install --keep {{.CLI_ARGS}}
 
   test:report:
     desc: What the last matrix runs did, and what each cell cost

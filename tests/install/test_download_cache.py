@@ -212,7 +212,7 @@ def test_a_disabled_cache_reads_nothing_and_writes_nothing(upstreams: FakeUpstre
 
 
 def test_a_checked_asset_is_recorded_and_asked_about_again_only_once_its_bytes_are_new(upstreams: FakeUpstreams, build: Build) -> None:
-    upstreams.publish_release(REPO, TAG, checksums=False, **{NAME: PAYLOAD})
+    upstreams.publish_release(REPO, TAG, {NAME: PAYLOAD}, checksums=False)
     cache = DownloadCache(enabled=True)
     assert build(cache) == RECORDED
 
@@ -230,7 +230,7 @@ def test_an_asset_with_no_published_checksum_is_never_recorded_and_said_on_every
     published: dict[str, bytes], upstreams: FakeUpstreams, build: Build, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The answer is about the release rather than the bytes, so a new download does not ask for it again."""
-    upstreams.publish_release(REPO, TAG, checksums=False, digests=False, **published, **{NAME: PAYLOAD})
+    upstreams.publish_release(REPO, TAG, {**published, NAME: PAYLOAD}, checksums=False, digests=False)
     cache = DownloadCache(enabled=True)
     assert build(cache) == []
     assert 'none recorded' in caplog.text
@@ -258,7 +258,7 @@ def test_bytes_nothing_vouches_for_are_refused_and_carry_no_verdict_into_the_nex
     """Only a mismatch evicts the bytes. A checksums file nobody can read says nothing about them."""
     if broken == 'tampered':
         upstreams.tampered.add(NAME)
-    upstreams.publish_release(REPO, TAG, digests=False, **{NAME: PAYLOAD})
+    upstreams.publish_release(REPO, TAG, {NAME: PAYLOAD}, digests=False)
     if broken == 'not text':
         upstreams.serve(CHECKSUMS_URL, b'\xff')
     cache = DownloadCache(enabled=True)
@@ -275,7 +275,7 @@ def test_a_private_release_is_bundled_and_verified_through_the_asset_api(
 ) -> None:
     """A private repo's browser URL is a 404 whatever credential it is sent."""
     upstreams.private.add(REPO)
-    upstreams.publish_release(REPO, TAG, digests=False, **{NAME: PAYLOAD})
+    upstreams.publish_release(REPO, TAG, {NAME: PAYLOAD}, digests=False)
     cache = DownloadCache(enabled=True)
     with pytest.raises(BundleError, match='no GitHub token is available'):
         build(cache)

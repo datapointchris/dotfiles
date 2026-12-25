@@ -213,30 +213,30 @@ def stock(upstream: FakeUpstreams) -> FakeUpstreams:
     A release offers a digest per asset, a checksums file, both, or neither, and a
     checksums file can omit an asset. Each of the five is here once.
     """
-    upstream.publish_release(LAZYGIT, LAZYGIT_TAG, **{LAZYGIT_ASSET: tarball('lazygit', b'LAZYGIT')})
-    upstream.publish_release(FZF, FZF_TAG, **{FZF_ASSET: tarball('fzf', b'FZF')})
-    upstream.publish_release(KUSTOMIZE, KUSTOMIZE_TAG, **{KUSTOMIZE_ASSET: tarball('kustomize', b'KUSTOMIZE')})
+    upstream.publish_release(LAZYGIT, LAZYGIT_TAG, {LAZYGIT_ASSET: tarball('lazygit', b'LAZYGIT')})
+    upstream.publish_release(FZF, FZF_TAG, {FZF_ASSET: tarball('fzf', b'FZF')})
+    upstream.publish_release(KUSTOMIZE, KUSTOMIZE_TAG, {KUSTOMIZE_ASSET: tarball('kustomize', b'KUSTOMIZE')})
     upstream.serve(releases.COMPANIONS['fzf'][0].url(FZF_TAG), b'#!/bin/sh\n# fzf-tmux\n')
 
-    upstream.publish_release(TASK, TASK_TAG, checksums=False, **{'task.tar.gz': tarball('task', b'TASK')})
-    upstream.publish_release(GDU, GDU_TAG, **{'gdu.tar.gz': tarball('gdu_linux_amd64', b'GDU')})
-    upstream.publish_release(CHEAT, CHEAT_TAG, checksums=False, digests=False, **{'cheat.gz': gzip.compress(b'CHEAT')})
-    upstream.publish_release(GOFUMPT, GOFUMPT_TAG, gofumpt_linux=b'GOFUMPT')
+    upstream.publish_release(TASK, TASK_TAG, {'task.tar.gz': tarball('task', b'TASK')}, checksums=False)
+    upstream.publish_release(GDU, GDU_TAG, {'gdu.tar.gz': tarball('gdu_linux_amd64', b'GDU')})
+    upstream.publish_release(CHEAT, CHEAT_TAG, {'cheat.gz': gzip.compress(b'CHEAT')}, checksums=False, digests=False)
+    upstream.publish_release(GOFUMPT, GOFUMPT_TAG, {'gofumpt_linux': b'GOFUMPT'})
 
     upstream.publish_release(
         RIPGREP,
         RIPGREP_TAG,
+        {'ripgrep.tar.gz': tarball('rg', RG_SCRIPT), 'rg.zip': zipped(**{'ripgrep-14.1.1/rg.exe': b'RG.EXE'})},
         digests=False,
-        **{'ripgrep.tar.gz': tarball('rg', RG_SCRIPT), 'rg.zip': zipped(**{'ripgrep-14.1.1/rg.exe': b'RG.EXE'})},
     )
     omitting = f'{digest(b"ANOTHER ASSET")}  source.tar.gz\n'.encode()
-    upstream.publish_release(FNM, FNM_TAG, checksums=False, digests=False, **{'fnm.zip': zipped(fnm=b'FNM'), 'checksums.txt': omitting})
+    upstream.publish_release(FNM, FNM_TAG, {'fnm.zip': zipped(fnm=b'FNM'), 'checksums.txt': omitting}, checksums=False, digests=False)
     # The repo tags a release ahead of the crate, and what currency measures is the crate.
-    upstream.publish_release(FNM, 'v1.39.0', **{'fnm.zip': zipped(fnm=b'FNM AHEAD OF ITS CRATE')})
+    upstream.publish_release(FNM, 'v1.39.0', {'fnm.zip': zipped(fnm=b'FNM AHEAD OF ITS CRATE')})
     upstream.publish_release(
         BROOT,
         BROOT_TAG,
-        **{
+        {
             'broot.zip': zipped(
                 **{
                     'aarch64-apple-darwin/broot': b'ANOTHER PLATFORM',
@@ -249,8 +249,8 @@ def stock(upstream: FakeUpstreams) -> FakeUpstreams:
     for crate, tag in (('ripgrep', RIPGREP_TAG), ('fnm', FNM_TAG), ('broot', BROOT_TAG)):
         upstream.publish_crate(crate, tag.lstrip('v'))
 
-    upstream.publish_release(JQ, JQ_TAG, **{'jq-windows-amd64.exe': b'JQ.EXE'})
-    upstream.publish_release(FD, FD_TAG, **{'fd.exe': b'FD.EXE'})
+    upstream.publish_release(JQ, JQ_TAG, {'jq-windows-amd64.exe': b'JQ.EXE'})
+    upstream.publish_release(FD, FD_TAG, {'fd.exe': b'FD.EXE'})
     upstream.publish_release(THEME, THEME_TAG)
     upstream.publish_release(MONOREPO, MONOREPO_TAG)
     for name, url in (('theme', THEME_SCRIPT), ('monocli', MONOREPO_SCRIPT), ('vendor', VENDOR_SCRIPT)):
@@ -258,7 +258,7 @@ def stock(upstream: FakeUpstreams) -> FakeUpstreams:
     upstream.publish_release(
         UV,
         UV_TAG,
-        **{UV_ARCHIVE: tarball('uv', b'UV'), UV_ARCHIVE_ARM: tarball('uv', b'UV'), UV_ARCHIVE_WINDOWS: zipped(**{'uv.exe': b'UV.EXE'})},
+        {UV_ARCHIVE: tarball('uv', b'UV'), UV_ARCHIVE_ARM: tarball('uv', b'UV'), UV_ARCHIVE_WINDOWS: zipped(**{'uv.exe': b'UV.EXE'})},
     )
     return upstream
 
@@ -580,18 +580,18 @@ def break_the_linux_box(upstream: FakeUpstreams, install: Path) -> None:
     del upstream.plain[releases.COMPANIONS['fzf'][0].url(FZF_TAG)]
     del upstream.releases[TASK]
     upstream.flaky[downloads_from(GDU, GDU_TAG) + 'gdu.tar.gz'] = create_bundle.DOWNLOAD_ATTEMPTS + 1
-    upstream.publish_release(CHEAT, CHEAT_TAG, **{'cheat.zip': zipped(cheat=b'CHEAT')})
-    upstream.publish_release(GOFUMPT, GOFUMPT_TAG, **{'gofumpt.tar.gz': tarball('LICENSE', b'the wrong file')})
+    upstream.publish_release(CHEAT, CHEAT_TAG, {'cheat.zip': zipped(cheat=b'CHEAT')})
+    upstream.publish_release(GOFUMPT, GOFUMPT_TAG, {'gofumpt.tar.gz': tarball('LICENSE', b'the wrong file')})
     del upstream.plain[crates_io.index_url('ripgrep')]
     upstream.publish_crate('eza', '0.20.0')
-    upstream.publish_release(FNM, FNM_TAG, **{'fnm.zip': zipped(LICENSE=b'the wrong file')})
+    upstream.publish_release(FNM, FNM_TAG, {'fnm.zip': zipped(LICENSE=b'the wrong file')})
     del upstream.releases[MONOREPO]
 
 
 def break_the_windows_box(upstream: FakeUpstreams, install: Path) -> None:
     redeclare(install, winget_packages=[{'name': 'jq', 'winget': 'jqlang.jq', 'repo': JQ, 'asset': 'jq.tar.gz'}])
-    upstream.publish_release(JQ, JQ_TAG, **{'jq.tar.gz': tarball('jq.exe', b'JQ.EXE')})
-    upstream.publish_release(RIPGREP, RIPGREP_TAG, **{'rg.zip': zipped(LICENSE=b'the wrong file')})
+    upstream.publish_release(JQ, JQ_TAG, {'jq.tar.gz': tarball('jq.exe', b'JQ.EXE')})
+    upstream.publish_release(RIPGREP, RIPGREP_TAG, {'rg.zip': zipped(LICENSE=b'the wrong file')})
 
 
 BROKEN = (
@@ -665,7 +665,7 @@ def test_bytes_that_fail_against_the_published_checksum_are_neither_shipped_nor_
 def test_a_download_is_asked_again_only_where_a_second_try_can_pass(upstream: FakeUpstreams) -> None:
     cut, missing = downloads_from(TASK, TASK_TAG) + 'task.tar.gz', downloads_from(LAZYGIT, LAZYGIT_TAG) + LAZYGIT_ASSET
     upstream.flaky[cut] = create_bundle.DOWNLOAD_ATTEMPTS - 1
-    upstream.publish_release(LAZYGIT, LAZYGIT_TAG, **{'lazygit_plan9.tar.gz': b'ANOTHER PLATFORM'})
+    upstream.publish_release(LAZYGIT, LAZYGIT_TAG, {'lazygit_plan9.tar.gz': b'ANOTHER PLATFORM'})
 
     built = run(MACHINE)
 
@@ -709,7 +709,7 @@ def a_report_that_is_not_there(_upstream: FakeUpstreams) -> tuple[str, ...]:
 
 
 def a_uv_archive_without_uv(upstream: FakeUpstreams) -> tuple[str, ...]:
-    upstream.publish_release(UV, UV_TAG, **{UV_ARCHIVE: tarball('uvx', b'THE OTHER BINARY')})
+    upstream.publish_release(UV, UV_TAG, {UV_ARCHIVE: tarball('uvx', b'THE OTHER BINARY')})
     return ()
 
 

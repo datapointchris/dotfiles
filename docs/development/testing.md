@@ -105,7 +105,7 @@ pytest against a PATH with the interpreters taken off it.
 toward one `@test` holding fifteen assertions — so a failure names the group
 rather than the property. Parametrized cases cost nothing and name themselves.
 
-`tests/shell/shells.py` is the whole harness: it runs a snippet in a fresh shell
+`tests/shells.py` is the whole harness: it runs a snippet in a fresh shell
 with one library sourced and hands back stdout, stderr and the exit code, kept
 apart. Fresh every time, because these libraries resolve things at *source* time
 — the color gate most obviously — so a reused interpreter would answer with

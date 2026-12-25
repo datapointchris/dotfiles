@@ -74,32 +74,33 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Iterator
 
-import exchange
-import levels
 import pytest
-from harness import ARCHLINUX
-from harness import ENVIRONMENTS
-from harness import UNDER_TEST
-from harness import Declared
-from harness import Environment
-from harness import Machine
-from harness import build_base
-from harness import clear_shadow_calls
-from harness import container_name
-from harness import copy_repo
-from harness import declare_box
-from harness import declared_items
-from harness import docker
-from harness import github_token
-from harness import github_token_args
-from harness import image_exists
-from harness import install_age
-from harness import install_command
-from harness import install_record
-from harness import install_record_gap
-from harness import machine_verdict
-from harness import plant_python_shadow
-from harness import start
+
+from e2e import exchange
+from e2e import levels
+from e2e.harness import ARCHLINUX
+from e2e.harness import ENVIRONMENTS
+from e2e.harness import UNDER_TEST
+from e2e.harness import Declared
+from e2e.harness import Environment
+from e2e.harness import Machine
+from e2e.harness import build_base
+from e2e.harness import clear_shadow_calls
+from e2e.harness import container_name
+from e2e.harness import copy_repo
+from e2e.harness import declare_box
+from e2e.harness import declared_items
+from e2e.harness import docker
+from e2e.harness import github_token
+from e2e.harness import github_token_args
+from e2e.harness import image_exists
+from e2e.harness import install_age
+from e2e.harness import install_command
+from e2e.harness import install_record
+from e2e.harness import install_record_gap
+from e2e.harness import machine_verdict
+from e2e.harness import plant_python_shadow
+from e2e.harness import start
 
 
 def reusing_containers(config: pytest.Config) -> bool:

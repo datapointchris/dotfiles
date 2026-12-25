@@ -1,7 +1,6 @@
 """Shared test fixtures.
 
-Modules under `install/` are importable by name — `pythonpath` in pyproject.toml
-names their directories. Apps are not: a command is `aws-profiles`, not
+An app is not importable by name: a command is `aws-profiles`, not
 `aws_profiles.py`, and a filename with a hyphen and no extension is not a module
 name. `load_app` loads one by path so its functions can still be called directly
 rather than only exercised through a subprocess.
@@ -30,7 +29,6 @@ os.environ.pop('LINES', None)
 import importlib.machinery  # noqa: E402
 import importlib.util  # noqa: E402
 import shutil  # noqa: E402
-import stat  # noqa: E402
 import sys  # noqa: E402
 import tempfile  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
@@ -40,11 +38,12 @@ from types import ModuleType  # noqa: E402
 
 import guards  # noqa: E402
 import httpx2  # noqa: E402
-import levels  # noqa: E402
 import pytest  # noqa: E402
+from e2e import levels  # noqa: E402
 from fake_upstreams import FakeUpstreams
 from guards import WouldInstall  # noqa: E402
 from guards import WroteOntoThisMachine  # noqa: E402
+from spies import executable
 from spies import is_spy
 
 from dotfiles import coordinates  # noqa: E402
@@ -789,18 +788,6 @@ def upstreams(
     executable(fake_bin, 'gh', '#!/bin/sh\nexit 1\n')
     monkeypatch.setattr(httpx2.HTTPTransport, 'handle_request', lambda _transport, request: fake.answer(request))
     return fake
-
-
-def executable(directory: Path, name: str, script: str = '#!/bin/sh\nexit 0\n') -> Path:
-    """Local to this file on purpose. `tests/conftest.py` and `tests/e2e/conftest.py`
-    are both the module `conftest` to an importer, so a `from conftest import ...`
-    resolves to whichever one the tool looked at first — which typechecks as the
-    wrong file and would run as the wrong one from another working directory.
-    Fixtures are injected and have no such problem; a plain helper is copied."""
-    target = directory / name
-    target.write_text(script)
-    target.chmod(target.stat().st_mode | stat.S_IEXEC)
-    return target
 
 
 @pytest.fixture
