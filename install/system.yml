@@ -489,10 +489,10 @@ managed_files:
   # first pass's `system_packages` only — on a Mac Vivaldi is a cask, and a cask
   # is invisible to it.
   #
-  # cfprefsd caches the domain, so the extensions appear at the next login rather
-  # than the moment this lands.
+  # When Vivaldi is already running as this lands, it keeps its old policy until it
+  # starts again. Started after it, Vivaldi installs all five within a minute.
   - name: vivaldi-extensions-macos
-    description: Extensions Vivaldi force-installs, matching Safari, plus Claude in Chrome
+    description: Extensions Vivaldi force-installs at its next start, matching Safari, plus Claude in Chrome
     os_family: darwin
     path: /Library/Managed Preferences/com.vivaldi.Vivaldi.plist
     content: |

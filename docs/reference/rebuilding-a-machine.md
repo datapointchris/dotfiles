@@ -118,10 +118,13 @@ The apply also sets what a Mac otherwise keeps in an app's settings window:
 - Alfred reading its iCloud Drive folder, with Spotlight's shortcut off where it shares Alfred's hotkey
 - the curated fonts installed, then a theme and font applied, with their schedules on
 
-Four of these stop at a person, and the apply names each one in its output:
+Five of these stop at a person, and the apply names each one in its output:
 
 - Choose *Use "Vivaldi"* when macOS asks. macOS confirms every change of browser
   in a dialog, so the apply can only ask.
+- Quit and reopen Vivaldi after the first apply. When Vivaldi is running as the
+  apply writes its extension policy, it installs none of them until it starts
+  again.
 - Install the *Background item alerts off* profile. The apply opens *System
   Settings → General → Device Management* to it, because macOS installs no
   profile from the command line. Until it is installed, macOS raises a
