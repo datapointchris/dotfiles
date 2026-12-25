@@ -1008,12 +1008,36 @@ def read_alfred_prefs() -> dict[str, object] | None:
     return None
 
 
+def alfred_major_version() -> str | None:
+    """The key Alfred files its sync folder under in `prefs.json`'s `syncfolders`."""
+    lookup = f'$.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier("{ALFRED}")'
+    found = jxa(f'ObjC.import("AppKit"); const app = {lookup}; app.isNil() ? "" : app.path.js')
+    if not found.ok or not found.stdout.strip():
+        return None
+    with contextlib.suppress(OSError, ValueError, plistlib.InvalidFileException):
+        info = plistlib.loads((Path(found.stdout.strip()) / 'Contents' / 'Info.plist').read_bytes())
+        return str(info['CFBundleShortVersionString']).split('.')[0]
+    return None
+
+
+def alfred_sync_folder(synced: Path) -> str:
+    """The folder holding the bundle, `~`-rooted, as Alfred's own *Set preferences folder* writes it."""
+    return '~/' + synced.parent.relative_to(Path.home()).as_posix()
+
+
+def alfred_pointed_at(prefs: dict[str, object], synced: Path, version: str) -> bool:
+    folders = prefs.get('syncfolders')
+    filed = folders.get(version) if isinstance(folders, dict) else None
+    return Path(str(prefs.get('current', ''))) == synced and filed == alfred_sync_folder(synced)
+
+
 def alfred_synced() -> State:
     """Whether Alfred reads the preferences synced through iCloud Drive.
 
-    Alfred keeps the folder it reads in `prefs.json` and starts every new Mac on
-    an empty local one, so a fresh install shows none of the workflows, snippets
-    or hotkeys from the other Macs.
+    Alfred starts every new Mac on an empty local folder, so a fresh install shows
+    none of the workflows, snippets or hotkeys from the other Macs. At launch it
+    sets `current` from `syncfolders[<major version>]`, and to its local folder
+    where that key is absent, so the step checks both.
     """
     if not app_installed(ALFRED):
         return State(Verdict.MATCHED, 'Alfred is not installed')
@@ -1025,9 +1049,12 @@ def alfred_synced() -> State:
         return State(
             Verdict.MISSING, 'Alfred has not been opened on this Mac, so it has written no prefs.json', Repair.BY_HAND, f'open -b {ALFRED}'
         )
-    if Path(str(prefs.get('current', ''))) == synced:
+    version = alfred_major_version()
+    if version is None:
+        return State(Verdict.UNKNOWN, "Alfred's Info.plist gave no version, so its syncfolders key is unknown", repair=Repair.NONE)
+    if alfred_pointed_at(prefs, synced, version):
         return State(Verdict.MATCHED)
-    return State(Verdict.STALE, f'Alfred reads {prefs.get("current")}, not {paths.under_home(synced)}')
+    return State(Verdict.STALE, f'Alfred {version} reads {prefs.get("current")}, not {paths.under_home(synced)}')
 
 
 def alfred_running() -> bool:
@@ -1072,6 +1099,9 @@ def point_alfred_at_icloud() -> Result:
     prefs = read_alfred_prefs()
     if prefs is None or not prefs.get('localhash'):
         return Result(False, 'Alfred has not written prefs.json yet', kind=Kind.PREREQUISITE_MISSING, refused=True)
+    version = alfred_major_version()
+    if version is None:
+        return Result(False, "Alfred's Info.plist gave no version", kind=Kind.PREREQUISITE_MISSING, refused=True)
     synced = icloud_alfred_preferences()
     running = alfred_running()
     if running and not quit_alfred():
@@ -1085,11 +1115,17 @@ def point_alfred_at_icloud() -> Result:
         shutil.copytree(others[-1], mine)
         copied = f', with the hotkey and appearance of {others[-1].name[:8]}'
 
-    (alfred_support() / 'prefs.json').write_text(json.dumps({**prefs, 'current': str(synced)}, indent=2) + '\n')
-    if running and not kept_after_launch(synced):
+    folders = prefs.get('syncfolders')
+    pointed = {
+        **prefs,
+        'current': str(synced),
+        'syncfolders': {**(folders if isinstance(folders, dict) else {}), version: alfred_sync_folder(synced)},
+    }
+    (alfred_support() / 'prefs.json').write_text(json.dumps(pointed, indent=2) + '\n')
+    if running and not kept_after_launch(synced, version):
         return Result(
             False,
-            'Alfred set its folder back to the local one at launch, which it does without the Powerpack;'
+            'Alfred set its folder back to the local one at launch. Syncing needs the Powerpack:'
             ' activate it in Alfred Preferences → Powerpack, then apply again',
             kind=Kind.PREREQUISITE_MISSING,
         )
@@ -1099,17 +1135,16 @@ def point_alfred_at_icloud() -> Result:
 ALFRED_SETTLE_SECONDS = 10
 
 
-def kept_after_launch(synced: Path) -> bool:
+def kept_after_launch(synced: Path, version: str) -> bool:
     """Start Alfred again and watch whether it keeps the folder.
 
-    Syncing is a Powerpack feature. Without the Powerpack, Alfred rewrites
-    `current` to its local folder within seconds of starting.
+    Syncing is a Powerpack feature, per Alfred's sync help, so an Alfred without
+    one is expected to set `current` back to its local folder.
     """
     run(['open', '-b', ALFRED], output=Output.QUIET)
     deadline = time.monotonic() + ALFRED_SETTLE_SECONDS
     while time.monotonic() < deadline:
-        held = read_alfred_prefs() or {}
-        if Path(str(held.get('current', ''))) != synced:
+        if not alfred_pointed_at(read_alfred_prefs() or {}, synced, version):
             return False
         time.sleep(0.5)
     return True
