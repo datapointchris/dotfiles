@@ -479,6 +479,12 @@ system_packages:
     brew: duti
     description: File association manager (macOS only)
 
+  # Homebrew signs its build with the virtualization entitlement that Apple's
+  # framework demands, and ships an arm64 bottle.
+  - name: vfkit
+    brew: vfkit
+    description: Run a Linux virtual machine through Apple's Virtualization framework (macOS only)
+
 
   - name: git-secrets
     brew: git-secrets
@@ -1395,13 +1401,15 @@ cargo_packages:
   #
   # fnm names its release assets after the OS word rather than the Rust target
   # triple, so both targets are overridden: {target} would otherwise expand to
-  # x86_64-unknown-linux-gnu and the bundle would 404 on every download.
+  # x86_64-unknown-linux-gnu and the bundle would 404 on every download. Its
+  # arm64 Linux build is fnm-arm64.zip, with no OS word.
   - name: fnm
     command: fnm
     description: Node version manager (reads .nvmrc; binary, not a shell function)
     github_repo: Schniz/fnm
     binary_pattern: "fnm-{target}.zip"
     linux_target: linux
+    linux_arm64_target: arm64
     darwin_target: macos
     checksum: unpublished
     tags: [cli, development]
@@ -1411,7 +1419,7 @@ cargo_packages:
     description: Fast grep alternative
     github_repo: BurntSushi/ripgrep
     binary_pattern: "ripgrep-{version}-{target}.tar.gz"
-    linux_target: x86_64-unknown-linux-musl
+    linux_target: "{arch}-unknown-linux-musl"
     tags: [cli, search]
 
   - name: bat
@@ -1435,6 +1443,8 @@ cargo_packages:
     description: find-and-replace with JavaScript/Python regex syntax (sed alternative)
     github_repo: chmln/sd
     binary_pattern: "sd-{version}-{target}.tar.gz"
+    # sd builds arm64 Linux against musl alone.
+    linux_target: "{arch}-unknown-linux-musl"
     checksum: unpublished
     tags: [cli, text]
 
@@ -1451,7 +1461,7 @@ cargo_packages:
     description: Smarter cd command
     github_repo: ajeetdsouza/zoxide
     binary_pattern: "zoxide-{version_num}-{target}.tar.gz"
-    linux_target: x86_64-unknown-linux-musl
+    linux_target: "{arch}-unknown-linux-musl"
     checksum: unpublished
     tags: [cli]
 

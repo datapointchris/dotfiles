@@ -33,7 +33,7 @@ ONE_FILE_ON_BOTH_MACS = {
     'ntfy': 'publishes one darwin_all asset, so an Apple Silicon box and an Intel one fetch the same file',
     'asl-language-server': 'publishes one JavaScript bundle that node runs, the same bytes on every system',
 }
-ONE_FILE_EVERYWHERE = {'asl-language-server'}
+ONE_FILE_EVERYWHERE = {'asl-language-server', 'win32yank'}
 """Exempt from the rule on macs and on systems. Each still owes one artifact, never one name unpacked two ways."""
 
 
@@ -85,9 +85,11 @@ def test_every_asset_is_one_finished_file_whose_members_sit_inside_it() -> None:
 
 
 def test_no_two_platforms_that_install_a_release_fetch_the_same_file() -> None:
-    """An arm branch that stops being reachable fetches the Intel binary, which runs under Rosetta and reads as installed.
+    """An arm branch that stops being reachable fetches the Intel binary.
 
-    Scoped to what each platform installs. win32yank is one Windows binary, and no Mac asks for it.
+    On a Mac it runs under Rosetta and reads as installed. On arm64 Linux it fails with an
+    exec format error. Scoped to what each platform installs. win32yank is one Windows
+    binary, and no Mac asks for it.
     """
     installed_on = {
         name: {point.os_family for point in coordinates.PLATFORM_BUNDLES.values() if planning.available(entry, point)}
@@ -96,9 +98,11 @@ def test_no_two_platforms_that_install_a_release_fetch_the_same_file() -> None:
     faults = []
     for name in providers.ASSETS:
         arm, intel = (artifact(name, Target(OSFamily.DARWIN, arch)) for arch in (Arch.ARM64, Arch.X86_64))
-        linux = artifact(name, Target(OSFamily.LINUX, Arch.X86_64))
+        linux_arm, linux = (artifact(name, Target(OSFamily.LINUX, arch)) for arch in (Arch.ARM64, Arch.X86_64))
         if OSFamily.DARWIN in installed_on[name] and (arm == intel if name not in ONE_FILE_ON_BOTH_MACS else arm != intel):
             faults.append(f'{name} fetches {arm.name} and {intel.name} on the two macs')
+        if OSFamily.LINUX in installed_on[name] and (linux_arm == linux) is not (name in ONE_FILE_EVERYWHERE):
+            faults.append(f'{name} fetches {linux_arm.name} and {linux.name} on the two linux CPUs')
         if installed_on[name] >= {OSFamily.DARWIN, OSFamily.LINUX} and (intel.name == linux.name) is not (name in ONE_FILE_EVERYWHERE):
             faults.append(f'{name} fetches {intel.name} on a mac and {linux.name} on linux')
 

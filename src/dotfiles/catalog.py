@@ -678,7 +678,10 @@ class CargoPackage(Entry):
     """A Rust CLI, installed by `cargo binstall` from its own release binaries.
 
     `linux_target` and `darwin_target` override the Rust target triple for tools
-    whose assets are not named after it — fnm ships `fnm-linux.zip`.
+    whose assets are not named after it — fnm ships `fnm-linux.zip`. A target may
+    carry `{arch}`, as `{arch}-unknown-linux-musl` does. `linux_arm64_target`
+    overrides `linux_target` on an arm64 Linux box, where `{arch}` cannot spell
+    the name: fnm's arm64 Linux build is `fnm-arm64.zip`.
     """
 
     section: ClassVar[str] = 'cargo_packages'
@@ -688,6 +691,7 @@ class CargoPackage(Entry):
     github_repo: str = ''
     binary_pattern: str = ''
     linux_target: str = ''
+    linux_arm64_target: str = ''
     darwin_target: str = ''
 
     checksum: str = CHECKSUM_REQUIRED

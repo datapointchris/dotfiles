@@ -40,7 +40,7 @@ LINUX = Target(OSFamily.LINUX, Arch.X86_64)
 
 TARGETS = {
     OSFamily.DARWIN: {Target(OSFamily.DARWIN, Arch.ARM64), Target(OSFamily.DARWIN, Arch.X86_64)},
-    OSFamily.LINUX: {LINUX},
+    OSFamily.LINUX: {LINUX, Target(OSFamily.LINUX, Arch.ARM64)},
 }
 """The machines here, by system. No asset function names a file for Windows, so a release available there has no row."""
 
