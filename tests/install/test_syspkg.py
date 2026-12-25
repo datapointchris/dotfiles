@@ -246,15 +246,6 @@ def test_apt_currency_is_read_against_an_index_this_run_refreshed(
         assert [part.partition('=')[0] for part in argv[-4:]] == ['-o', 'Dir::State::lists', '-o', 'Dir::Cache']
 
 
-def test_every_manager_has_a_row_in_every_table_it_is_looked_up_in() -> None:
-    """A manager missing from one fails later than the commit that added it: absent from
-    OUTDATED it is unmeasurable for good, and absent from UPGRADE or UNINSTALL it raises
-    inside a repair."""
-    assert set(syspkg.OUTDATED) == set(syspkg.UPGRADE) == set(syspkg.INSTALL)
-    assert set(syspkg.UNINSTALL) == set(syspkg.REMOVE)
-    assert set(syspkg.UNINSTALL) >= syspkg.REMOVES_AS_ROOT
-
-
 def test_the_networked_reads_are_the_ones_with_no_local_index_worth_reading() -> None:
     """Membership decides what a run declining the network skips. `pacman` and `apt` do have a
     local index, which is as old as the last sync, so each read refreshes a private copy first.

@@ -1021,18 +1021,16 @@ def managers_in_use(machine: machines.Machine, planned: tuple[DesiredItem, ...])
     and a Mac subscribing to no casks has nothing for `brew upgrade --cask` to
     move. `flatpak` is in no family at all — it is opt-in per machine rather than
     something a package manager carries — so it appears here only when flatpak
-    apps were planned, which is exactly when its runtime exists.
+    apps were planned, which is exactly when its runtime exists. winget has no
+    `upgrade` in its record, so it gets no row.
     """
     reached = {item.provider for item in planned}
-    found: dict[str, str] = {}
-    if 'system' in reached:
-        for manager in syspkg.PREFERENCE:
-            if manager in machine.coordinates.installers:
-                found[manager] = 'system'
-    for provider in ('cask', 'mas', 'flatpak'):
-        if provider in reached:
-            found[provider] = provider
-    return tuple(found.items())
+    found: list[tuple[str, str]] = []
+    for manager, record in syspkg.MANAGERS.items():
+        provider = 'system' if manager in syspkg.PREFERENCE else manager
+        if record.upgrade and provider in reached and (provider != 'system' or manager in machine.coordinates.installers):
+            found.append((manager, provider))
+    return tuple(found)
 
 
 @dc.dataclass(frozen=True, slots=True)
