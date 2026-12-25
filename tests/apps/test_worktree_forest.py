@@ -351,6 +351,44 @@ def test_order_puts_each_library_first_and_pins_says_whether_each_go_requirement
     assert (pin['compared_with'], pin['differs']) == (cut, False)
 
 
+def test_a_member_holding_a_copy_of_a_sibling_module_draws_no_edge_and_gets_a_go_work_go_accepts(rig):
+    client, zero = f'{HOST}/lib/client', 'v0.0.0-00010101000000-000000000000'
+    main = f'package main\n\nimport "{client}"\n\nfunc main() {{ println(client.Hello()) }}\n'
+    lib = rig.repo(
+        'lib',
+        {
+            'client/go.mod': f'module {client}\n\ngo 1.22\n',
+            'client/client.go': 'package client\n\nfunc Hello() string { return "lib" }\n',
+            'cli/go.mod': f'module {HOST}/lib/cli\n\ngo 1.22\n\nrequire {client} {zero}\n\nreplace {client} => ../client\n',
+            'cli/main.go': main,
+        },
+    )
+    # The app commits a copy of lib's client and builds against it through a local replace.
+    app = rig.repo(
+        'app',
+        {
+            'cli/lib-client/go.mod': f'module {client}\n\ngo 1.22\n',
+            'cli/lib-client/client.go': 'package client\n\nfunc Hello() string { return "copy" }\n',
+            'cli/go.mod': f'module {HOST}/app/cli\n\ngo 1.22\n\nrequire {client} {zero}\n\nreplace {client} => ./lib-client\n',
+            'cli/main.go': main,
+        },
+    )
+
+    root = rig.new(lib, app)
+
+    work = (root / 'go.work').read_text()
+    assert [line.strip() for line in work.split('use (', 1)[1].split(')', 1)[0].splitlines() if line.strip()] == [
+        './lib/cli',
+        './lib/client',
+        './app/cli',
+    ]
+    assert f'replace {client} {zero} => ./lib/client\n' in work
+    assert rig.record(root, 'order')['requirements'] == []
+    if shutil.which('go'):
+        ran = subprocess.run(['go', 'run', '.'], cwd=root / 'app' / 'cli', env=rig.env, capture_output=True, text=True)
+        assert (ran.returncode, ran.stderr.strip()) == (0, 'lib'), ran.stderr
+
+
 @pytest.mark.skipif(shutil.which('go') is None, reason='forest push and land pin a Go member with go get')
 def test_push_pins_the_app_to_the_library_head_and_land_repins_it_to_the_library_main_once_the_library_moved_again(rig):
     app, lib = rig.go_repos()

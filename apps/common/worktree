@@ -58,8 +58,9 @@ session inside a worktree is refused any `git -C` that leaves it.
 `forest` carries one change across several repos. A footprint file names each
 member repo by its checkout, and `forest new` cuts one worktree of each under one
 root, every member on the same branch. The root also holds a CLAUDE.md importing
-each member's own, and a go.work naming every go.mod, so Go builds each member
-against its siblings' source before any of them releases. A member is an ordinary
+each member's own, and a go.work naming each Go module once, so Go builds each
+member against its siblings' source before any of them releases. Where a member
+holds a copy of a sibling's module, the go.work names the sibling's. A member is an ordinary
 worktree, which `list` and `show` read like any other. `sweep` removes a forest's
 members only once every one is finished, and `land` and `drop` inside a member refuse
 in favor of the forest verbs. `forest push` pins a Go member to a sibling's branch
@@ -285,6 +286,7 @@ Go also skips a directory whose name starts with `.` or `_`, and `member_manifes
 GO_MODULE = re.compile(r'^module\s+"?([^\s"]+)"?', re.MULTILINE)
 GO_DIRECTIVE = re.compile(r'^go\s+(\S+)', re.MULTILINE)
 GO_REQUIRE = re.compile(r'^require\b(.*)$')
+GO_MAJOR_SUFFIX = re.compile(r'/v\d+$')
 PEP508_NAME = re.compile(r'\s*([A-Za-z0-9][A-Za-z0-9._-]*)')
 
 MUXCTL = 'muxctl'
@@ -2974,14 +2976,49 @@ def read_manifests(root: Path, footprint: Footprint) -> list[Manifest]:
     return found
 
 
+def names_its_home(manifest: Manifest) -> bool:
+    """Whether a go.mod's module path ends in its member's name and its directory there, as Go finds a module in its repo."""
+    directory = Path(manifest.relative).parent.as_posix()
+    tail = manifest.member if directory == '.' else f'{manifest.member}/{directory}'
+    return any(path == tail or path.endswith(f'/{tail}') for path in (manifest.declares, GO_MAJOR_SUFFIX.sub('', manifest.declares)))
+
+
+def owners(manifests: Sequence[Manifest]) -> dict[tuple[bool, str], Manifest]:
+    """The manifest that owns each module or distribution, keyed by kind and name.
+
+    One declarer owns what it declares. Where several do, as when a member commits a
+    copy of a sibling's module, the owner is the one go.mod whose path names its member
+    and directory, and each other is a copy. Where no single one does, nobody owns it.
+    """
+    declaring: dict[tuple[bool, str], list[Manifest]] = {}
+    for manifest in manifests:
+        if manifest.declares:
+            declaring.setdefault((manifest.go, manifest.declares), []).append(manifest)
+    found = {}
+    for key, candidates in declaring.items():
+        homes = (
+            candidates if len(candidates) == 1 else [candidate for candidate in candidates if candidate.go and names_its_home(candidate)]
+        )
+        if len(homes) == 1:
+            found[key] = homes[0]
+    return found
+
+
 def requirements(manifests: Sequence[Manifest]) -> list[Requirement]:
-    """Each manifest's requirement on a module or distribution that another member declares."""
-    declared = {(manifest.go, manifest.declares): manifest for manifest in manifests if manifest.declares}
+    """Each manifest's requirement on a module or distribution that another member owns.
+
+    A member declaring the module itself serves its own requirement, through its copy
+    or a local `replace`, so no sibling is required.
+    """
+    owner = owners(manifests)
+    served_at_home = {(manifest.member, manifest.go, manifest.declares) for manifest in manifests if manifest.declares}
     found = []
     for manifest in manifests:
         for module, version in dict(manifest.requires).items():
-            declaring = declared.get((manifest.go, module))
-            if declaring is None or declaring.member == manifest.member:
+            if (manifest.member, manifest.go, module) in served_at_home:
+                continue
+            declaring = owner.get((manifest.go, module))
+            if declaring is None:
                 continue
             directory = Path(declaring.relative).parent
             nested = tuple(
@@ -3026,19 +3063,30 @@ def go_version_key(version: str) -> tuple[int, ...]:
 
 
 def go_work(manifests: Sequence[Manifest]) -> str | None:
-    """A go.work using every go.mod in every member, or None where no member has one.
+    """A go.work using each module once, from every go.mod in every member, or None where no member has one.
 
-    Its `go` line is the newest any module names, because Go refuses a workspace older
-    than a module it uses.
+    Its `go` line is the newest any used module names, because Go refuses a workspace
+    older than a module it uses. A module some member holds a copy of is used from its
+    owner alone. Each member that holds a copy also replaces the module with it, and Go
+    refuses two replacements that differ, so the go.work replaces the module with its
+    owner at each version a go.mod requires. The replacement names a version because
+    Go refuses one that covers a workspace module at every version.
     """
     modules = [manifest for manifest in manifests if manifest.go]
     if not modules:
         return None
-    version = max((module.go_version for module in modules if module.go_version), key=go_version_key, default='')
+    owner = owners(modules)
+    used = [module for module in modules if owner.get((True, module.declares), module) is module]
+    copied = {module.declares for module in modules if module not in used}
+    replaced = sorted({(path, version) for module in modules for path, version in module.requires if path in copied and version})
+    version = max((module.go_version for module in used if module.go_version), key=go_version_key, default='')
     lines = ['// Written by `worktree forest new`, which rewrites it on each run.', '']
     if version:
         lines += [f'go {version}', '']
-    lines += ['use (', *(f'\t./{Path(module.member, module.relative).parent.as_posix()}' for module in modules), ')']
+    lines += ['use (', *(f'\t./{Path(module.member, module.relative).parent.as_posix()}' for module in used), ')']
+    if replaced:
+        homes = {path: Path(owner[(True, path)].member, owner[(True, path)].relative).parent.as_posix() for path, _ in replaced}
+        lines += ['', *(f'replace {path} {required} => ./{homes[path]}' for path, required in replaced)]
     return '\n'.join(lines) + '\n'
 
 
@@ -3996,7 +4044,7 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
             '   "members": [{"name": "fleet", "checkout": "/home/me/tools/fleet", "paths": ["cmd/x.go"]}]}\n'
             '\n'
             f'worktree-forest-footprint.schema.json beside this tool holds its shape. The root keeps it as {FOOTPRINT},\n'
-            "with a CLAUDE.md importing each member's own and a go.work naming every go.mod in every member.\n"
+            "with a CLAUDE.md importing each member's own and a go.work naming each Go module in every member once.\n"
             '\n'
             f'With no --at, a root is $WORKTREE_ROOT/{FORESTS}/<slug>. A root --at places elsewhere is linked\n'
             "there by its slug. 'list' and 'show' read each member as an ordinary worktree. 'sweep' removes a\n"
