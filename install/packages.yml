@@ -11,7 +11,7 @@
 # These provide packages not in the main Homebrew repository
 
 macos_taps:
-  - FelixKratz/formulae # JankyBorders
+  - FelixKratz/formulae # JankyBorders and SketchyBar
   - nikitabobko/tap # AeroSpace tiling window manager
 
 # ================================================================
@@ -584,6 +584,22 @@ system_packages:
   - name: borders
     brew: borders
     description: macOS colored window borders
+
+  # The Mac's top bar, and what its items read: macmon the SoC's CPU, memory and
+  # temperature, SwitchAudioSource the outputs, media-control what macOS shows as
+  # Now Playing. Each stands in for a waybar module that reads Linux's own source.
+  - name: sketchybar
+    brew: sketchybar
+    description: macOS status bar, drawn in place of the menu bar
+  - name: macmon
+    brew: macmon
+    description: Apple silicon CPU, memory and temperature readings without sudo
+  - name: switchaudio-osx
+    brew: switchaudio-osx
+    description: Lists and switches macOS audio outputs (provides SwitchAudioSource)
+  - name: media-control
+    brew: media-control
+    description: Reads macOS Now Playing, which macOS 15.4 closed to unentitled programs
 
   # Hyprland Desktop Environment (Arch Linux only)
   - name: waybar

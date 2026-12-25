@@ -1,8 +1,19 @@
+# persistent-workspaces needs version 2
+config-version = 2
 
 start-at-login = true
 
-# Start JankyBorders for visual window focus indication
-after-startup-command = ['exec-and-forget borders']
+# JankyBorders for the focused window, and SketchyBar for the top bar. zsh -c loads
+# .zshenv, so the bar's plugins find ~/.local/bin on the PATH it hands them.
+after-startup-command = ['exec-and-forget borders', 'exec-and-forget zsh -c sketchybar']
+
+# The bar's workspace pills and its mode pill
+exec-on-workspace-change = ['/bin/bash', '-c',
+  'sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE=$AEROSPACE_FOCUSED_WORKSPACE']
+on-mode-changed = ['exec-and-forget sketchybar --trigger aerospace_mode_change']
+
+# Hyprland's persistent workspaces, so an empty one keeps its pill in the bar
+persistent-workspaces = ['A', 'D', 'E', 'M', 'S', 'X', 'Z']
 
 enable-normalization-flatten-containers = true
 enable-normalization-opposite-orientation-for-nested-containers = true
@@ -30,13 +41,16 @@ preset = 'qwerty'
 # - Per monitor:  gaps.outer.top = [{ monitor.main = 16 }, { monitor."some-pattern" = 32 }, 24]
 #                 In this example, 24 is a default value when there is no match.
 #                 Monitor pattern is the same as for 'workspace-to-monitor-force-assignment'.
+#
+# Hyprland's gaps_in 5 on each window's side and gaps_out 5. SketchyBar reserves no
+# space as waybar does, so the top gap holds its 40pt height as well.
 [gaps]
 inner.horizontal = 10
 inner.vertical = 10
-outer.left = 4
-outer.bottom = 4
-outer.top = 4
-outer.right = 4
+outer.left = 5
+outer.bottom = 5
+outer.top = 45
+outer.right = 5
 
 
 ########## ------------------------- MAIN MODE ------------------------- ##########

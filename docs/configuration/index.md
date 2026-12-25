@@ -13,3 +13,5 @@ is a file under `configs/` and no page here.
   rather than Docker Desktop
 - [Hyprland](hyprland.md) — the Arch compositor's one-file-per-area split, and the AeroSpace
   keybindings it mirrors
+- [SketchyBar](sketchybar.md) — the Mac's top bar drawn as the Arch desk's waybar, with the menu
+  bar hidden beneath it
