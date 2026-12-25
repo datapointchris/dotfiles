@@ -1173,11 +1173,13 @@ class GoToolchain(ToolchainProvider):
         )
 
     def converge(self, session: MachineContext, privilege: Escalates) -> providers.Result:
+        declared = declared_runtime(session.catalog, self.runtime)
         return toolchain.install_go(
             coordinates.target_for(session.machine.coordinates),
             privilege,
             offline=self.routed(session).bundled,
             module_env=toolchain.gonosumdb(session.catalog),
+            version=declared.version if declared else '',
         )
 
     def needs_root(self, item: DesiredItem, machine: machines.Machine) -> bool:

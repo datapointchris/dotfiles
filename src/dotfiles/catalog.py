@@ -987,14 +987,14 @@ class YaziPlugin(Entry):
 class Runtime(Entry):
     """A language runtime, installed by its own version manager.
 
-    `version` and `min_version` are both read as a floor by
-    `resources/toolchains.py`, where an installed runtime below it is drift. Each
-    installer brings the newest release its manager offers, which meets any floor
-    upstream has reached, so an apply repairs it.
+    `version` is the one release a runtime installs, and `resources/toolchains.py`
+    reports any other as drift. Only Go takes one, because `install_go` fetches a
+    named tarball. rustup installs what is current, and uv follows the release its
+    pre-commit hook pins.
 
-    `max_version` is refused here. A ceiling is a choice of release, and none of
-    these installers takes one: go.dev's tarball and rustup install what is
-    current, and uv follows the release its pre-commit hook pins.
+    `min_version` is a floor. Each installer brings the newest release its manager
+    offers, which meets any floor upstream has reached, so an apply repairs it.
+    `max_version` is refused, because no installer here takes a ceiling.
     """
 
     section: ClassVar[str] = 'runtimes'
@@ -1004,6 +1004,15 @@ class Runtime(Entry):
     install_method: str
     repo: str = ''
     url: str = ''
+
+    def problems(self) -> tuple[str, ...]:
+        found = list(Entry.problems(self))
+        if self.version and self.name not in RUNTIMES_TAKING_A_RELEASE:
+            found.append(f"declares 'version' {self.version}, and only {', '.join(RUNTIMES_TAKING_A_RELEASE)} installs a named release")
+        return tuple(found)
+
+
+RUNTIMES_TAKING_A_RELEASE = ('go',)
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)

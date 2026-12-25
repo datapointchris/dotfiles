@@ -829,17 +829,15 @@ system_packages:
 # ================================================================
 # RUNTIME VERSIONS
 # ================================================================
-# Minimum acceptable versions for language runtimes
+# Language runtimes: a `version` is the one release, and a `min_version` a floor
 
 runtimes:
+  # Every desk builds and lints with this one Go. It matches the `toolchain`
+  # line that the Go repos' go.mod files declare, and moves with it.
   go:
-    min_version: "1.23"
+    version: "1.26.12"
     install_method: github_release
     repo: golang/go
-
-  terraform:
-    version: "1.10.5"
-    install_method: tenv
 
   rust:
     install_method: rustup
