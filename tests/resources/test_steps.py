@@ -563,7 +563,7 @@ def test_every_declared_step_has_a_pair_of_functions() -> None:
     assert names <= set(steps.STEPS), f'steps rows with no function: {sorted(names - set(steps.STEPS))}'
 
 
-DECLARED_BY_AN_OVERLAY = {'etc-hosts-sudo-grant'}
+DECLARED_BY_AN_OVERLAY = {'etc-hosts-sudo-grant', 'theme-history-synced', 'font-history-synced'}
 """Steps whose function base ships and whose row only an overlay declares, because only its boxes want it."""
 
 

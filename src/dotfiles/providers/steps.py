@@ -31,10 +31,13 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import plistlib
 import re
 import shutil
 import stat
 import tempfile
+import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -44,6 +47,7 @@ from dotfiles.privilege import Escalates
 from dotfiles.privilege import PrivilegeUnavailable
 from dotfiles.privilege import passwordless
 from dotfiles.privilege import refusal
+from dotfiles.processes import Completed
 from dotfiles.processes import Output
 from dotfiles.processes import run
 from dotfiles.providers import Kind
@@ -724,6 +728,508 @@ def grant_hosts_write(privilege: Escalates) -> Result:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# macOS: what an app's own settings window would otherwise hold
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def jxa(script: str) -> Completed:
+    """JavaScript for Automation, which reaches LaunchServices and AppKit with no
+    compiled helper and no package to declare."""
+    return run(['osascript', '-l', 'JavaScript', '-e', script], output=Output.QUIET)
+
+
+def app_installed(bundle_id: str) -> bool:
+    lookup = f'$.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier("{bundle_id}")'
+    found = jxa(f'ObjC.import("AppKit"); {lookup}.isNil() ? "absent" : "present"')
+    return found.ok and found.stdout.strip() == 'present'
+
+
+STARTUP_MUTE = 'StartupMute'
+MUTED = '%01'
+
+
+def startup_chime_muted() -> State:
+    """The NVRAM variable that *Play sound on startup* in Sound settings writes.
+
+    NVRAM outlives the OS, so an erase-and-reinstall brings the chime back even on
+    a Mac where it was turned off before.
+    """
+    read = run(['nvram', STARTUP_MUTE], output=Output.QUIET)
+    value = read.stdout.split()[-1] if read.ok and read.stdout.split() else ''
+    if value == MUTED:
+        return State(Verdict.MATCHED)
+    if value:
+        return State(Verdict.STALE, f'{STARTUP_MUTE} is {value}, so the Mac plays its chime at startup')
+    return State(Verdict.MISSING, f'NVRAM holds no {STARTUP_MUTE}, so the Mac plays its chime at startup')
+
+
+def mute_startup_chime(privilege: Escalates) -> Result:
+    try:
+        written = privilege.run(['nvram', f'{STARTUP_MUTE}={MUTED}'], reason='mute the startup chime')
+    except PrivilegeUnavailable:
+        return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
+    if not written.ok:
+        return Result(False, f'nvram {STARTUP_MUTE}={MUTED} failed: {written.transcript.strip()}', kind=Kind.COMMAND_FAILED)
+    return Result(True, 'startup chime muted', kind=Kind.APPLIED)
+
+
+VIVALDI = 'com.vivaldi.Vivaldi'
+WEB_SCHEMES = ('http', 'https')
+
+
+def web_handlers() -> dict[str, str | None] | None:
+    script = (
+        'ObjC.import("CoreServices"); JSON.stringify(Object.fromEntries('
+        f'{json.dumps(list(WEB_SCHEMES))}.map(s => {{ const h = ObjC.castRefToObject($.LSCopyDefaultHandlerForURLScheme($(s)));'
+        ' return [s, h.isNil() ? null : h.js]; })))'
+    )
+    read = jxa(script)
+    if not read.ok:
+        return None
+    with contextlib.suppress(ValueError):
+        return json.loads(read.stdout)
+    return None
+
+
+def vivaldi_default_browser() -> State:
+    if not app_installed(VIVALDI):
+        return State(Verdict.MATCHED, 'Vivaldi is not installed, so there is no browser to make the default')
+    handlers = web_handlers()
+    if handlers is None:
+        return State(Verdict.UNKNOWN, 'LaunchServices did not answer through osascript', repair=Repair.NONE)
+    others = {scheme: handler for scheme, handler in handlers.items() if (handler or '').casefold() != VIVALDI.casefold()}
+    if not others:
+        return State(Verdict.MATCHED)
+    return State(Verdict.STALE, ', '.join(f'{scheme} opens in {handler or "nothing"}' for scheme, handler in others.items()))
+
+
+def make_vivaldi_default_browser() -> Result:
+    """Asks rather than sets: macOS answers a change of web browser with a dialog,
+    and the handler moves only once a person picks Vivaldi in it."""
+    script = (
+        f'ObjC.import("CoreServices"); {json.dumps(list(WEB_SCHEMES))}'
+        f'.map(s => $.LSSetDefaultHandlerForURLScheme($(s), $("{VIVALDI}"))).join(" ")'
+    )
+    asked = jxa(script)
+    if not asked.ok or set(asked.stdout.split()) != {'0'}:
+        return Result(False, f'LaunchServices refused the change: {asked.transcript.strip()}', kind=Kind.COMMAND_FAILED)
+    return Result(
+        True, 'macOS asked whether to make Vivaldi the default browser; choose Use "Vivaldi" in its dialog', kind=Kind.PARTIALLY_APPLIED
+    )
+
+
+SYMBOLIC_HOTKEYS = 'com.apple.symbolichotkeys'
+ACTIVATE_SETTINGS = '/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings'
+
+TERMINAL_KEY_SHORTCUTS: dict[str, tuple[str, list[int]]] = {
+    '32': ('Mission Control on ctrl+up', [65535, 126, 8650752]),
+    '34': ('Mission Control on ctrl+shift+up', [65535, 126, 8781824]),
+    '33': ('Application windows on ctrl+down', [65535, 125, 8650752]),
+    '35': ('Application windows on ctrl+shift+down', [65535, 125, 8781824]),
+    '79': ('Move left a space on ctrl+left', [65535, 123, 8650752]),
+    '80': ('Move left a space on ctrl+shift+left', [65535, 123, 8781824]),
+    '81': ('Move right a space on ctrl+right', [65535, 124, 8650752]),
+    '82': ('Move right a space on ctrl+shift+right', [65535, 124, 8781824]),
+    '60': ('Select the previous input source on ctrl+space', [32, 49, 262144]),
+    '61': ('Select the next input source on ctrl+option+space', [32, 49, 786432]),
+}
+"""Each shortcut macOS ships on a chord tmux binds, by its id in AppleSymbolicHotKeys.
+
+macOS takes these before any terminal sees them, so with them on, tmux's prefix,
+pane moves and pane resizes do nothing and nothing says why. The parameters are
+macOS's own, written only where the entry is absent: an absent entry is enabled.
+"""
+
+
+def symbolic_hotkeys() -> dict[str, object] | None:
+    exported = run(['defaults', 'export', SYMBOLIC_HOTKEYS, '-'], output=Output.QUIET)
+    if not exported.ok:
+        return {}
+    with contextlib.suppress(plistlib.InvalidFileException, ValueError):
+        return plistlib.loads(exported.stdout.encode())
+    return None
+
+
+def shortcuts_on_terminal_keys(domain: dict[str, object]) -> list[str]:
+    entries = domain.get('AppleSymbolicHotKeys')
+    entries = entries if isinstance(entries, dict) else {}
+    return [
+        label
+        for key, (label, _) in TERMINAL_KEY_SHORTCUTS.items()
+        if not isinstance(entries.get(key), dict) or entries[key].get('enabled') is not False
+    ]
+
+
+def terminal_keys_free() -> State:
+    domain = symbolic_hotkeys()
+    if domain is None:
+        return State(Verdict.UNKNOWN, f'defaults export {SYMBOLIC_HOTKEYS} printed no plist', repair=Repair.NONE)
+    taken = shortcuts_on_terminal_keys(domain)
+    if not taken:
+        return State(Verdict.MATCHED)
+    return State(Verdict.STALE, f'macOS still takes {", ".join(taken)}')
+
+
+def free_terminal_keys() -> Result:
+    """Rewrite the whole domain from its own export, then have the running session
+    reread it, which is what System Settings does after a toggle.
+
+    `defaults write -dict-add` would need each entry as old-style plist text on the
+    command line. An import of the exported plist keeps every other shortcut as it was.
+    """
+    domain = symbolic_hotkeys()
+    if domain is None:
+        return Result(False, f'defaults export {SYMBOLIC_HOTKEYS} printed no plist, so nothing was written', kind=Kind.COMMAND_FAILED)
+    entries = domain.get('AppleSymbolicHotKeys')
+    entries = dict(entries) if isinstance(entries, dict) else {}
+    for key, (_, parameters) in TERMINAL_KEY_SHORTCUTS.items():
+        held = entries.get(key)
+        held = dict(held) if isinstance(held, dict) else {}
+        held.setdefault('value', {'parameters': parameters, 'type': 'standard'})
+        held['enabled'] = False
+        entries[key] = held
+    domain['AppleSymbolicHotKeys'] = entries
+    with tempfile.NamedTemporaryFile(suffix='.plist') as staged:
+        staged.write(plistlib.dumps(domain))
+        staged.flush()
+        imported = run(['defaults', 'import', SYMBOLIC_HOTKEYS, staged.name], output=Output.QUIET)
+    if not imported.ok:
+        return Result(False, f'defaults import {SYMBOLIC_HOTKEYS} failed: {imported.transcript.strip()}', kind=Kind.WRITE_FAILED)
+    # Absent on a macOS that moved it, where the shortcuts take at the next login instead.
+    run([ACTIVATE_SETTINGS, '-u'], output=Output.QUIET)
+    return Result(True, 'the Mission Control and input source shortcuts on tmux keys are off', kind=Kind.APPLIED)
+
+
+ALERTS_PROFILE = 'com.datapointchris.dotfiles.background-item-alerts-off'
+BACKGROUND_ITEM_AGENTS = ('com.apple.btmnotificationagent', 'com.apple.backgroundtaskmanagement.agent')
+"""The app that posts *Background Items Added*, by both ids it goes by.
+
+Guides for Ventura through Sequoia name the first. The agent bundle on macOS 27
+carries the second, and Notification Center there exports no app list to settle
+which posts. A setting for an id that never posts changes nothing.
+"""
+
+
+def alerts_profile_path() -> Path:
+    return paths.state_home() / 'background-item-alerts-off.mobileconfig'
+
+
+def alerts_profile() -> bytes:
+    """A Notifications payload that turns the agent's alerts off.
+
+    The Managed Login Items payload would mark each agent as expected instead,
+    and Apple allows it only through MDM. A Notifications payload installs by
+    hand, so it is the one a Mac outside MDM can hold. It hides the alert for
+    every app's new login item, not only this repo's, and System Settings →
+    General → Login Items still lists each one.
+    """
+    payload = {
+        'PayloadType': 'com.apple.notificationsettings',
+        'PayloadVersion': 1,
+        'PayloadIdentifier': f'{ALERTS_PROFILE}.notifications',
+        'PayloadUUID': str(uuid.uuid5(uuid.NAMESPACE_DNS, f'{ALERTS_PROFILE}.notifications')).upper(),
+        'NotificationSettings': [
+            {
+                'BundleIdentifier': agent,
+                'NotificationsEnabled': False,
+                'AlertType': 0,
+                'BadgesEnabled': False,
+                'CriticalAlertEnabled': False,
+                'ShowInLockScreen': False,
+                'ShowInNotificationCenter': False,
+                'SoundsEnabled': False,
+            }
+            for agent in BACKGROUND_ITEM_AGENTS
+        ],
+    }
+    return plistlib.dumps(
+        {
+            'PayloadType': 'Configuration',
+            'PayloadVersion': 1,
+            'PayloadIdentifier': ALERTS_PROFILE,
+            'PayloadUUID': str(uuid.uuid5(uuid.NAMESPACE_DNS, ALERTS_PROFILE)).upper(),
+            'PayloadDisplayName': 'Background item alerts off',
+            'PayloadDescription': (
+                'Turns off the Background Items Added alert that macOS raises each time a LaunchAgent is installed or its program changes.'
+            ),
+            'PayloadScope': 'User',
+            'PayloadContent': [payload],
+        }
+    )
+
+
+def background_item_alerts_off() -> State:
+    listed = run(['profiles', 'list'], output=Output.QUIET)
+    if listed.returncode == 127:
+        return State(Verdict.UNKNOWN, 'no profiles command on this Mac', repair=Repair.NONE)
+    if ALERTS_PROFILE in listed.stdout:
+        return State(Verdict.MATCHED)
+    return State(
+        Verdict.MISSING, f'no {ALERTS_PROFILE} profile is installed, so each new LaunchAgent raises a Background Items Added alert'
+    )
+
+
+def offer_alerts_profile() -> Result:
+    """Hand the profile to System Settings, which is as far as anything but a person goes.
+
+    macOS removed the command line install in Big Sur. Opening the file registers
+    it as downloaded, and the pane opened after it holds the Install button.
+    """
+    target = alerts_profile_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(alerts_profile())
+    offered = run(['open', str(target)], output=Output.QUIET)
+    if not offered.ok:
+        return Result(False, f'open {target} failed: {offered.transcript.strip()}', kind=Kind.COMMAND_FAILED)
+    run(['open', 'x-apple.systempreferences:com.apple.Profiles-Settings.extension'], output=Output.QUIET)
+    return Result(
+        True,
+        'the profile is waiting in System Settings → General → Device Management; double-click it there and choose Install',
+        kind=Kind.PARTIALLY_APPLIED,
+    )
+
+
+ALFRED = 'com.runningwithcrayons.Alfred'
+
+
+def alfred_support() -> Path:
+    return Path.home() / 'Library' / 'Application Support' / 'Alfred'
+
+
+def icloud_alfred_preferences() -> Path:
+    """Where Alfred's *Set preferences folder* puts the bundle on iCloud Drive."""
+    return Path.home() / 'Library' / 'Mobile Documents' / 'com~apple~CloudDocs' / 'Alfred.alfredpreferences'
+
+
+def read_alfred_prefs() -> dict[str, object] | None:
+    with contextlib.suppress(OSError, ValueError):
+        held = json.loads((alfred_support() / 'prefs.json').read_text())
+        return held if isinstance(held, dict) else None
+    return None
+
+
+def alfred_synced() -> State:
+    """Whether Alfred reads the preferences synced through iCloud Drive.
+
+    Alfred keeps the folder it reads in `prefs.json` and starts every new Mac on
+    an empty local one, so a fresh install shows none of the workflows, snippets
+    or hotkeys from the other Macs.
+    """
+    if not app_installed(ALFRED):
+        return State(Verdict.MATCHED, 'Alfred is not installed')
+    synced = icloud_alfred_preferences()
+    if not synced.is_dir():
+        return State(Verdict.MATCHED, f'iCloud Drive holds no {synced.name}, so there is no synced folder to point Alfred at')
+    prefs = read_alfred_prefs()
+    if prefs is None or not prefs.get('localhash'):
+        return State(
+            Verdict.MISSING, 'Alfred has not been opened on this Mac, so it has written no prefs.json', Repair.BY_HAND, f'open -b {ALFRED}'
+        )
+    if Path(str(prefs.get('current', ''))) == synced:
+        return State(Verdict.MATCHED)
+    return State(Verdict.STALE, f'Alfred reads {prefs.get("current")}, not {paths.under_home(synced)}')
+
+
+def alfred_running() -> bool:
+    count = jxa(f'ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationsWithBundleIdentifier("{ALFRED}").count')
+    return count.ok and count.stdout.strip() not in ('', '0')
+
+
+ALFRED_QUIT_SECONDS = 15
+
+
+def quit_alfred() -> bool:
+    """Ask Alfred to quit as Cmd-Q would, and wait until it has.
+
+    Through NSRunningApplication rather than an Apple Event, which macOS gates
+    behind an Automation prompt. Alfred writes `prefs.json` on its way out, so the
+    wait is what keeps that write from landing after this repair's.
+    """
+    jxa(
+        f'ObjC.import("AppKit"); const running = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("{ALFRED}");'
+        ' for (let i = 0; i < running.count; i++) running.objectAtIndex(i).terminate; ""'
+    )
+    deadline = time.monotonic() + ALFRED_QUIT_SECONDS
+    while alfred_running():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.25)
+    return True
+
+
+def newest_file(directory: Path) -> float:
+    return max((path.stat().st_mtime for path in directory.rglob('*') if path.is_file()), default=0.0)
+
+
+def point_alfred_at_icloud() -> Result:
+    """Quit Alfred, write the folder into `prefs.json`, and start it again.
+
+    Alfred rewrites `prefs.json` as it quits, so a write while it runs is lost.
+    Each Mac's hotkey, appearance and features sit in `preferences/local/<localhash>`
+    inside the synced folder. A Mac Alfred has never seen has none, so the most
+    recently changed Mac's are copied for it, and every Mac starts alike.
+    """
+    prefs = read_alfred_prefs()
+    if prefs is None or not prefs.get('localhash'):
+        return Result(False, 'Alfred has not written prefs.json yet', kind=Kind.PREREQUISITE_MISSING, refused=True)
+    synced = icloud_alfred_preferences()
+    running = alfred_running()
+    if running and not quit_alfred():
+        return Result(False, f'Alfred was still running {ALFRED_QUIT_SECONDS}s after being asked to quit', kind=Kind.COMMAND_FAILED)
+
+    local = synced / 'preferences' / 'local'
+    mine = local / str(prefs['localhash'])
+    others = sorted((path for path in local.glob('*') if path.is_dir() and path != mine), key=newest_file)
+    copied = ''
+    if not mine.exists() and others:
+        shutil.copytree(others[-1], mine)
+        copied = f', with the hotkey and appearance of {others[-1].name[:8]}'
+
+    (alfred_support() / 'prefs.json').write_text(json.dumps({**prefs, 'current': str(synced)}, indent=2) + '\n')
+    if running and not kept_after_launch(synced):
+        return Result(
+            False,
+            'Alfred set its folder back to the local one at launch, which it does without the Powerpack;'
+            ' activate it in Alfred Preferences → Powerpack, then apply again',
+            kind=Kind.PREREQUISITE_MISSING,
+        )
+    return Result(True, f'Alfred reads {paths.under_home(synced)}{copied}', kind=Kind.APPLIED)
+
+
+ALFRED_SETTLE_SECONDS = 10
+
+
+def kept_after_launch(synced: Path) -> bool:
+    """Start Alfred again and watch whether it keeps the folder.
+
+    Syncing is a Powerpack feature. Without the Powerpack, Alfred rewrites
+    `current` to its local folder within seconds of starting.
+    """
+    run(['open', '-b', ALFRED], output=Output.QUIET)
+    deadline = time.monotonic() + ALFRED_SETTLE_SECONDS
+    while time.monotonic() < deadline:
+        held = read_alfred_prefs() or {}
+        if Path(str(held.get('current', ''))) != synced:
+            return False
+        time.sleep(0.5)
+    return True
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# theme and font: something on screen, changing on its schedule, its history synced
+# ─────────────────────────────────────────────────────────────────────────────
+
+APPLIED_FIELD = {'theme': 'id', 'font': 'family'}
+"""The field each CLI's `current show --json` leaves null until something is applied."""
+
+
+def cli_json(cli: str, *verb: str) -> dict[str, object] | None:
+    read = run([cli, *verb, '--json'], output=Output.QUIET)
+    if not read.ok:
+        return None
+    with contextlib.suppress(ValueError):
+        held = json.loads(read.stdout)
+        return held if isinstance(held, dict) else None
+    return None
+
+
+def needs_update(cli: str, verb: str) -> State:
+    return State(
+        Verdict.UNKNOWN, f'{cli} {verb} --json printed no JSON; `{cli} update` installs the release that prints it', repair=Repair.NONE
+    )
+
+
+def on_schedule(cli: str) -> Callable[[], State]:
+    """A fresh install applies nothing, and the schedule changes it only at its next
+    turn, hours away. Until then every program it themes shows its stock look."""
+
+    def observe() -> State:
+        if not shutil.which(cli):
+            return State(Verdict.MATCHED, f'{cli} is not installed')
+        current = cli_json(cli, 'current', 'show')
+        if current is None:
+            return needs_update(cli, 'current show')
+        schedule = cli_json(cli, 'schedule', 'status')
+        if schedule is None:
+            return needs_update(cli, 'schedule status')
+        wrong = []
+        if current.get(APPLIED_FIELD[cli]) is None:
+            wrong.append(f'no {cli} is applied')
+        if schedule.get('supervisor') is not None and schedule.get('on') is not True:
+            wrong.append(f'the {cli} schedule is off')
+        if not wrong:
+            return State(Verdict.MATCHED)
+        return State(Verdict.MISSING, ', and '.join(wrong))
+
+    return observe
+
+
+def put_on_schedule(cli: str) -> Callable[[], Result]:
+    def repair() -> Result:
+        if not shutil.which(cli):
+            return Result(
+                False, f'{cli} is not installed, and the stage that installs it has not run', kind=Kind.PREREQUISITE_MISSING, refused=True
+            )
+        done = []
+        if (cli_json(cli, 'current', 'show') or {}).get(APPLIED_FIELD[cli]) is None:
+            applied = run([cli, 'random'], output=Output.QUIET)
+            if not applied.ok:
+                return Result(False, f'{cli} random exited {applied.returncode}: {applied.transcript.strip()}', kind=Kind.COMMAND_FAILED)
+            done.append(f'applied a {cli} at random')
+        schedule = cli_json(cli, 'schedule', 'status') or {}
+        if schedule.get('supervisor') is not None and schedule.get('on') is not True:
+            started = run([cli, 'schedule', 'on'], output=Output.QUIET)
+            if not started.ok:
+                return Result(
+                    False, f'{cli} schedule on exited {started.returncode}: {started.transcript.strip()}', kind=Kind.COMMAND_FAILED
+                )
+            done.append(f'turned the {cli} schedule on')
+        return Result(True, ', and '.join(done) or 'nothing to change', kind=Kind.APPLIED if done else Kind.UNCHANGED)
+
+    return repair
+
+
+def history_synced(cli: str) -> Callable[[], State]:
+    """Sync is what lets `random` and `rank` weigh what every machine has shown."""
+
+    def observe() -> State:
+        if not shutil.which(cli):
+            return State(Verdict.MATCHED, f'{cli} is not installed')
+        status = cli_json(cli, 'sync', 'status')
+        if status is None:
+            return needs_update(cli, 'sync status')
+        if status.get('enabled') is True:
+            return State(Verdict.MATCHED)
+        if status.get('development') is True:
+            return State(Verdict.MATCHED, f'{cli} runs from a development checkout, which never syncs')
+        if status.get('initialized') is True:
+            return State(Verdict.STALE, f'{cli} sync is set up and turned off, so this machine shares no history')
+        return State(Verdict.MISSING, f'{cli} sync is not set up, so this machine shares no history')
+
+    return observe
+
+
+def sync_history(cli: str) -> Callable[[], Result]:
+    """`sync init` looks up the shared gist by its description in the account `gh`
+    is logged in to. It creates one only where that account holds none."""
+
+    def repair() -> Result:
+        if not shutil.which(cli):
+            return Result(
+                False, f'{cli} is not installed, and the stage that installs it has not run', kind=Kind.PREREQUISITE_MISSING, refused=True
+            )
+        if not run(['gh', 'auth', 'status'], output=Output.QUIET).ok:
+            return Result(False, 'gh is not logged in, so no gist can be found or made', kind=Kind.PREREQUISITE_MISSING, refused=True)
+        verb = 'on' if (cli_json(cli, 'sync', 'status') or {}).get('initialized') is True else 'init'
+        synced = run([cli, 'sync', verb], output=Output.QUIET)
+        if not synced.ok:
+            return Result(False, f'{cli} sync {verb} exited {synced.returncode}: {synced.transcript.strip()}', kind=Kind.COMMAND_FAILED)
+        return Result(True, f'{cli} history syncs through its gist', kind=Kind.APPLIED)
+
+    return repair
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # The table
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -774,6 +1280,15 @@ STEPS: dict[str, tuple[Observer, Applier]] = {
     'git-template-hooks': (anywhere(git_template_hooks), unprivileged(write_git_template_hooks)),
     'psql-linked': (anywhere(psql_linked), unprivileged(link_psql)),
     'etc-hosts-sudo-grant': (anywhere(hosts_write_granted), escalating(grant_hosts_write)),
+    'startup-chime-muted': (anywhere(startup_chime_muted), escalating(mute_startup_chime)),
+    'vivaldi-default-browser': (anywhere(vivaldi_default_browser), unprivileged(make_vivaldi_default_browser)),
+    'macos-shortcuts-off-terminal-keys': (anywhere(terminal_keys_free), unprivileged(free_terminal_keys)),
+    'background-item-alerts-off': (anywhere(background_item_alerts_off), unprivileged(offer_alerts_profile)),
+    'alfred-preferences-synced': (anywhere(alfred_synced), unprivileged(point_alfred_at_icloud)),
+    'theme-on-schedule': (anywhere(on_schedule('theme')), unprivileged(put_on_schedule('theme'))),
+    'font-on-schedule': (anywhere(on_schedule('font')), unprivileged(put_on_schedule('font'))),
+    'theme-history-synced': (anywhere(history_synced('theme')), unprivileged(sync_history('theme'))),
+    'font-history-synced': (anywhere(history_synced('font')), unprivileged(sync_history('font'))),
 }
 """Every `steps` row, and the pair of functions that answers for it."""
 

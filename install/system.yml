@@ -989,6 +989,42 @@ steps:
     requires_package: psql
     needs_root: false
 
+  # Each of these is a setting an app or System Settings keeps, which a new Mac
+  # starts without and no `defaults` key reaches.
+  - name: startup-chime-muted
+    description: No chime at startup, from the NVRAM variable Sound settings writes
+    os_family: darwin
+    needs_root: true
+  # macOS confirms a browser change in a dialog, so the apply asks and a person picks.
+  - name: vivaldi-default-browser
+    description: Vivaldi opening every http and https link, where Vivaldi is installed
+    os_family: darwin
+  # The terminal-side half of windows-terminal-resize-keys: macOS takes these
+  # chords before Ghostty does, so tmux never sees its prefix, pane moves or resizes.
+  - name: macos-shortcuts-off-terminal-keys
+    description: macOS leaving ctrl+space, ctrl+arrow and ctrl+shift+arrow to tmux and nvim
+    os_family: darwin
+  # Trades a warning about new login items for silence, deliberately: every
+  # timer and service row here is a LaunchAgent, and each raised the alert at
+  # install and again whenever its program changed. Login Items still lists them.
+  - name: background-item-alerts-off
+    description: The profile that turns off macOS's Background Items Added alerts, approved once in System Settings
+    os_family: darwin
+  - name: alfred-preferences-synced
+    description: Alfred reading the preferences folder synced through iCloud Drive, where one is there
+    os_family: darwin
+
+  # A fresh install applies nothing until the schedule's next turn, hours away,
+  # so Ghostty, tmux and Neovim keep their stock look until then. A box
+  # without the CLI owes nothing. Syncing each history is an overlay row, because
+  # `sync init` makes a gist in whichever account gh holds.
+  - name: theme-on-schedule
+    description: A theme applied, and theme's schedule changing it, wherever theme is installed
+    excludes_os_family: windows
+  - name: font-on-schedule
+    description: A font applied, and font's schedule changing it, wherever font is installed
+    excludes_os_family: windows
+
   # The directory common.gitconfig names as init.templateDir. Written as real
   # files rather than deployed as links from configs/: git copies a symlinked
   # template into each clone as a symlink, and `pre-commit install` opens the

@@ -110,6 +110,30 @@ no overlay. It installs `gh` with the `interactive-shell` tool set. Then run
 `gh auth login`, clone the overlay, add it and its tool sets to the profile, and
 apply again.
 
+The apply also sets what a Mac otherwise keeps in an app's settings window:
+
+- the startup chime off
+- Vivaldi as the browser
+- the Mission Control and input source shortcuts off, because they take tmux's keys
+- Alfred reading its iCloud Drive folder
+- a theme and font applied, with their schedules on
+
+Four of these stop at a person, and the apply names each one in its output:
+
+- Choose *Use "Vivaldi"* when macOS asks. macOS confirms every change of browser
+  in a dialog, so the apply can only ask.
+- Install the *Background item alerts off* profile. The apply opens *System
+  Settings → General → Device Management* to it, because macOS installs no
+  profile from the command line. Until it is installed, macOS raises a
+  *Background Items Added* alert for each LaunchAgent that the apply writes. When
+  an update changes an agent's program, macOS raises another.
+- Activate the Alfred Powerpack in Alfred's settings, then apply again. Alfred
+  reads a synced folder only with the Powerpack, and sets itself back to a local
+  one at launch without it.
+- Add each Vivaldi Mail account in Vivaldi. Vivaldi Sync carries bookmarks,
+  passwords and settings, and no mail, calendar or feed account. Every account
+  signs in with OAuth, so none of it can be written ahead.
+
 Run every login, and any `dotfiles check` whose auth rows you mean to read, in
 the Mac's own Terminal. An SSH session cannot unlock the login keychain, so the
 CLIs that keep a token there cannot read it. `check` over SSH reports their rows
