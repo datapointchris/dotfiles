@@ -466,6 +466,12 @@ system_packages:
     command: gfind
     description: GNU find utilities (macOS only)
 
+  # util-linux carries flock(1) on Linux. This is discoteq's port of the same
+  # command line, short and long flags, file and fd forms.
+  - name: flock
+    brew: flock
+    description: Take a file lock around a command (macOS only)
+
   - name: gawk
     brew: gawk
     command: gawk
