@@ -39,6 +39,7 @@ from dotfiles import processes
 from dotfiles.privilege import Escalates
 from dotfiles.privilege import PrivilegeUnavailable
 from dotfiles.privilege import refusal
+from dotfiles.processes import Completed
 from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
@@ -254,8 +255,12 @@ class Manager:
     escalates itself for the parts that need it, and running the whole build as root is
     how an AUR package ends up with root-owned files in the build cache. mas installs
     into the user's App Store session and flatpak into a per-user installation, so
-    neither has anything to escalate for.
+    neither runs under sudo.
     """
+
+    calls_sudo_itself: bool = False
+    """Whether the manager runs as the user and calls sudo itself, so the run obtains
+    sudo before starting it. mas 7 requires root for `install` and `update`."""
 
     removes_as_root: bool = False
     """Whether `uninstall` escalates, which is not the same answer as `escalates`.
@@ -388,6 +393,7 @@ MANAGERS: dict[str, Manager] = {
         outdated=('mas', 'outdated'),
         upgrade=('mas', 'upgrade'),
         inventory=('mas', 'list'),
+        calls_sudo_itself=True,
         networked=True,
     ),
     'flatpak': Manager(
@@ -414,6 +420,7 @@ UNINSTALL: dict[str, tuple[str, ...]] = {name: m.uninstall for name, m in MANAGE
 REQUESTED: dict[str, tuple[str, ...]] = {name: m.requested_query for name, m in MANAGERS.items() if m.requested_query}
 OUTDATED: dict[str, tuple[str, ...]] = {name: m.outdated for name, m in MANAGERS.items() if m.outdated}
 ESCALATES: frozenset[str] = frozenset(name for name, m in MANAGERS.items() if m.escalates)
+NEEDS_ROOT: frozenset[str] = ESCALATES | frozenset(name for name, m in MANAGERS.items() if m.calls_sudo_itself)
 REMOVES_AS_ROOT: frozenset[str] = frozenset(name for name, m in MANAGERS.items() if m.removes_as_root)
 NETWORKED: frozenset[str] = frozenset(name for name, m in MANAGERS.items() if m.networked)
 
@@ -559,6 +566,15 @@ def cellar_formula(path: str) -> str:
     return after[0] if after else ''
 
 
+def run_for(record: Manager, command: list[str], privilege: Escalates, *, reason: str) -> Completed:
+    """One install or upgrade command: under sudo, as the user once sudo is live, or as the user."""
+    if record.escalates:
+        return privilege.run(command, reason=reason, output=Output.STREAM)
+    if record.calls_sudo_itself:
+        return privilege.run_as_user(command, reason=reason, output=Output.STREAM)
+    return processes.run(command)
+
+
 def install(manager: str, names: Sequence[str], privilege: Escalates) -> Result:
     """One transaction. The caller has already refreshed and grouped.
 
@@ -572,11 +588,7 @@ def install(manager: str, names: Sequence[str], privilege: Escalates) -> Result:
     record = MANAGERS[manager]
     command = [*record.install, *names]
     try:
-        completed = (
-            privilege.run(command, reason=f'install {len(names)} package(s) with {manager}', output=Output.STREAM)
-            if record.escalates
-            else processes.run(command)
-        )
+        completed = run_for(record, command, privilege, reason=f'install {len(names)} package(s) with {manager}')
     except PrivilegeUnavailable:
         return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
 
@@ -786,11 +798,7 @@ def upgrade(manager: str, privilege: Escalates) -> Result:
     record = MANAGERS[manager]
     command = list(record.upgrade)
     try:
-        completed = (
-            privilege.run(command, reason=f'upgrade every {manager} package', output=Output.STREAM)
-            if record.escalates
-            else processes.run(command)
-        )
+        completed = run_for(record, command, privilege, reason=f'upgrade every {manager} package')
     except PrivilegeUnavailable:
         return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
     if completed.ok:

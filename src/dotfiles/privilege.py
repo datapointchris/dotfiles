@@ -87,6 +87,8 @@ class Escalates(Protocol):
 
     def run(self, command: list[str] | tuple[str, ...], *, reason: str, output: Output = Output.QUIET) -> Completed: ...
 
+    def run_as_user(self, command: list[str] | tuple[str, ...], *, reason: str, output: Output = Output.QUIET) -> Completed: ...
+
 
 class Privilege:
     """The authorization for one run, and the only door to a privileged command."""
@@ -139,6 +141,13 @@ class Privilege:
         if not self.permitted:
             raise PrivilegeUnavailable(reason)
         return run(['sudo', *command], output=output)
+
+    def run_as_user(self, command: list[str] | tuple[str, ...], *, reason: str, output: Output = Output.QUIET) -> Completed:
+        """Run one command as this user once sudo answers without a password, for a tool that calls sudo itself."""
+        self.acquire(reason)
+        if not self.permitted:
+            raise PrivilegeUnavailable(reason)
+        return run(list(command), output=output)
 
     def _ask(self, reason: str) -> Authorization:
         """Name what the password is for. A bare prompt in the middle of a long run

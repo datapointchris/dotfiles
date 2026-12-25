@@ -703,6 +703,9 @@ class AppStoreProvider(CatalogProvider):
     def measure(self, item: DesiredItem, installed: ev.Inventory) -> ev.Evidence:
         return ev.by_app_store(item, installed)
 
+    def needs_root(self, item: DesiredItem, machine: machines.Machine) -> bool:
+        return 'mas' in syspkg.NEEDS_ROOT
+
     def install(self, session: MachineContext, change: Change, item: DesiredItem, privilege: Escalates) -> Outcome:
         return self.install_all(session, [change], privilege)[0]
 
@@ -1011,7 +1014,7 @@ class ManagerProvider(Provider):
         return ev.by_currency(item, installed)
 
     def needs_root(self, item: DesiredItem, machine: machines.Machine) -> bool:
-        return item.name in syspkg.ESCALATES
+        return item.name in syspkg.NEEDS_ROOT
 
     def install(self, session: MachineContext, change: Change, item: DesiredItem, privilege: Escalates) -> Outcome:
         ready = bootstrap_manager(item.name, session, privilege)

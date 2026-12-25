@@ -52,13 +52,14 @@ def escalated(home: Path, fake_bin: Path, tmp_path: Path) -> Path:
         ('install', 'apt', 'apt-get install -y ripgrep fd', True),
         ('install', 'brew', 'brew install --quiet ripgrep fd', False),
         ('install', 'cask', 'brew install --quiet --cask --adopt ripgrep fd', False),
-        ('install', 'mas', 'mas install ripgrep fd', False),
+        ('install', 'mas', 'mas install ripgrep fd', 'as-user'),
         ('install', 'flatpak', 'flatpak install -y flathub ripgrep fd', False),
         ('refresh', 'pacman', 'pacman -Syu --noconfirm', True),
         ('refresh', 'apt', 'apt-get update', True),
         ('upgrade', 'pacman', 'pacman -Syu --noconfirm', True),
         ('upgrade', 'apt', 'apt-get upgrade -y', True),
         ('upgrade', 'brew', 'brew upgrade', False),
+        ('upgrade', 'mas', 'mas upgrade', 'as-user'),
         ('uninstall', 'pacman', 'pacman -R --noconfirm ripgrep fd', True),
         ('uninstall', 'apt', 'dpkg --remove ripgrep fd', True),
         ('uninstall', 'brew', 'brew uninstall --force ripgrep fd', False),
@@ -72,10 +73,11 @@ def test_a_transaction_asks_nobody_escalates_only_where_it_must_and_is_streamed(
     verb: str,
     manager: str,
     command: str,
-    escalates: bool,
+    escalates: bool | str,
 ) -> None:
     """`sudo brew` is an error message and `sudo yay` is a build running as root, so which
-    manager escalates is written out here rather than read off `ESCALATES`.
+    manager escalates is written out here rather than read off `ESCALATES`. mas 7 calls sudo
+    itself, so it runs as the user once sudo answers without a password.
 
     Unattended, pacman without `--noconfirm` stops at a prompt that nobody answers.
     `apt-get remove -y` takes reverse dependencies with the name, and brew exits 0 from
@@ -89,7 +91,8 @@ def test_a_transaction_asks_nobody_escalates_only_where_it_must_and_is_streamed(
 
     assert (result.ok, result.kind) == (True, Kind.APPLIED), result.detail
     assert recorded(asked) == [arguments]
-    assert recorded(escalated) == ([['-n', 'true'], command.split()] if escalates else [])
+    sudo_asked = {True: [['-n', 'true'], command.split()], False: [], 'as-user': [['-n', 'true']]}
+    assert recorded(escalated) == sudo_asked[escalates]
     assert 'narrating' in capfd.readouterr().err
 
 
