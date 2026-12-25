@@ -196,12 +196,17 @@ def from_bundle_unless_behind(entry: catalog.CargoPackage, failure: Result, floo
 
 
 def from_binstall(entry: catalog.CargoPackage, target: Target, *, reinstall: bool) -> Result:
-    """`cargo binstall`, pointed at the declared release asset, keeping what it said.
+    """`cargo-binstall`, pointed at the declared release asset, keeping what it said.
 
-    Invoked as a cargo subcommand rather than as the `cargo-binstall` binary
-    directly, which it also supports: cargo is a hard dependency of this provider
-    either way — the Rust toolchain converges at an earlier stage — and the
-    subcommand spelling is what every crates.io instruction uses.
+    The binary itself rather than `cargo binstall`, because a box that only runs
+    Rust CLIs has no `cargo`. binstall downloads, unpacks and records a release
+    binary without one.
+
+    **No compile strategy where there is no `cargo`.** That strategy is `cargo
+    install`, so a crate with no binary for the target fails with binstall's
+    `Fallback to cargo-install is disabled` rather than a missing command. The box
+    that should compile it names `rust` under `runtimes`, whose toolchain installs
+    at an earlier stage.
 
     **`--force` where a bundle already wrote this binary, or the run asked to reinstall.**
     binstall's last strategy is `compile`, which is `cargo install` building the
@@ -225,23 +230,29 @@ def from_binstall(entry: catalog.CargoPackage, target: Target, *, reinstall: boo
     exactly what the flag asks past: without `--force`, binstall answers
     `already installed` and exits 0 having changed nothing.
 
-    **Streamed, because the compile strategy is reachable.** A crate whose asset
-    binstall cannot find or open builds from source, for as long as that crate
-    takes — `docs/learnings/cargo-binstall-falls-back-to-compiling.md` is the
-    account of why that is acceptable rather than a defect. Held quiet it cannot
-    be told from a deadlock, and streamed the `Compiling` lines say it is moving.
+    **Streamed, because the compile strategy is reachable.** Where there is a
+    `cargo`, a crate whose asset binstall cannot find or open builds from source,
+    for as long as that crate takes —
+    `docs/learnings/cargo-binstall-falls-back-to-compiling.md` is the account of
+    why that is acceptable rather than a defect. Held quiet it cannot be told from
+    a deadlock, and streamed the `Compiling` lines say it is moving.
 
     A pinned entry is handed over as `crate@version`, binstall's own spelling for
     one release. The `{ version }` in `release_override`'s URL is filled from the
     version binstall resolved, so it names the pinned release too.
     """
     forced = ['--force'] if reinstall or placed_without_a_cargo_receipt(entry) else []
+    compiles = shutil.which('cargo') is not None
+    uncompiled = [] if compiles else ['--disable-strategies', 'compile']
     crate = f'{entry.name}@{entry.version}' if entry.version else entry.name
-    completed = processes.run(['cargo', 'binstall', '-y', *forced, *release_override(entry, target), crate])
+    completed = processes.run(['cargo-binstall', '-y', *forced, *uncompiled, *release_override(entry, target), crate])
     if completed.ok:
-        return Result(True, f'{entry.executable} installed by cargo binstall from {entry.name}', kind=Kind.APPLIED)
+        return Result(True, f'{entry.executable} installed by cargo-binstall from {entry.name}', kind=Kind.APPLIED)
+    unbuilt = '' if compiles else ', and with no cargo here it compiles nothing'
     return Result(
-        False, f'cargo binstall {entry.name} exited {completed.returncode}: {completed.transcript.strip()}', kind=Kind.COMMAND_FAILED
+        False,
+        f'cargo-binstall {entry.name} exited {completed.returncode}{unbuilt}: {completed.transcript.strip()}',
+        kind=Kind.COMMAND_FAILED,
     )
 
 
@@ -396,21 +407,20 @@ def inside(unpacked: Path, executable: str) -> Path | None:
 def binstall(target: Target) -> Result:
     """cargo-binstall itself, which is the mechanism everything above installs through.
 
-    A precondition of this provider rather than part of the Rust runtime: rustup
-    brings `cargo`, and this is a subcommand only the tools declared here need.
-    Checked per package rather than once for the batch, which costs a PATH scan
+    A precondition of this provider rather than part of the Rust runtime, which
+    no Rust CLI here needs. Checked per package rather than once for the batch, which costs a PATH scan
     each — the provider protocol has no before-the-batch hook, and inventing one
     for this would be a change to the core vocabulary for a `shutil.which`.
 
     Not a `github_releases` entry, and so not verified against a checksum:
     cargo-binstall publishes minisign signatures and nothing this repo can read.
-    The source build is the fallback rather than a relaxed verification — it is
-    also the only path that works on a restricted box, where release asset
-    downloads are blocked but crates.io is reachable.
+    Where a `cargo` exists, the source build is the fallback rather than a relaxed
+    verification — it is also the only path that works on a restricted box, where
+    release asset downloads are blocked but crates.io is reachable.
 
     The copy this provider placed is looked for in `cargo_bin()` before PATH,
     because a systemd unit's PATH does not carry that directory. Finding it puts
-    the directory on PATH, which is where `cargo binstall` finds `cargo`.
+    the directory on PATH, where `from_binstall` runs it and finds rustup's `cargo`.
     """
     if (cargo_bin() / 'cargo-binstall').exists():
         toolchain.put_on_path(cargo_bin())

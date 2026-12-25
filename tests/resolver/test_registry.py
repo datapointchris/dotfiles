@@ -562,8 +562,8 @@ def test_rust_is_answered_by_the_cargo_bin_rustup_installs_into(tmp_path, monkey
     provider = registry.named('rust-toolchain')
     assert provider is not None
 
-    resolved = (item('cargo', 'ripgrep', catalog.CargoPackage.from_mapping({'name': 'ripgrep', 'command': 'rg'})),)
-    planned = provider.plan(desk('archlinux'), catalog.load(), resolved)
+    component = catalog.CustomInstaller.from_mapping({'name': 'rust-analyzer', 'description': 'a component of the stable toolchain'})
+    planned = provider.plan(desk('archlinux'), catalog.load(), (item('custom', 'rust-analyzer', component),))
 
     installed = tmp_path / 'home' / toolchain.CARGO_BIN
     assert planned[0].evidence_path == str(installed / 'rustc')
@@ -581,17 +581,18 @@ def test_a_section_carries_the_toolchain_it_needs() -> None:
     `resolve` honors it — so a selection that dropped it honored the declaration
     in the plan and ignored it in the run.
 
-    `packages apply --source cargo_packages` on a machine without rustup failed
-    with `cargo binstall bat exited 127: cargo: No such file or directory`, which
-    is a selection asking for something that cannot install.
+    `packages apply --source go_tools` on a machine without Go would hand `go
+    install` to a `go` that is not there, which is a selection asking for something
+    that cannot install.
     """
-    assert [provider.name for provider in registry.serving('cargo_packages')] == ['rust-toolchain', 'cargo']
     assert [provider.name for provider in registry.serving('go_tools')] == ['go-toolchain', 'go']
     assert [provider.name for provider in registry.serving('npm_globals')] == ['node-toolchain', 'npm']
 
 
 def test_a_section_needing_no_toolchain_carries_only_its_own_provider() -> None:
+    """A Rust CLI installs through cargo-binstall alone, so `cargo_packages` is one."""
     assert [provider.name for provider in registry.serving('github_releases')] == ['ghrelease']
+    assert [provider.name for provider in registry.serving('cargo_packages')] == ['cargo']
 
 
 def test_the_toolchain_comes_first_because_that_is_the_order_it_installs_in() -> None:

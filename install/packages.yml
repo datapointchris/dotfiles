@@ -170,9 +170,9 @@ system_packages:
     tags: [cli, shell, history]
 
   # Stays in system_packages, NOT cargo_packages: upstream (XAMPPRocky/tokei)
-  # stopped attaching release binaries after v13.0.0-alpha.0, so `cargo binstall`
-  # finds nothing and falls back to compiling from source — slow on workstations
-  # and broken on the offline/firewalled WSL box. pacman/brew ship maintained
+  # stopped attaching release binaries after v13.0.0-alpha.0, so cargo-binstall
+  # finds nothing. It compiles from source on a box with the Rust toolchain, slowly,
+  # and fails on every other box and on the offline bundle. pacman/brew ship maintained
   # binaries. See docs/learnings/cargo-binstall-falls-back-to-compiling.md
   - name: tokei
     pacman: tokei
@@ -867,6 +867,7 @@ runtimes:
     install_method: github_release
     repo: golang/go
 
+  # Only for a box that names it under `runtimes`. cargo_packages needs none of it.
   rust:
     install_method: rustup
     url: https://sh.rustup.rs
@@ -1414,16 +1415,18 @@ custom_installers:
 # ================================================================
 # CARGO PACKAGES (Rust)
 # ================================================================
-# Installed by src/dotfiles/providers/cargo.py, which builds the argv.
-# binstall is handed the asset `binary_pattern` names, the one an offline bundle
-# stages. Where the target has none, binstall takes cargo-quickinstall's build or
-# compiles from source. Where binstall cannot find the binary inside a published
-# asset, the tool is a `github_releases` row on that platform, as git-delta is on
-# Linux — see docs/learnings/cargo-binstall-falls-back-to-compiling.md
+# Installed by src/dotfiles/providers/cargo.py, which builds the argv and runs
+# cargo-binstall with no Rust toolchain on the box. binstall is handed the asset
+# `binary_pattern` names, the one an offline bundle stages. Where the target has
+# none, binstall takes cargo-quickinstall's build, and compiles from source only
+# on a box that names rust under `runtimes`. Elsewhere such a crate fails. Where
+# binstall cannot find the binary inside a published asset, the tool is a
+# `github_releases` row on that platform, as git-delta is on Linux — see
+# docs/learnings/cargo-binstall-falls-back-to-compiling.md
 #
 # `checksum:` is the declaration `github_releases` above carries, vocabulary and
 # all. Here its subject is the archive an offline bundle downloads, and nothing
-# reads it on a `cargo binstall` run.
+# reads it on a cargo-binstall run.
 
 cargo_packages:
   # Node version manager. Reads .nvmrc, and unlike nvm it is a binary rather
@@ -2445,11 +2448,13 @@ retired:
 #              brew/pacman package is only the bootstrap npm
 #   - Python: Managed by uv
 #   - Go: The go.dev tarball, unpacked over /usr/local/go (see runtimes.go.min_version)
-#   - Rust: Installed via rustup
+#   - Rust: Installed via rustup, only where a tool set or profile names rust
+#           under runtimes. Every other box has the toolchain removed.
 #
-#   None of the four is subscribed to. A machine gets Go because it declared
-#   go_tools and Rust because it declared cargo_packages, so a row here carries a
-#   version floor and nothing else. registry.ToolchainProvider does the deriving.
+#   A machine gets Go because it declared go_tools and Node because it declared
+#   npm_globals, and registry.ToolchainProvider does the deriving. Rust is the one
+#   a box names, because a Rust CLI installs through cargo-binstall with no
+#   toolchain, and only a box that writes Rust or compiles a crate needs one.
 #
 # Reading this file:
 #   dotfiles packages list --help    # the selectors, which are not listed here

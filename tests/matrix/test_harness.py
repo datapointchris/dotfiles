@@ -59,15 +59,16 @@ def test_the_machine_resolves_without_being_named(sandbox: Sandbox) -> None:
 def test_a_declared_section_reaches_the_resolved_plan(sandbox: Sandbox) -> None:
     sandbox.declare(packages=LAZYGIT, profile=DECLARES_LAZYGIT)
 
-    assert [item.name for item in Session.resolve().plan.items] == ['uv', 'lazygit']
+    assert [item.name for item in Session.resolve().plan.items] == ['left-behind', 'uv', 'lazygit']
 
 
 def test_a_manifest_that_declares_nothing_still_plans_uv(sandbox: Sandbox) -> None:
     """The sandbox's starting state, asserted rather than assumed. uv is ungated and
     planned on every machine, because everything installed later resolves through
-    it — so "declares nothing" is one item, not none, and `settle` is what keeps it
-    from being a finding in every matrix row."""
-    assert [item.name for item in Session.resolve().plan.items] == ['uv']
+    it, and `settle` is what keeps it from being a finding in every matrix row. The
+    rust row that removes a toolchain nobody asked for is planned beside it, and
+    finds nothing in a fresh home."""
+    assert [item.name for item in Session.resolve().plan.items] == ['left-behind', 'uv']
 
 
 # ─────────────────────────────────────────────────────────────────────────────

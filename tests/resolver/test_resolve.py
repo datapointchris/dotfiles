@@ -303,10 +303,11 @@ def test_a_runtime_nothing_needs_is_not_planned(tmp_path: Path) -> None:
 def test_uv_is_planned_for_every_machine(tmp_path: Path) -> None:
     """Ungated, unlike the other three: everything installed later resolves through
     it, and before the CLI existed the symlink phase itself shelled out to
-    `uv run` and died with exit 127 on linux-lxc-server."""
+    `uv run` and died with exit 127 on linux-lxc-server. The rust row beside it
+    removes a toolchain no tool set asks for."""
     plan = synthetic(tmp_path, {'runtimes': RUNTIMES}, {'machine': 'box', 'platform': 'linux'})
 
-    assert [item.address for item in plan.items] == ['uv-toolchain/uv']
+    assert [item.address for item in plan.items] == ['rust-toolchain/left-behind', 'uv-toolchain/uv']
 
 
 def test_a_runtime_carries_the_row_that_declares_its_floor(tmp_path: Path) -> None:
@@ -327,7 +328,7 @@ def test_a_runtime_runs_at_its_own_stage_however_late_it_is_planned(tmp_path: Pa
     installs before them because the plan is sorted by stage on the way out."""
     plan = synthetic(tmp_path, {'runtimes': RUNTIMES, **GO_TOOL}, WANTS_GO)
 
-    assert [item.address for item in plan.items] == ['go-toolchain/go', 'uv-toolchain/uv', 'go/task']
+    assert [item.address for item in plan.items] == ['go-toolchain/go', 'rust-toolchain/left-behind', 'uv-toolchain/uv', 'go/task']
 
 
 def test_owner_narrowing_drops_the_runtimes_whole(tmp_path: Path) -> None:

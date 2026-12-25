@@ -1,17 +1,27 @@
-# cargo binstall Falls Back to Compiling, and That Is Usually Fine
+# cargo-binstall Falls Back to Compiling Only Where a cargo Exists
 
 ## Problem
 
-`cargo binstall` tries three sources in order — `crate-meta-data`,
+`cargo-binstall` tries three sources in order — `crate-meta-data`,
 `quick-install`, `compile`. The last is a source build, and it used to be taken
 **silently**: no error, no output, just a long pause that could not be told from a
-deadlock. That was the whole fault, and `providers/cargo.py` streams the call so
-binstall's own `will be installed from source` and `Compiling` lines reach the
-screen.
+deadlock. `providers/cargo.py` streams the call, so binstall's own `will be
+installed from source` and `Compiling` lines reach the screen.
 
-A compiled crate still converges the machine. Slow is not broken. Where upstream
-publishes no binary for the target, the build is the price, and a second
-declaration for one platform costs more than the build does.
+The build needs `cargo`, which only a box that names `rust` under `runtimes` has.
+Everywhere else `cargo.from_binstall` passes `--disable-strategies compile`, and a
+crate with no binary for the target fails at once with exit 94:
+
+```text
+ERROR Fatal error:
+  × For crate cowsay: Fallback to cargo-install is disabled
+  ╰─▶ Fallback to cargo-install is disabled
+```
+
+On a box with the toolchain, a compiled crate still converges the machine. Slow
+is not broken. Where upstream publishes no binary for the target, the build is
+the price, and a second declaration for one platform costs more than the build
+does.
 
 **A compiled crate can be a different program.** StyLua's crate builds without the
 LuaJIT syntax its release binary carries, so a source-built StyLua refuses a `goto`
@@ -23,8 +33,8 @@ error parsing:
 ```
 
 **A source build also breaks the offline bundle.** The bundler caches a binary
-upstream published, so a crate with nothing to cache cannot ride along and the
-firewalled WSL box compiles it too. `tokei` is that case, which is why it sits in
+upstream published, so a crate with nothing to cache cannot ride along, and a
+firewalled box with no toolchain cannot install it at all. `tokei` is that case, which is why it sits in
 `system_packages`: it stopped attaching release binaries after `v13.0.0-alpha.0`
 and its stable tags carry zero assets.
 
@@ -38,7 +48,7 @@ and the version `.crates.toml` records agree. Ask binstall which source answers 
 passing the same flags; it resolves exactly as an install would and writes nothing:
 
 ```bash
-cargo binstall --force --dry-run -y \
+cargo-binstall --force --dry-run -y \
   --pkg-url 'https://github.com/JohnnyMorganz/StyLua/releases/download/v{ version }/stylua-linux-x86_64.zip' \
   --pkg-fmt zip stylua
 ```
@@ -78,8 +88,10 @@ flag somebody forgot, and the two hosts that timed out are ten lines above it.
 
 ## Key Learnings
 
-- A source build is visible and acceptable where upstream publishes no binary.
-  Do not move a tool to another package manager to avoid one, which splits a
+- A source build is visible, and acceptable on a box that names the toolchain.
+  On any other box the crate fails with exit 94 instead, so a crate that every box
+  wants needs a published binary for every target. Where one box compiles, do not
+  move the tool to another package manager to avoid the build, which splits a
   declaration across two sections to buy a shorter install. Point binstall at the
   release asset instead. A published binary binstall cannot find inside its
   archive is the exception: a `github_releases` row names the path, and its

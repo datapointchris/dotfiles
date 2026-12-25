@@ -186,6 +186,21 @@
       },
       "uniqueItems": true
     },
+    "runtimes": {
+      "description": "The runtimes rows that this box installs whether or not a tool it names needs one, beyond those that its tool sets name.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/PinnedRow"
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
     "shell_plugins": {
       "description": "Install every shell_plugins row.",
       "type": "boolean"

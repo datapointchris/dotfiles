@@ -78,11 +78,6 @@ class Spelling(enum.Enum):
     """Not in the profile at all: the catalog is the declaration, and the
     coordinates decide whether this machine can have any of it."""
 
-    DERIVED = enum.auto()
-    """Not subscribed to at all: something else's presence decides. A machine gets
-    the Go toolchain because it declared `go_tools`, which is why no profile
-    boolean gates it."""
-
 
 SUBSCRIPTIONS: dict[str, Spelling] = {
     'system_packages': Spelling.GATE,
@@ -100,7 +95,7 @@ SUBSCRIPTIONS: dict[str, Spelling] = {
     'flatpak_apps': Spelling.GATE,
     'macos_casks': Spelling.WHOLESALE,
     'mas_apps': Spelling.WHOLESALE,
-    'runtimes': Spelling.DERIVED,
+    'runtimes': Spelling.NAMES,
 }
 """Every catalog section, and how a profile speaks for it under the section's own key.
 
@@ -622,7 +617,7 @@ def subscribe(section: str, declared: Mapping[str, Any], name: str, issues: list
     if spelling is Spelling.WHOLESALE:
         return Subscription(section, Coverage.ALL, declared=False)
 
-    if spelling is Spelling.DERIVED or section not in declared:
+    if section not in declared:
         return Subscription(section, Coverage.NONE, declared=False)
 
     value = declared[section]

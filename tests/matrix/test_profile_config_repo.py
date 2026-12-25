@@ -187,7 +187,7 @@ def test_a_precondition_is_annotated_on_the_row_rather_than_swallowed_as_markup(
 @pytest.mark.parametrize(
     ('owner', 'expected'),
     [
-        (None, ['go', 'mine', 'task', 'uv']),
+        (None, ['go', 'left-behind', 'mine', 'task', 'uv']),
         ('datapointchris', ['mine']),
         ('go-task', ['task']),
         ('nobody', []),
@@ -198,8 +198,8 @@ def test_owner_narrows_the_plan_to_what_one_github_owner_publishes(
     owner: str | None, expected: list[str], sandbox: Sandbox, cli: Callable[..., Invocation]
 ) -> None:
     """`--owner` narrows rather than feeds. A provider whose entries all belong to
-    someone else resolves to zero items and disappears — which is why the two
-    toolchains are in the unfiltered answer and in neither filtered one.
+    someone else resolves to zero items and disappears — which is why the
+    toolchain rows are in the unfiltered answer and in neither filtered one.
     """
     sandbox.declare(packages=TWO_OWNERS, profile=DECLARES_BOTH)
     argv = ('profile', 'show', '--json') if owner is None else ('profile', 'show', '--owner', owner, '--json')

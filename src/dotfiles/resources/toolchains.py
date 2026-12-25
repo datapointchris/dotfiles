@@ -121,6 +121,9 @@ class Observed:
 
     gopath_wanted: str = ''
 
+    left_behind: dict[str, str] = dc.field(default_factory=dict)
+    """Address → the paths a toolchain the box does not ask for left in this repo's tool homes."""
+
     examined: tuple[Examined, ...] = ()
     """Every runtime that answered, keyed by the plan address `diff` uses.
 
@@ -160,6 +163,7 @@ class ToolchainsResource:
     def observe(self, session: Session, plan: Plan) -> Observed:
         reported: dict[str, str] = {}
         absent: dict[str, str] = {}
+        left_behind: dict[str, str] = {}
         examined: list[Examined] = []
         go_probe = ''
         uv_at: Path | None = None
@@ -173,6 +177,10 @@ class ToolchainsResource:
             # runtime this repo had not installed. The provider already knew; only
             # this second measurement did not ask it.
             found = registry.toolchain_evidence(item, session)
+            if item.name == toolchain.RUST_LEFT_BEHIND:
+                if found.verdict is not Verdict.MATCHED:
+                    left_behind[item.address] = found.detail
+                continue
             probe = str(found.binary) if found.binary else item.evidence_path or item.executable
             if found.verdict is not Verdict.MATCHED:
                 absent[item.name] = found.detail
@@ -215,12 +223,28 @@ class ToolchainsResource:
             module_env_wanted=toolchain.gonosumdb(session.catalog),
             gopath=gopath,
             gopath_wanted=str(tool_homes.place('GOPATH')),
+            left_behind=left_behind,
             examined=tuple(examined),
         )
 
     def diff(self, plan: Plan, observed: Observed) -> tuple[Change, ...]:
         changes = []
         for item in plan.for_resource(NAME):
+            if item.name == toolchain.RUST_LEFT_BEHIND:
+                if left := observed.left_behind.get(item.address):
+                    changes.append(
+                        Change(
+                            NAME,
+                            item.stage,
+                            item.address,
+                            Verdict.STALE,
+                            repair=Repair.AUTOMATIC,
+                            detail=f'found: {left}',
+                            advice=f'{item.reason.selector} -> apply removes them, and keeps every Rust CLI',
+                            desired=item,
+                        )
+                    )
+                continue
             if item.name in observed.absent:
                 changes.append(
                     Change(

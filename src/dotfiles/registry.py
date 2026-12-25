@@ -1037,12 +1037,11 @@ def managers_in_use(machine: machines.Machine, planned: tuple[DesiredItem, ...])
 
 @dc.dataclass(frozen=True, slots=True)
 class ToolchainProvider(Provider):
-    """A language runtime, in the plan because the tools that need it are.
+    """A language runtime, in the plan because the tools that need it are, or because the box names it.
 
-    Nothing subscribes to a toolchain. A machine gets Go because it declared
-    `go_tools` and Rust because it declared `cargo_packages`, which is why no
-    manifest boolean gates them. One would say nothing the tool lists do not, and
-    would let a machine claim a runtime without declaring a single tool for it.
+    A machine gets Go because it declared `go_tools`, so a box names a runtime
+    under `runtimes` only where no tool list says it: Rust, which only a box that
+    writes Rust or compiles a crate needs. A Rust CLI installs without it.
 
     That derivation is what the two-pass signature exists for, so this is the
     provider it was written for rather than a special case beside it: `planned`
@@ -1065,7 +1064,10 @@ class ToolchainProvider(Provider):
     measured through `rustc`."""
 
     needed_by: str = ''
-    """The catalog section whose presence requires it. Empty means ungated."""
+    """The catalog section whose presence requires it, and what a run narrowed to that section keeps.
+
+    Empty means every machine, unless the provider's own `needed_because` says otherwise.
+    """
 
     installed_at: str = ''
     """Where this runtime must live, for one that is installed to a fixed path.
@@ -1107,21 +1109,37 @@ class ToolchainProvider(Provider):
         return catalogs.Runtime.section
 
     def plan(self, machine: machines.Machine, declaration: catalogs.Catalog, planned: tuple[DesiredItem, ...]) -> tuple[DesiredItem, ...]:
-        if self.needed_by and not any(item.section == self.needed_by for item in planned):
-            return ()
-        return (
-            DesiredItem(
-                section=self.browses(),
-                provider=self.name,
-                resource=self.resource,
-                stage=self.stage,
-                name=self.runtime,
-                executable=self.executable,
-                evidence_path=str(Path(self.installed_at).expanduser()) if self.installed_at else '',
-                precondition=planning.Precondition.NONE,
-                entry=declared_runtime(declaration, self.runtime),
-                reason=Reason(self.browses(), f'section:{self.needed_by}' if self.needed_by else 'every machine'),
-            ),
+        because = self.needed_because(machine, planned)
+        return (self.runtime_row(machine, declaration, because),) if because else ()
+
+    def needed_because(self, machine: machines.Machine, planned: tuple[DesiredItem, ...]) -> str:
+        """What puts this runtime on the box, as `profile show` prints it, or '' where nothing does."""
+        if named := self.named_by(machine):
+            return named
+        if not self.needed_by:
+            return 'every machine'
+        return f'section:{self.needed_by}' if any(item.section == self.needed_by for item in planned) else ''
+
+    def named_by(self, machine: machines.Machine) -> str:
+        """The file naming this runtime under `runtimes`, as `profile show` prints it, or '' where none does."""
+        if self.runtime not in machine.subscription(self.browses()).names:
+            return ''
+        return selector_of(self.browses(), machine, self.runtime)
+
+    def runtime_row(self, machine: machines.Machine, declaration: catalogs.Catalog, because: str) -> DesiredItem:
+        """The runtime's row, carrying its `runtimes` entry with any constraint the box names for it."""
+        entry = declared_runtime(declaration, self.runtime)
+        return DesiredItem(
+            section=self.browses(),
+            provider=self.name,
+            resource=self.resource,
+            stage=self.stage,
+            name=self.runtime,
+            executable=self.executable,
+            evidence_path=str(Path(self.installed_at).expanduser()) if self.installed_at else '',
+            precondition=planning.Precondition.NONE,
+            entry=machine.subscription(self.browses()).resolved(entry) if entry else None,
+            reason=Reason(self.browses(), because),
         )
 
     def routed(self, session: MachineContext) -> routing.Route:
@@ -1169,10 +1187,54 @@ class UvToolchain(ToolchainProvider):
 
 @dc.dataclass(frozen=True, slots=True)
 class RustToolchain(ToolchainProvider):
-    """rustup, which brings `rustc` and `cargo` together."""
+    """rustup, which brings `rustc` and `cargo` together, on a box that names `rust` under `runtimes`.
+
+    A Rust CLI needs none of it, because `cargo.from_binstall` installs one with no
+    toolchain on the box. A planned `rust-analyzer` plans rustup too, because it is a
+    component of rustup's stable toolchain.
+
+    Every other box plans `toolchain.RUST_LEFT_BEHIND` instead. Its install removes the
+    toolchain an earlier apply put in this repo's tool homes. A row rather than a
+    finding of the resource's own, so `--skip`, `--entry`, `--owner` and a stage
+    ceiling each leave it alone as they leave any row.
+    """
+
+    COMPONENTS: ClassVar[frozenset[str]] = frozenset({'rust-analyzer'})
+    """The `custom_installers` rows that rustup adds to its stable toolchain."""
+
+    def plan(self, machine: machines.Machine, declaration: catalogs.Catalog, planned: tuple[DesiredItem, ...]) -> tuple[DesiredItem, ...]:
+        if because := self.needed_because(machine, planned):
+            return (self.runtime_row(machine, declaration, because),)
+        row = self.runtime_row(machine, declaration, 'no tool set or profile names rust under runtimes')
+        return (dc.replace(row, name=toolchain.RUST_LEFT_BEHIND, executable='', evidence_path='', entry=None),)
+
+    def needed_because(self, machine: machines.Machine, planned: tuple[DesiredItem, ...]) -> str:
+        if named := self.named_by(machine):
+            return named
+        component = next((item for item in planned if item.section == 'custom_installers' and item.name in self.COMPONENTS), None)
+        return f'{component.section}:{component.name}' if component else ''
 
     def hosts(self, item: DesiredItem, target: coordinates.Target) -> routing.ItemHosts:
+        if item.name == toolchain.RUST_LEFT_BEHIND:
+            return routing.NONE
         return routing.ItemHosts(download=routing.hosts_of([toolchain.RUSTUP_URL]) | {routing.RUST_DIST})
+
+    def located(self, item: DesiredItem, session: MachineContext) -> ev.Evidence:
+        """`STALE`, naming what is there, where the left-behind row finds a toolchain to remove.
+
+        `STALE` as a declined check schedule is, because `apply` repairs the row by removing it.
+        """
+        if item.name != toolchain.RUST_LEFT_BEHIND:
+            return ToolchainProvider.located(self, item, session)
+        left = toolchain.rust_left_behind()
+        if not left:
+            return ev.Evidence(Verdict.MATCHED, 'no rustup in this repo’s tool homes')
+        return ev.Evidence(Verdict.STALE, toolchain.rust_left_said(left))
+
+    def install(self, session: MachineContext, change: Change, item: DesiredItem, privilege: Escalates) -> Outcome:
+        if item.name == toolchain.RUST_LEFT_BEHIND:
+            return Outcome.from_result(change, toolchain.remove_rust())
+        return ToolchainProvider.install(self, session, change, item, privilege)
 
     def converge(self, session: MachineContext, privilege: Escalates) -> providers.Result:
         return toolchain.install_rust(offline=self.routed(session).bundled)
@@ -1197,13 +1259,14 @@ class GoToolchain(ToolchainProvider):
         )
 
     def converge(self, session: MachineContext, privilege: Escalates) -> providers.Result:
-        declared = declared_runtime(session.catalog, self.runtime)
+        planned = session.plan.for_provider(self.name)
+        declared = planned[0].entry if planned else None
         return toolchain.install_go(
             coordinates.target_for(session.machine.coordinates),
             privilege,
             offline=self.routed(session).bundled,
             module_env=toolchain.gonosumdb(session.catalog),
-            version=declared.version if declared else '',
+            version=declared.version if isinstance(declared, catalogs.Runtime) else '',
         )
 
     def needs_root(self, item: DesiredItem, machine: machines.Machine) -> bool:
@@ -1454,7 +1517,6 @@ PROVIDERS: tuple[Provider, ...] = (
         Stage.TOOLCHAIN,
         runtime='rust',
         executable='rustc',
-        needed_by='cargo_packages',
         installed_at=str(Path('~') / toolchain.CARGO_BIN / 'rustc'),
     ),
     NodeToolchain(
@@ -1486,7 +1548,7 @@ in the wrong place here changes nothing about when it runs.
 """
 
 UNPROVIDED: dict[str, str] = {
-    'runtimes': 'read by the toolchain providers for their floors; a machine gets a runtime from its tool lists, never by subscribing',
+    'runtimes': 'read by the toolchain providers, which install a runtime the tools need or the box names; `toolchains apply` runs them',
 }
 """Sections deliberately absent from the registry, each with the reason.
 
@@ -1549,9 +1611,9 @@ def serving(section: str) -> tuple[Provider, ...]:
     """Every provider a run narrowed to one section needs, not only the one that installs it.
 
     A selection that dropped the prerequisite honored the declaration in the plan
-    and ignored it in the run, so `packages apply --source cargo_packages` on a
-    machine without rustup failed with `cargo binstall bat exited 127: cargo: No
-    such file or directory` rather than installing what it needed.
+    and ignored it in the run, so `packages apply --source go_tools` on a machine
+    without Go would hand `go install` to a `go` that is not there rather than
+    installing what it needed.
     """
     provider = BY_SECTION.get(section)
     return () if provider is None else (*required_by(section), provider)
