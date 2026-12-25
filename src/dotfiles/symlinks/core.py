@@ -406,6 +406,20 @@ def sources(repo: Path, coordinates: axes.Coordinates, home: Path) -> Iterator[t
             yield repo / tree / directory, destination / directory if nested else destination, f'{tree}/{directory}'
 
 
+def script_apps(trees: Iterable[Path], coordinates: axes.Coordinates) -> frozenset[str]:
+    """The program names that these trees' `apps/` directories link into `~/.local/bin`."""
+    names: set[str] = set()
+    for tree in trees:
+        for source_dir, _, origin in sources(tree, coordinates, Path('/')):
+            if origin.startswith(f'{APPS_TREE}/'):
+                names.update(
+                    item.name
+                    for item in files_in(source_dir)
+                    if item.parent == source_dir and not should_exclude(item.relative_to(source_dir))
+                )
+    return frozenset(names)
+
+
 def files_in(source_dir: Path) -> list[Path]:
     if not source_dir.exists():
         return []

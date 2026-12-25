@@ -488,15 +488,24 @@ def test_an_entry_is_dropped_where_the_package_it_configures_is_not_installed(tm
     assert without.for_resource('system') == ()
 
 
-def test_a_service_applies_only_where_the_plan_installs_its_program(tmp_path: Path) -> None:
-    """A box that never installs the program owes no unit, so its apply has nothing to fail."""
-    declared = {'user_services': [{'name': 'keeper', 'argv': ['docker', 'events']}]}
+def test_a_service_applies_only_where_the_plan_installs_its_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A box that never installs the program owes no unit, so its apply has nothing to fail.
+
+    A script app has no packages row, so the apps tree that links it counts as its install.
+    """
+    declared = {'user_services': [{'name': 'keeper', 'argv': ['docker', 'events']}, {'name': 'guest', 'argv': ['boot-guest', 'run']}]}
+    (tmp_path / 'base' / 'apps' / 'common').mkdir(parents=True)
+    (tmp_path / 'base' / 'apps' / 'common' / 'boot-guest').write_text('#!/bin/sh\n')
+    monkeypatch.setenv('DOTFILES_DIR', str(tmp_path / 'base'))
 
     with_it = system_plan(tmp_path / 'a', declared, {'machine': 'box', 'platform': 'archlinux', 'system_packages': True})
     without = system_plan(tmp_path / 'b', declared, {'machine': 'box', 'platform': 'archlinux', 'system_packages': False})
 
-    assert [item.address for item in with_it.for_resource('system') if item.provider == 'user-service'] == ['user-service/keeper']
-    assert without.for_resource('system') == ()
+    assert [item.address for item in with_it.for_resource('system') if item.provider == 'user-service'] == [
+        'user-service/guest',
+        'user-service/keeper',
+    ]
+    assert [item.address for item in without.for_resource('system')] == ['user-service/guest']
 
 
 def test_an_opt_in_row_applies_only_where_the_profile_names_it(tmp_path: Path) -> None:

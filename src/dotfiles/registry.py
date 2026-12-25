@@ -68,6 +68,7 @@ from dotfiles.resources import Change
 from dotfiles.resources import Outcome
 from dotfiles.resources import OutcomeStatus
 from dotfiles.resources import Verdict
+from dotfiles.symlinks import core as symlink_trees
 
 if TYPE_CHECKING:
     from dotfiles.context import MachineContext
@@ -1369,8 +1370,10 @@ class UserServiceProvider(SystemConfigProvider):
     """The `user_services` rows, each a systemd user service or a LaunchAgent."""
 
     def plan(self, machine: machines.Machine, declaration: catalogs.Catalog, planned: tuple[DesiredItem, ...]) -> tuple[DesiredItem, ...]:
-        """The rows whose program the first pass installs, and no others."""
-        programs = {item.executable or item.name for item in planned}
+        """The rows whose program the first pass installs or an apps tree links, and no others."""
+        programs = {item.executable or item.name for item in planned} | symlink_trees.script_apps(
+            (paths.repo_root(), *machine.overlays), machine.coordinates
+        )
         return tuple(
             item
             for item in SystemConfigProvider.plan(self, machine, declaration, planned)
