@@ -1018,7 +1018,7 @@ class Runtime(Entry):
         return tuple(found)
 
 
-RUNTIMES_TAKING_A_RELEASE = ('go',)
+RUNTIMES_TAKING_A_RELEASE = ('go', 'swift')
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)

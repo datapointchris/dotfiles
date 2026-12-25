@@ -237,7 +237,7 @@ def test_a_system_package_needs_root_where_the_manager_that_installs_it_runs_thr
 
 
 def test_the_go_runtime_is_the_only_one_that_needs_root() -> None:
-    """It unpacks over `/usr/local/go`; the other three install under `$HOME`.
+    """It unpacks over `/usr/local/go`; every other runtime installs under `$HOME`.
 
     Go could too, but `.zshenv` and `toolchain.TOOL_PATH_DIRS`
     all name `/usr/local/go/bin`, so moving it is a change to every one of them
@@ -246,7 +246,13 @@ def test_the_go_runtime_is_the_only_one_that_needs_root() -> None:
     runtimes = {provider.name: provider for provider in registry.for_resource('toolchains')}
     needs_root = {name: provider.needs_root(None, on('archlinux')) for name, provider in runtimes.items()}  # type: ignore[arg-type]
 
-    assert needs_root == {'go-toolchain': True, 'rust-toolchain': False, 'uv-toolchain': False, 'node-toolchain': False}
+    assert needs_root == {
+        'go-toolchain': True,
+        'rust-toolchain': False,
+        'swift-toolchain': False,
+        'uv-toolchain': False,
+        'node-toolchain': False,
+    }
 
 
 def test_every_runtime_can_actually_install_itself() -> None:

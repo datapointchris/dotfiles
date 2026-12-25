@@ -693,6 +693,75 @@ def set_go_env(settings: dict[str, str], go: str | Path | None = None) -> Result
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# swift
+# ─────────────────────────────────────────────────────────────────────────────
+
+SWIFT_DOWNLOAD_URL = 'https://download.swift.org'
+SWIFT_TOOLCHAINS = Path.home() / 'Library' / 'Developer' / 'Toolchains'
+SWIFT_LATEST = SWIFT_TOOLCHAINS / 'swift-latest.xctoolchain'
+"""The link swift.org's package points at the toolchain it installed."""
+
+SWIFT_TEAM = 'V9AUD2URP3'
+"""The Apple developer team that signs swift.org's toolchain packages."""
+
+
+def swift_package_url(version: str) -> str:
+    tag = f'swift-{version}-RELEASE'
+    return f'{SWIFT_DOWNLOAD_URL}/{tag.lower()}/xcode/{tag}/{tag}-osx.pkg'
+
+
+def install_swift(target: Target, *, offline: bool, version: str) -> Result:
+    """swift.org's toolchain package at the release `runtimes.swift` pins, installed into the home without sudo.
+
+    For a Mac whose command line tools carry a Swift older than a package it builds. The package must be
+    notarized and signed by swift.org's team, and each older toolchain goes once the new one answers.
+    """
+    if not target.is_darwin:
+        return Result(False, 'swift.org publishes this toolchain as a macOS package', kind=Kind.DECLARATION_INVALID)
+    if offline:
+        return Result(False, f'swift installs from {SWIFT_DOWNLOAD_URL}, and no bundle carries it', kind=Kind.NOT_IN_BUNDLE, refused=True)
+    if not version:
+        return Result(False, 'runtimes.swift pins no version', kind=Kind.DECLARATION_INVALID)
+
+    url = swift_package_url(version)
+    with tempfile.TemporaryDirectory(prefix='dotfiles-swift-') as scratch:
+        package = Path(scratch) / url.rsplit('/', 1)[1]
+        err_console.print(f'swift {version}: {url}', soft_wrap=True)
+        arrived = downloads.fetch(url, package)
+        if not arrived:
+            return Result(False, f'could not download {url}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
+        if refused := swift_signature_refused(package):
+            return Result(False, refused, kind=Kind.UNVERIFIED)
+        installed = processes.run(['installer', '-pkg', str(package), '-target', 'CurrentUserHomeDirectory'], output=Output.QUIET)
+        if not installed.ok:
+            return Result(False, f'installer exited {installed.returncode} on {package.name}', kind=Kind.COMMAND_FAILED)
+
+    swift = SWIFT_LATEST / 'usr' / 'bin' / 'swift'
+    reported = processes.run([str(swift), '--version'], output=Output.QUIET)
+    if not reported.ok or f'swift-{version}-RELEASE' not in reported.transcript:
+        return Result(False, f'{swift} does not report swift-{version}-RELEASE after the install', kind=Kind.VERIFY_FAILED)
+    remove_older_swift(version)
+    return Result(True, f'swift {version} installed', kind=Kind.APPLIED)
+
+
+def swift_signature_refused(package: Path) -> str:
+    """'' when Apple notarized the package and swift.org's team signed it, else why not."""
+    checked = processes.run(['pkgutil', '--check-signature', str(package)], output=Output.QUIET)
+    said = checked.transcript
+    signed = 'issued by Apple for distribution' in said and f'({SWIFT_TEAM})' in said
+    if checked.ok and signed and 'trusted by the Apple notary service' in said:
+        return ''
+    return f'{package.name} is not notarized and signed by swift.org team {SWIFT_TEAM}: {said.strip()}'
+
+
+def remove_older_swift(version: str) -> None:
+    keep = f'swift-{version}-RELEASE.xctoolchain'
+    for older in SWIFT_TOOLCHAINS.glob('swift-*-RELEASE.xctoolchain'):
+        if older.name != keep:
+            shutil.rmtree(older, ignore_errors=True)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # node
 # ─────────────────────────────────────────────────────────────────────────────
 

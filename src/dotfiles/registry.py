@@ -1250,6 +1250,32 @@ class RustToolchain(ToolchainProvider):
 
 
 @dc.dataclass(frozen=True, slots=True)
+class SwiftToolchain(ToolchainProvider):
+    """swift.org's toolchain, on a Mac that builds a Swift package newer than its command line tools can."""
+
+    BUILT_WITH: ClassVar[frozenset[str]] = frozenset({'mas'})
+    """The `custom_installers` rows built with this toolchain."""
+
+    def needed_because(self, machine: machines.Machine, planned: tuple[DesiredItem, ...]) -> str:
+        if named := self.named_by(machine):
+            return named
+        built = next((item for item in planned if item.section == 'custom_installers' and item.name in self.BUILT_WITH), None)
+        return f'{built.section}:{built.name}' if built else ''
+
+    def hosts(self, item: DesiredItem, target: coordinates.Target) -> routing.ItemHosts:
+        return routing.ItemHosts(download=routing.hosts_of([toolchain.SWIFT_DOWNLOAD_URL]))
+
+    def converge(self, session: MachineContext, privilege: Escalates) -> providers.Result:
+        planned = session.plan.for_provider(self.name)
+        declared = planned[0].entry if planned else None
+        return toolchain.install_swift(
+            coordinates.target_for(session.machine.coordinates),
+            offline=self.routed(session).bundled,
+            version=declared.version if isinstance(declared, catalogs.Runtime) else '',
+        )
+
+
+@dc.dataclass(frozen=True, slots=True)
 class GoToolchain(ToolchainProvider):
     """A tarball unpacked over `/usr/local/go`, which is why this one needs root.
 
@@ -1528,6 +1554,14 @@ PROVIDERS: tuple[Provider, ...] = (
         runtime='rust',
         executable='rustc',
         installed_at=str(Path('~') / toolchain.CARGO_BIN / 'rustc'),
+    ),
+    SwiftToolchain(
+        'swift-toolchain',
+        'toolchains',
+        Stage.TOOLCHAIN,
+        runtime='swift',
+        executable='swift',
+        installed_at=str(toolchain.SWIFT_LATEST / 'usr' / 'bin' / 'swift'),
     ),
     NodeToolchain(
         'node-toolchain',

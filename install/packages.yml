@@ -938,6 +938,14 @@ runtimes:
     install_method: rustup
     url: https://sh.rustup.rs
 
+  # swift.org's toolchain, for a Mac that builds mas: mas 7 declares Swift tools
+  # 6.2, and an Intel Mac's command line tools stop at Swift 6.1. Planned wherever
+  # the mas custom installer is.
+  swift:
+    version: "6.3.3"
+    install_method: pkg
+    url: https://download.swift.org
+
 # ================================================================
 # GITHUB RELEASES
 # ================================================================
