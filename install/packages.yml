@@ -559,12 +559,6 @@ system_packages:
     port: vfkit
     description: Run a Linux virtual machine through Apple's Virtualization framework (macOS only)
 
-
-  # No port: MacPorts carries no git-secrets.
-  - name: git-secrets
-    brew: git-secrets
-    description: Prevent committing secrets (macOS Brewfile)
-
   # Shell and utilities
   - name: bash
     apt: bash
