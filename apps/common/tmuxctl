@@ -1071,7 +1071,8 @@ def runs_a_new_command(pane_id: str) -> bool:
     if not pid.isdigit() or not current:
         return False
     # The wrapper execs the shell in its own pid, so tmux's foreground command differs from it only while the shell runs one.
-    named = subprocess.run(['ps', '-o', 'comm=', '-p', pid], capture_output=True, text=True)
+    # ucomm is the kernel's process name, which tmux reads too. macOS's comm is argv[0], /bin/sh for the bash it execs.
+    named = subprocess.run(['ps', '-o', 'ucomm=', '-p', pid], capture_output=True, text=True)
     shell = os.path.basename(named.stdout.strip()).lstrip('-')
     return bool(shell) and current != shell
 

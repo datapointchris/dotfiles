@@ -100,7 +100,8 @@ def test_yay_is_built_once_beside_the_keyring_makepkg_verifies_with(
     assert flags == ['clone', '--depth', '1', bootstrap.YAY_REPO]
     assert build == ['-si', '--noconfirm']
     keyring = home / (data_home or '.local/share') / 'gnupg'
-    assert argv.with_name('build').read_text() == f'{keyring} {checkout}'
+    # getcwd resolves macOS's /var symlink to /private/var, and the clone's argument keeps it
+    assert argv.with_name('build').read_text() == f'{keyring} {Path(checkout).resolve()}'
     assert keyring.stat().st_mode & 0o777 == 0o700
 
 
