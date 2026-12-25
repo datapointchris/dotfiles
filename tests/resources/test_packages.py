@@ -1725,12 +1725,36 @@ def test_a_uv_row_names_a_tool_by_its_receipt_and_spares_the_entrys_executable(
     every executable its uninstall deletes."""
     if listed is not None:
         rows = ', '.join(f'{{ name = "{name}", install-path = "{tmp_path / name}", from = "oldfrob" }}' for name in listed)
-        (uv_tools / 'oldfrob').mkdir()
+        (uv_tools / 'oldfrob' / 'bin').mkdir(parents=True)
         (uv_tools / 'oldfrob' / 'uv-receipt.toml').write_text(f'[tool]\nrequirements = [{{ name = "oldfrob" }}]\nentrypoints = [{rows}]\n')
+        for name in listed:
+            (uv_tools / 'oldfrob' / 'bin' / name).touch()
+            (tmp_path / name).symlink_to(uv_tools / 'oldfrob' / 'bin' / name)
 
     removal = superseded.under_former_name('uv', 'oldfrob', keep='frob')
 
     assert (superseded.argv(removal) if removal else None) == command
+
+
+def test_a_uv_tool_whose_path_the_entry_took_loses_its_environment_and_the_entry_keeps_its_file(
+    uv_tools: Path, tmp_path: Path, unprivileged: Privilege
+) -> None:
+    """uv's uninstall deletes whatever stands at each path its receipt lists, so it
+    would take the release that replaced the tool under the same name."""
+    entry = tmp_path / 'frob'
+    entry.write_text('the release')
+    (uv_tools / 'frob').mkdir()
+    (uv_tools / 'frob' / 'uv-receipt.toml').write_text(
+        f'[tool]\nrequirements = [{{ name = "frob" }}]\nentrypoints = [{{ name = "frob", install-path = "{entry}", from = "frob" }}]\n'
+    )
+
+    removal = superseded.under_former_name('uv', 'frob', keep='frob')
+    assert removal is not None
+    result = superseded.remove(removal, unprivileged)
+
+    assert result.ok
+    assert not (uv_tools / 'frob').exists()
+    assert entry.read_text() == 'the release'
 
 
 def test_apply_removes_a_retired_uv_tool_and_leaves_a_declared_one(

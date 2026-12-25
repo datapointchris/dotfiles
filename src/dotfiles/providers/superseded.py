@@ -10,6 +10,7 @@ left alone.
 from __future__ import annotations
 
 import shlex
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -38,6 +39,11 @@ PLACED: dict[str, Callable[[], Path]] = {'go': gotool.gobin, 'release': bin_dir}
 """Where each installer that keeps no receipt writes a binary. Its copy is a file
 there, and removing it is deleting that file."""
 
+UV_ENVIRONMENT = 'uv-environment'
+"""The mechanism of a uv tool whose executable's path the entry's own install has
+taken. Deleting its environment removes the tool, because uv's uninstall deletes
+whatever stands at each path its receipt lists, the entry's file included."""
+
 
 def placed(installer: str, binary: str) -> Removal | None:
     """The copy a `go:` or `release:` row names, where one is on disk.
@@ -57,21 +63,31 @@ def under_former_name(installer: str, name: str, keep: str = '') -> Removal | No
     A `go:` or `release:` row names a file, so a row naming `keep` names the file
     the entry just installed. A `uv:` row names a tool by its package, as uv's
     receipt does, and uv's uninstall deletes every executable that receipt lists.
-    So a receipt listing `keep` names nothing either. Asking the receipt also
-    leaves alone any other program of the same name, such as one a system package
+    So a receipt listing `keep` names the tool's environment instead, once no path
+    it lists is still uv's link into it. While one is, the entry's install has not
+    taken that path, and the row names nothing. Asking the receipt also leaves
+    alone any other program of the same name, such as one a system package
     installs. A `retired` row has no entry, so it keeps nothing.
     """
     if installer in PLACED:
         return None if name == keep else placed(installer, name)
-    if installer == 'uv' and (links := uv_tool_entrypoints(name)) and all(link.name != keep for link in links):
+    if installer != 'uv' or not (links := uv_tool_entrypoints(name)):
+        return None
+    if all(link.name != keep for link in links):
         return Removal('uv', f'uv tool uninstall {name}', name, path=str(links[0]))
-    return None
+    environment = paths.uv_tool_dir() / name
+    if any(link.is_symlink() and link.resolve().is_relative_to(environment.resolve()) for link in links):
+        return None
+    return Removal(UV_ENVIRONMENT, f'rm -r {paths.under_home(environment, Path.home())}', name, path=str(environment))
 
 
 def removable(removal: Removal) -> bool:
     """Whether a copy came from an installer this module can remove it with."""
     return bool(removal.package) and (
-        removal.mechanism in UNINSTALL or removal.mechanism in syspkg.UNINSTALL or removal.mechanism in PLACED
+        removal.mechanism in UNINSTALL
+        or removal.mechanism in syspkg.UNINSTALL
+        or removal.mechanism in PLACED
+        or removal.mechanism == UV_ENVIRONMENT
     )
 
 
@@ -79,6 +95,8 @@ def argv(removal: Removal) -> list[str]:
     """The command `uninstall` runs for a copy."""
     if removal.mechanism in PLACED:
         return ['rm', removal.path]
+    if removal.mechanism == UV_ENVIRONMENT:
+        return ['rm', '-r', removal.path]
     table = syspkg.UNINSTALL if removal.mechanism in syspkg.UNINSTALL else UNINSTALL
     return [*table[removal.mechanism], removal.package]
 
@@ -126,6 +144,12 @@ def uninstall(removal: Removal, privilege: Escalates) -> Result:
         except OSError as error:
             return Result(False, f'{command_line(removal)} failed: {error}', kind=Kind.COMMAND_FAILED)
         return Result(True, f'{removal.mechanism}: removed {removal.path}', kind=Kind.APPLIED)
+    if removal.mechanism == UV_ENVIRONMENT:
+        try:
+            shutil.rmtree(removal.path)
+        except OSError as error:
+            return Result(False, f'{command_line(removal)} failed: {error}', kind=Kind.COMMAND_FAILED)
+        return Result(True, f'uv: removed {removal.package} and left its executable path to the entry', kind=Kind.APPLIED)
     if removal.mechanism in syspkg.UNINSTALL:
         return syspkg.uninstall(removal.mechanism, [removal.package], privilege)
     completed = processes.run(argv(removal), env=environment(removal), output=Output.QUIET)
