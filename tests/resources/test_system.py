@@ -681,10 +681,12 @@ def test_an_app_store_app_is_unknown_when_mas_cannot_be_asked(tmp_path: Path) ->
 
 def test_mas_list_is_read_as_ids_not_whole_lines(tmp_path: Path, fake_bin: Path) -> None:
     """`mas list` prints `<id>  <Name>  (<version>)`, unlike every other query here,
-    which prints a bare name per line. Taking the line whole matches nothing."""
-    executable(fake_bin, 'mas', '#!/bin/sh\nprintf "446243721  Disk Space Analyzer  (6.0.2)\\n"\n')
+    which prints a bare name per line. Taking the line whole matches nothing. mas 7
+    prints a JSON object per app instead, whenever its output is no terminal."""
+    json_line = '{"adamID":982710545,"name":"Forecast Bar","version":"11.9.2"}'
+    executable(fake_bin, 'mas', f"#!/bin/sh\nprintf '446243721  Disk Space Analyzer  (6.0.2)\\n%s\\n' '{json_line}'\n")
 
-    assert ev.query('mas') == frozenset({'446243721'})
+    assert ev.query('mas') == frozenset({'446243721', '982710545'})
 
 
 def test_a_flatpak_app_is_installed_by_its_reverse_dns_id(tmp_path: Path, fake_bin: Path, manager, bootstraps) -> None:

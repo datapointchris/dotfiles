@@ -29,6 +29,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses as dc
 import functools
+import json
 import shutil
 import tempfile
 from collections.abc import Sequence
@@ -775,11 +776,21 @@ def names(transcript: str) -> frozenset[str]:
     """
     found = set()
     for line in transcript.splitlines():
-        field = line.split()[0] if line.split() else ''
+        field = listed_package(line)
         if not field or field.endswith(('.', ':')):
             continue
         found.add(field)
     return frozenset(found)
+
+
+def listed_package(line: str) -> str:
+    """A line's field one, or its `adamID` where mas 7 prints a JSON object because its output is no terminal."""
+    if line.lstrip().startswith('{'):
+        with contextlib.suppress(json.JSONDecodeError, AttributeError):
+            return str(json.loads(line).get('adamID', ''))
+        return ''
+    fields = line.split()
+    return fields[0] if fields else ''
 
 
 def simulated(transcript: str) -> frozenset[str]:

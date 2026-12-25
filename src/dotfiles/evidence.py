@@ -467,11 +467,12 @@ def query(name: str, *, refresh: bool = False) -> frozenset[str] | None:
         return None
     lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
     if name == 'mas':
-        # `mas list` prints `<id>  <Name>  (<version>)`, and the id is the only
-        # field an entry can be matched on: the App Store title and the bundle
-        # name are free to differ, and for 446243721 they do — the store calls it
-        # `Disk Space Analyzer` and it installs as `Disk Inspector.app`.
-        return frozenset(line.split()[0] for line in lines)
+        # `mas list` prints `<id>  <Name>  (<version>)`, or a JSON object per app
+        # from mas 7 on, and the id is the only field an entry can be matched on:
+        # the App Store title and the bundle name are free to differ, and for
+        # 446243721 they do — the store calls it `Disk Space Analyzer` and it
+        # installs as `Disk Inspector.app`.
+        return frozenset(filter(None, map(syspkg.listed_package, lines)))
     return frozenset(lines)
 
 
