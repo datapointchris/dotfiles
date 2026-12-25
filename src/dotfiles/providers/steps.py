@@ -1139,6 +1139,21 @@ def needs_update(cli: str, verb: str) -> State:
     )
 
 
+CURATED_INSTALL = {'font': (('install', '--check'), ('install',))}
+"""Where a CLI installs what it applies apart from itself: the read whose `--json` counts
+the missing ones, and the verb that installs them. A font applied before its files
+exist leaves each terminal on its fallback face."""
+
+
+def curated_missing(cli: str) -> int | None:
+    """How many curated items are not installed, or None where the CLI printed no count."""
+    if cli not in CURATED_INSTALL:
+        return 0
+    check, _ = CURATED_INSTALL[cli]
+    missing = (cli_json(cli, *check) or {}).get('missing')
+    return missing if isinstance(missing, int) else None
+
+
 def on_schedule(cli: str) -> Callable[[], State]:
     """A fresh install applies nothing, and the schedule changes it only at its next
     turn, hours away. Until then every program it themes shows its stock look."""
@@ -1152,7 +1167,12 @@ def on_schedule(cli: str) -> Callable[[], State]:
         schedule = cli_json(cli, 'schedule', 'status')
         if schedule is None:
             return needs_update(cli, 'schedule status')
+        missing = curated_missing(cli)
+        if missing is None:
+            return needs_update(cli, ' '.join(CURATED_INSTALL[cli][0]))
         wrong = []
+        if missing:
+            wrong.append(f'{missing} curated {cli}s are not installed')
         if current.get(APPLIED_FIELD[cli]) is None:
             wrong.append(f'no {cli} is applied')
         if schedule.get('supervisor') is not None and schedule.get('on') is not True:
@@ -1171,6 +1191,14 @@ def put_on_schedule(cli: str) -> Callable[[], Result]:
                 False, f'{cli} is not installed, and the stage that installs it has not run', kind=Kind.PREREQUISITE_MISSING, refused=True
             )
         done = []
+        missing = curated_missing(cli)
+        if missing:
+            _, install = CURATED_INSTALL[cli]
+            installed = run([cli, *install], output=Output.QUIET)
+            if not installed.ok:
+                verb = ' '.join([cli, *install])
+                return Result(False, f'{verb} exited {installed.returncode}: {installed.transcript.strip()}', kind=Kind.COMMAND_FAILED)
+            done.append(f'installed {missing} curated {cli}s')
         if (cli_json(cli, 'current', 'show') or {}).get(APPLIED_FIELD[cli]) is None:
             applied = run([cli, 'random'], output=Output.QUIET)
             if not applied.ok:

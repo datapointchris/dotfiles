@@ -1022,7 +1022,7 @@ steps:
     description: A theme applied, and theme's schedule changing it, wherever theme is installed
     excludes_os_family: windows
   - name: font-on-schedule
-    description: A font applied, and font's schedule changing it, wherever font is installed
+    description: The curated fonts installed, one applied, and font's schedule changing it, wherever font is installed
     excludes_os_family: windows
 
   # The directory common.gitconfig names as init.templateDir. Written as real

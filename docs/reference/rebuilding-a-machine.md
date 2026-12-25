@@ -116,7 +116,7 @@ The apply also sets what a Mac otherwise keeps in an app's settings window:
 - Vivaldi as the browser
 - the Mission Control and input source shortcuts off, because they take tmux's keys
 - Alfred reading its iCloud Drive folder
-- a theme and font applied, with their schedules on
+- the curated fonts installed, then a theme and font applied, with their schedules on
 
 Four of these stop at a person, and the apply names each one in its output:
 
