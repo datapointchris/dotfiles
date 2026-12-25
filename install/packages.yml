@@ -1072,9 +1072,13 @@ github_releases:
   # so the release has to displace the package rather than land next to it.
   # Displacing the package before the release installs needs `--force`. Once the
   # release is installed, `apply` removes a package left beside it.
+  #
+  # Alloy's scrape of Syncthing's metrics deploys only beside Syncthing, so a box
+  # running Alloy alone scrapes no listener that is not there.
   - name: syncthing
     repo: syncthing/syncthing
     supersedes: [syncthing]
+    config: [.config/alloy/syncthing-metrics.alloy]
     description: Continuous file synchronization between the fleet's machines
     tags: [cli, network, sync]
 
