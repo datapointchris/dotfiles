@@ -701,11 +701,9 @@ macos_defaults:
     type: bool
     value: "false"
     description: Do not auto-open safe downloads
-  - domain: com.apple.Safari
-    key: IncludeDevelopMenu
-    type: bool
-    value: "true"
-    description: Show the Develop menu
+  # No row shows the Develop menu. On Safari under macOS 27, `IncludeDevelopMenu`
+  # written while Safari was closed read back false after its next launch, so the
+  # toggle in Safari's Advanced settings is the one that holds.
   - domain: com.apple.Safari
     key: WebKitDeveloperExtrasEnabledPreferenceKey
     type: bool
