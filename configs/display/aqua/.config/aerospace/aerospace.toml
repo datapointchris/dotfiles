@@ -87,9 +87,9 @@ alt-c = 'exec-and-forget zsh -c fleet-capture-window'
 # The desk panel. A second press raises the open window, which closes on Esc or blur.
 alt-shift-n = "exec-and-forget zsh -c 'doit desk-nudge panel open'"
 
-# Screenshot to the clipboard: region, then whole screen
-alt-shift-p = 'exec-and-forget screencapture -ic'
-alt-ctrl-p = 'exec-and-forget screencapture -c'
+# Screenshot to a file and the clipboard: region, then whole screen
+alt-shift-p = 'exec-and-forget zsh -c "screenshot-to-file-and-clipboard region"'
+alt-ctrl-p = 'exec-and-forget zsh -c "screenshot-to-file-and-clipboard screen"'
 
 # Focus navigation (vim-style)
 alt-h = 'focus left'
@@ -112,6 +112,11 @@ ctrl-shift-alt-g = 'flatten-workspace-tree'
 
 # Workspace back-and-forth
 alt-tab = 'workspace-back-and-forth'
+
+# Hyprland's scratchpad. AeroSpace has no overlay workspace, so a second press returns to
+# the workspace the first one left.
+alt-backtick = 'workspace --auto-back-and-forth scratchpad'
+alt-shift-backtick = 'move-node-to-workspace scratchpad'
 
 # Toggle floating/tiling for current window
 alt-f = 'layout floating tiling'
