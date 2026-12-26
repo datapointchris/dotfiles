@@ -145,10 +145,8 @@ required_files:
   # `requires_package` cannot express it because that resolves against
   # `system_packages` only and ntfy is a `github_releases` entry.
   #
-  # Machine-local and never synced, like every other credential here —
-  # `~/.claude/.credentials.json` sits inside a *synced* folder and is excluded
-  # from it, which is a decision rather than an oversight. Sitting beside a
-  # deployed symlink is fine here for the same reason `~/.config/waybar/` mixes
+  # Machine-local and never synced, like every other credential here. Sitting
+  # beside a deployed symlink is fine here for the same reason `~/.config/waybar/` mixes
   # both: nothing carries this directory, so there is no link for the
   # replication to carry.
   #
