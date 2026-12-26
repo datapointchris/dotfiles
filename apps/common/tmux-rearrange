@@ -64,6 +64,10 @@ class Usage(Exception):
     """Bad invocation or unusable input: exits 2, not 1."""
 
 
+class Failed(Exception):
+    """A step that ran and failed: exits 1."""
+
+
 @dataclass(frozen=True)
 class Pane:
     pane_id: str
@@ -90,7 +94,7 @@ class Window:
 def tmux(*args: str) -> str:
     done = subprocess.run(['tmux', *args], capture_output=True, text=True)
     if done.returncode != 0:
-        raise Usage(f'tmux {" ".join(args)}: {done.stderr.strip()}')
+        raise Failed(f'tmux {" ".join(args)}: {done.stderr.strip()}')
     return done.stdout
 
 
@@ -150,7 +154,7 @@ class Scope:
             return ('list-panes', '-s', '-t', self.target)
         if self.kind is ScopeKind.WINDOW:
             return ('list-panes', '-t', self.target)
-        raise Usage(f'no pane listing is defined for scope kind {self.kind}')
+        raise Failed(f'no pane listing is defined for scope kind {self.kind}')
 
 
 def window_from(target: str) -> tuple[str, str]:
@@ -161,10 +165,14 @@ def window_from(target: str) -> tuple[str, str]:
     prints nothing and exits 0, and `-t work:nosuch` prints session `work`'s
     *current* window -- so a mistyped scope would name a window nobody asked
     about, which is the failure this tool's scope argument exists to prevent.
-    `list-panes` exits 1 on all three, and tmux() turns that into a Usage.
+    `list-panes` exits 1 on all three. Here that failure means the scope
+    argument named nothing, so it is a Usage rather than a Failed.
     """
     fields = '#{window_id}\t#{session_name}:#{window_name}'
-    rows = tmux('list-panes', '-t', target, '-F', fields).splitlines()
+    try:
+        rows = tmux('list-panes', '-t', target, '-F', fields).splitlines()
+    except Failed as problem:
+        raise Usage(f'tmux cannot resolve {target}: {problem}') from None
     if not rows:
         raise Usage(f'{target} holds no pane')
     window_id, label = rows[0].split('\t', 1)
@@ -246,11 +254,11 @@ def live_session_panes() -> dict[str, str]:
         raise Usage(f'claude-sessions is not installed, so live agent panes cannot be identified. {NARROW}')
     done = subprocess.run(['claude-sessions', '--json'], capture_output=True, text=True)
     if done.returncode != 0:
-        raise Usage(f'claude-sessions failed: {done.stderr.strip()[:300]}. {NARROW}')
+        raise Failed(f'claude-sessions failed: {done.stderr.strip()[:300]}. {NARROW}')
     try:
         rows = json.loads(done.stdout)
     except json.JSONDecodeError as bad:
-        raise Usage(f'claude-sessions did not return JSON: {bad}. {NARROW}') from None
+        raise Failed(f'claude-sessions did not return JSON: {bad}. {NARROW}') from None
     live = {}
     for row in rows if isinstance(rows, list) else []:
         where = str(row.get('tmux') or '')
@@ -301,7 +309,7 @@ def guarded_panes(scope: Scope) -> dict[str, str]:
         return {}
     if scope.kind in (ScopeKind.SESSION, ScopeKind.SERVER):
         return {**board_panes(), **live_session_panes()}
-    raise Usage(f'no guard is defined for scope kind {scope.kind}')
+    raise Failed(f'no guard is defined for scope kind {scope.kind}')
 
 
 def scan(scope: Scope, guarded: dict[str, str]) -> tuple[list[Pane], list[Window], dict[str, str]]:
@@ -421,14 +429,14 @@ def model_result(payload: object) -> str:
     elif isinstance(payload, list):
         records = [r for r in payload if isinstance(r, dict)]
     else:
-        raise Usage(f'claude returned {type(payload).__name__}, not a result object')
+        raise Failed(f'claude returned {type(payload).__name__}, not a result object')
 
     for record in records:
         if record.get('type') == 'result' or 'result' in record:
             if record.get('is_error'):
-                raise Usage(f'claude reported an error: {str(record.get("result"))[:300]}')
+                raise Failed(f'claude reported an error: {str(record.get("result"))[:300]}')
             return str(record.get('result', '')).strip()
-    raise Usage('claude returned no result record')
+    raise Failed('claude returned no result record')
 
 
 SYSTEM_PROMPT = (
@@ -465,7 +473,7 @@ def ask_model(prompt: str) -> dict:
     scope, and an argument list is readable from `ps` by anything on the box.
     """
     if not shutil.which('claude'):
-        raise Usage('claude is not installed; nothing can propose a grouping')
+        raise Failed('claude is not installed; nothing can propose a grouping')
     try:
         done = subprocess.run(
             [
@@ -484,22 +492,22 @@ def ask_model(prompt: str) -> dict:
             timeout=MODEL_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
-        raise Usage(f'claude did not answer within {MODEL_TIMEOUT_SECONDS}s') from None
+        raise Failed(f'claude did not answer within {MODEL_TIMEOUT_SECONDS}s') from None
     if done.returncode != 0:
-        raise Usage(f'claude failed: {done.stderr.strip()[:400]}')
+        raise Failed(f'claude failed: {done.stderr.strip()[:400]}')
     try:
         body = model_result(json.loads(done.stdout))
     except json.JSONDecodeError as bad:
-        raise Usage(f'claude did not return JSON: {bad}') from None
+        raise Failed(f'claude did not return JSON: {bad}') from None
     # A fenced block is the common way the instruction not to fence gets ignored.
     if body.startswith('```'):
         body = body.split('\n', 1)[1].rsplit('```', 1)[0]
     try:
         grouping = json.loads(body)
     except json.JSONDecodeError as bad:
-        raise Usage(f'the grouping was not JSON: {bad}\n{body[:300]}') from None
+        raise Failed(f'the grouping was not JSON: {bad}\n{body[:300]}') from None
     if not isinstance(grouping, dict) or 'sessions' not in grouping:
-        raise Usage('the grouping has no "sessions" key')
+        raise Failed('the grouping has no "sessions" key')
     return grouping
 
 
@@ -515,7 +523,7 @@ def validate(grouping: dict, panes: list[Pane]) -> None:
     have = {p.pane_id for p in panes}
     if len(seen) != len(set(seen)):
         dupes = sorted({p for p in seen if seen.count(p) > 1})
-        raise Usage(f'grouping repeats panes: {" ".join(dupes)}')
+        raise Failed(f'grouping repeats panes: {" ".join(dupes)}')
     if set(seen) != have:
         missing = sorted(have - set(seen))
         invented = sorted(set(seen) - have)
@@ -524,7 +532,7 @@ def validate(grouping: dict, panes: list[Pane]) -> None:
             detail.append(f'dropped {" ".join(missing)}')
         if invented:
             detail.append(f'invented {" ".join(invented)}')
-        raise Usage('grouping does not cover the scope: ' + '; '.join(detail))
+        raise Failed('grouping does not cover the scope: ' + '; '.join(detail))
 
 
 def balanced_chunks(items: list[str], cap: int) -> list[list[str]]:
@@ -773,7 +781,12 @@ def cmd_apply() -> int:
     script = plan_path()
     if not script.exists():
         raise Usage(f'no plan at {script}; run tmux-rearrange plan first')
-    return subprocess.run(['bash', str(script)]).returncode
+    # bash's status is translated rather than passed through: a script ending 2
+    # would otherwise read as a usage error.
+    status = subprocess.run(['bash', str(script)]).returncode
+    if status != 0:
+        raise Failed(f'{script} exited {status}')
+    return 0
 
 
 EXAMPLES = """\
@@ -867,3 +880,6 @@ if __name__ == '__main__':
     except Usage as problem:
         err(f'tmux-rearrange: {problem}')
         sys.exit(2)
+    except Failed as problem:
+        err(f'tmux-rearrange: {problem}')
+        sys.exit(1)

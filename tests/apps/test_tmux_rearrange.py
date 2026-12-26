@@ -98,7 +98,7 @@ def test_the_reply_is_still_asked_for_as_json(recorded_call):
 
 def test_a_missing_claude_is_named(tmux_rearrange, monkeypatch):
     monkeypatch.setattr(tmux_rearrange.shutil, 'which', lambda name: None)
-    with pytest.raises(tmux_rearrange.Usage, match='claude is not installed'):
+    with pytest.raises(tmux_rearrange.Failed, match='claude is not installed'):
         tmux_rearrange.ask_model(PROMPT)
 
 
@@ -136,7 +136,7 @@ def two_windows(tmux_rearrange, monkeypatch):
                 return panes['@7'] + panes['@8']
             target = args[args.index('-t') + 1]
             if target not in TARGETS:
-                raise tmux_rearrange.Usage(f"tmux list-panes: can't find window: {target}")
+                raise tmux_rearrange.Failed(f"tmux list-panes: can't find window: {target}")
             window = TARGETS[target]
             ids = [row.split('\t')[0] for row in panes[window].splitlines()]
             if args[-1].endswith('#{session_name}:#{window_name}'):
