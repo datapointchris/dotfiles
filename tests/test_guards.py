@@ -9,7 +9,9 @@ store and `runs.latest()` answers with it.
 
 `no_writing_into_this_machines_own_directories` and
 `no_stopping_this_machines_daemons` in `tests/conftest.py` refuse that write and
-the `systemctl --user disable --now` beside it. These say so, because an autouse
+the `systemctl --user disable --now` beside it.
+`no_removing_this_machines_tool_homes` refuses a removal under the desk's tool
+homes, such as `remove_rust` deleting its rustup. These say so, because an autouse
 guard nothing tries to defeat reads exactly like one that has stopped firing.
 
 **A guard is proved by removing it and requiring red, and that red run performs
@@ -26,6 +28,7 @@ fails without planting anything.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from itertools import chain
 from itertools import product
@@ -33,6 +36,7 @@ from pathlib import Path
 
 import guards
 import pytest
+from guards import RemovedFromThisMachine
 from guards import WouldInstall
 from guards import WroteOntoThisMachine
 from spies import install_spy
@@ -182,6 +186,15 @@ def test_disabling_a_unit_on_this_machine_is_refused() -> None:
     """
     with pytest.raises(WouldInstall):
         systemd.disable('dotfiles-no-such-unit-guard-probe.service')
+
+
+def test_removing_under_each_tool_home_on_this_machine_is_refused() -> None:
+    """Under each root only, never the root itself, so a narrowed guard meets `FileNotFoundError` rather than deleting a toolchain."""
+    for root in guards.TOOL_HOMES:
+        with pytest.raises(RemovedFromThisMachine):
+            shutil.rmtree(root / PROBE)
+        with pytest.raises(RemovedFromThisMachine):
+            (root / PROBE).unlink()
 
 
 def scratch_uv(tmp_path: Path) -> dict[str, str]:

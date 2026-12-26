@@ -41,6 +41,7 @@ import httpx2  # noqa: E402
 import pytest  # noqa: E402
 from e2e import levels  # noqa: E402
 from fake_upstreams import FakeUpstreams
+from guards import RemovedFromThisMachine  # noqa: E402
 from guards import WouldInstall  # noqa: E402
 from guards import WroteOntoThisMachine  # noqa: E402
 from spies import executable
@@ -519,6 +520,32 @@ def no_writing_into_this_machines_own_directories(request, monkeypatch):
 
     for verb in ('write_text', 'write_bytes', 'touch', 'mkdir', 'symlink_to', 'unlink'):
         monkeypatch.setattr(Path, verb, refuse_if_real(getattr(Path, verb), verb))
+
+
+@pytest.fixture(autouse=True)
+def no_removing_this_machines_tool_homes(request, monkeypatch):
+    """Refuse `shutil.rmtree` and `Path.unlink` under the real tool homes, the two calls `tool_homes.remove` makes.
+
+    Equality is refused as well as descent, because `remove_rust` removes `RUSTUP_HOME` itself.
+    """
+    if request.node.get_closest_marker('e2e') or request.node.get_closest_marker('docker'):
+        return
+
+    def refuse_if_real(original, verb):
+        def guarded(path, *args, **kwargs):
+            target = Path(path)
+            for root in guards.TOOL_HOMES:
+                if target == root or root in target.parents:
+                    raise RemovedFromThisMachine(
+                        f"{verb} on {target} would remove from this machine's {root} — "
+                        "point HOME at the test's own directory, or mark the test e2e"
+                    )
+            return original(path, *args, **kwargs)
+
+        return guarded
+
+    monkeypatch.setattr(shutil, 'rmtree', refuse_if_real(shutil.rmtree, 'rmtree'))
+    monkeypatch.setattr(Path, 'unlink', refuse_if_real(Path.unlink, 'unlink'))
 
 
 def pytest_configure(config):

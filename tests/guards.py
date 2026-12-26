@@ -14,6 +14,8 @@ from pathlib import Path
 
 from dotfiles import paths
 from dotfiles import settings
+from dotfiles import tool_homes
+from dotfiles.providers import toolchain
 
 STATE_HOME = paths.state_home()
 CONFIG_DIR = settings.config_file().parent
@@ -29,6 +31,13 @@ already moved to and could never fire.
 `~/.config/dotfiles/config.toml` is a symlink into this checkout on a deployed
 machine, so a write there does not stay in `$HOME`: it follows the link and
 truncates the tracked file, or unlinks it and leaves the deployed path a stray.
+"""
+
+TOOL_HOMES: tuple[Path, ...] = (*(Path(place) for place in tool_homes.environment().values()), Path.home() / toolchain.GO_ROOT_HOME)
+"""Each tool home on the box running the suite, read at import for the reason `OWNED` gives.
+
+A test that left `HOME` on the desk planned the rust left-behind row, and its
+repair ran `remove_rust` there, deleting the desk's rustup and `RUSTUP_HOME`.
 """
 
 
@@ -57,3 +66,7 @@ class WroteOntoThisMachine(BaseException):
     and `:452`, and a run reporting a refused resource is how a test writing onto
     the machine would come back looking like a checker that crashed.
     """
+
+
+class RemovedFromThisMachine(BaseException):
+    """Raised where a test removed a path under one of `TOOL_HOMES`, a `BaseException` for the reason `WouldInstall` gives."""
