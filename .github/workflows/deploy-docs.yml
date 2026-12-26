@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # gh-deploy pushes to the gh-pages branch
+  contents: read
 
 # Serialize gh-pages force-pushes: a second docs push waits for the first to
 # finish instead of racing it and losing the ref-lock compare-and-swap.
@@ -19,26 +19,8 @@ concurrency:
 
 jobs:
   docs:
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          version: "0.12.24"
-          enable-cache: true
-
-      - run: uv sync
-
-      # Build once (strict): the artifact the docs aggregator pulls and the
-      # validation both come from this run.
-      - run: uv run mkdocs build --strict
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: site
-          path: site/
-          retention-days: 7
-
-      # Public GitHub Pages copy.
-      - run: uv run mkdocs gh-deploy --force
+    uses: datapointchris/reusable-workflows/.github/workflows/docs-deploy.yml@v1
+    permissions:
+      contents: write # gh-deploy pushes to the gh-pages branch
+    with:
+      deploy-target: gh-pages

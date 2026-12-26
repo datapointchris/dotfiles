@@ -1,10 +1,12 @@
 # GitHub Pages Deployment
 
 `.github/workflows/deploy-docs.yml` runs on pushes to `main` touching `docs/**`
-or `mkdocs.yml`. It builds with `mkdocs build --strict`, so a broken internal
-link or a nav entry pointing at a deleted file fails the deploy rather than
-publishing a hole, then force-pushes the built site to `gh-pages` with
-`mkdocs gh-deploy --force`. `workflow_dispatch` republishes without a docs
+or `mkdocs.yml`. It calls reusable-workflows' `docs-deploy.yml` with
+`deploy-target: gh-pages`. That builds with `uv run --frozen mkdocs build
+--strict`, so a broken internal link or a nav entry pointing at a deleted file
+fails the deploy rather than publishing a hole. It then force-pushes the built
+site to `gh-pages` with `mkdocs gh-deploy --force`, unless `gh-pages` already
+holds a newer commit's site. `workflow_dispatch` republishes without a docs
 change. Nothing publishes from a desk, because a local `gh-deploy` is a second
 publisher outside the workflow's `concurrency` group.
 
