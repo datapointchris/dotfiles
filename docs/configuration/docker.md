@@ -23,6 +23,11 @@ it into whatever else the config holds. `plan.Stage` orders the work, and it put
 `SYSTEM_CONFIG` after `SYSTEM_APPS`, so the row converges after the OrbStack cask installs. A
 plugin directory that does not exist yet is nothing to point at.
 
+Some programs find the daemon through `DOCKER_HOST` alone. One is a Go test that starts a container
+through testcontainers. Where the local runtime does not listen on Docker's default socket, as
+OrbStack on macOS does not, point `DOCKER_HOST` at the runtime's own socket. A CI runner's default
+socket works unchanged. This is a setting of the machine, so no repo changes for it.
+
 ## Arch talks to the daemon directly
 
 Linux runs containers natively, so there is no VM and nothing to choose. Socket access without
