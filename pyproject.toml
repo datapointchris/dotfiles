@@ -160,7 +160,6 @@ forbidden_modules = [
 
 [tool.mypy]
 pretty = true
-ignore_missing_imports = true
 check_untyped_defs = true
 warn_return_any = false
 # Names each module by its path under a `mypy_path` entry, so tests/cli/conftest.py
@@ -177,10 +176,9 @@ explicit_package_bases = true
 # each shared a name with a file under `tests`.
 mypy_path = ["src", "tests"]
 
-# `standard` replaces the per-rule opt-outs repos used to accumulate; basedpyright
-# defaults to `recommended`, which turns every one of them back on. Named
-# `pyright` so both basedpyright and Pylance read it.
-
+# `standard` is set here so a repo needs no per-rule opt-outs of its own.
+# basedpyright defaults to `recommended`, which turns every one of them back on.
+# Named `pyright` so both basedpyright and Pylance read it.
 [tool.pyright]
 typeCheckingMode = "standard"
 analyzeUnannotatedFunctions = true  # or pylance stops analyzing in vscode
@@ -334,7 +332,6 @@ managed = [
     ["ruff", "lint", "flake8-import-conventions", "extend-aliases", "pyspark.sql.types"],
     ["ruff", "lint", "per-file-ignores", "__init__.py"],
     ["mypy", "pretty"],
-    ["mypy", "ignore_missing_imports"],
     ["mypy", "check_untyped_defs"],
     ["mypy", "warn_return_any"],
     ["pyright", "typeCheckingMode"],
