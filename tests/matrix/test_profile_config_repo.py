@@ -342,7 +342,6 @@ class Declared:
 GITCONFIG = 'configs/virtualization/wsl/.config/git/wsl.gitconfig'
 COMMON = 'configs/common/.config/git/common.gitconfig'
 INCLUDES_WSL = '[include]\n\tpath = ~/.config/git/wsl.gitconfig\n'
-REGISTRY = 'configs/common/.config/dotfiles/config.yml'
 
 SOUND = [
     pytest.param(Declared(), id='a-machine-that-declares-nothing'),
@@ -357,15 +356,6 @@ SOUND = [
     pytest.param(
         Declared(files={COMMON: '[include]\n\tpath = ~/.config/git/overlay.gitconfig\n\tpath = ~/.config/git/local.gitconfig\n'}),
         id='an-include-by-a-fixed-name-base-never-ships',
-    ),
-    pytest.param(
-        Declared(
-            files={
-                REGISTRY: 'repos_registry: ~/dev/repos.json\n',
-                'configs/common/.config/other/config.toml': 'repos_registry = "~/dev/repos.json"\n',
-            }
-        ),
-        id='two-copies-of-one-registry-path-that-agree',
     ),
 ]
 
@@ -439,17 +429,6 @@ BROKEN = [
         'gitconfig',
         "the virtualization value here is 'wsl', so it must be wsl.gitconfig",
         id='a-variant-named-for-its-axis-instead-of-its-value',
-    ),
-    pytest.param(
-        Declared(
-            files={
-                REGISTRY: 'repos_registry: ~/dev/repos.json\n',
-                'configs/common/.config/other/config.toml': 'repos_registry = "~/other/repos.json"\n',
-            }
-        ),
-        'registry',
-        'names more than one registry',
-        id='two-copies-of-one-registry-path-that-disagree',
     ),
 ]
 

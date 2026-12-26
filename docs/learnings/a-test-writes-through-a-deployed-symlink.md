@@ -56,11 +56,13 @@ rather than its target. One suite run did both, and it also filled
 `$XDG_STATE_HOME/dotfiles/` with fixture run records — enough that
 `dotfiles report latest` read a fixture belonging to another machine.
 
-**No test runner is required for this.** `atuin init zsh` reached through a symlink
-whose source has been deleted creates a 16k default config **at the repo path**, and
-`configs/common/.config/zsh/.zshrc` runs it at shell startup. So deleting a declared
-config source while its link is still deployed hands the consuming tool a writable
-path into the checkout.
+**No test runner was required for this.** Deployed links then pointed straight into
+the checkout. `atuin init zsh` reached through a link whose source had been deleted
+created a 16k default config **at the repo path**, and
+`configs/common/.config/zsh/.zshrc` runs it at shell startup. A deployed link resolves
+into the current generation's snapshot instead. A deleted source keeps its copy there until the next
+apply, and that apply removes the link, so the tool writes its default as a real file
+in `~`.
 
 ## Solution
 
@@ -80,17 +82,17 @@ it will not overwrite a file it did not create.
 Run a mutation with `HOME` and every XDG variable pointed at a scratch directory, and
 say in the receipt that it was sandboxed.
 
-When deleting a declared config source, replace its deployed link with a real file
-*before* the source goes, not after. Copy through the link, remove the link, move the
-copy into place. Doing it in the other order leaves a window in which the consuming
-tool recreates the source it was meant to lose.
+When deleting a declared config source whose content should stay on the box, copy it
+through the link before the apply that drops it. That apply removes the link, and the
+consuming tool then writes its own default in its place.
 
 ## Key Learnings
 
-- **A deployed symlink makes any write to the target a write into the repo.** The
-  checkout is machine state in both directions, and the second direction is the one
-  nothing warns about. It is ordinary `open(path, 'w')` behavior rather than anything
-  unusual about the writer, so a test, a tool and an editor all do it.
+- **A deployed symlink makes any write to the target a write into the current
+  generation's snapshot.** It is ordinary `open(path, 'w')` behavior rather than
+  anything unusual about the writer, so a test, a tool and an editor all do it. The
+  checkout stays untouched. `dotfiles symlinks plan` names the edited file as `drift`,
+  and an apply refuses to replace that generation unless run with `--discard-drift`.
 - **A live link and a dangling one damage different ends.** Through a live link the
   write truncates the tracked source in place. Through a dangling one it creates the
   source. Which one you are looking at decides which repair you need.

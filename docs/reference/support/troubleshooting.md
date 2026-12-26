@@ -33,13 +33,17 @@ call wins. See
 
 ## Config changes not taking effect
 
-A config that is not a symlink into the repo is a copy, and editing the repo
-does nothing:
+A deployed config is a symlink into the current generation, a snapshot of the
+repo taken at the last apply. A config that is not such a link is a copy, and no
+apply changes it:
 
 ```sh
-eza -l ~/.config/zsh/.zshrc   # should point into ~/dotfiles
+eza -l ~/.config/zsh/.zshrc   # should point into ~/.local/share/dotfiles/generations/current/home
 dotfiles symlinks apply       # reconcile every declared link
 ```
+
+An edit in the repo reaches that snapshot only once the engine is rebuilt with
+it. `dotfiles update` rebuilds the engine and applies the symlinks.
 
 ## ZDOTDIR lives in a different file per distribution
 
@@ -56,8 +60,11 @@ There is deliberately no `~/.zshenv` or `~/.zprofile`; see
 
 ## A Neovim "module not found" is a stale symlink, not a plugin problem
 
-That is true whenever the error arrives immediately after a repo change. Run
-`dotfiles symlinks apply` before touching anything in `lazy.nvim`.
+That is true whenever the error arrives immediately after a repo change. Land
+the change, then run `dotfiles update` before touching anything in `lazy.nvim`.
+The installed engine deploys the base it was built with, so `dotfiles symlinks
+apply` alone does not carry a repo edit. `update` rebuilds the engine and
+applies the symlinks.
 
 ## Ghostty needs a full restart for some theme changes
 

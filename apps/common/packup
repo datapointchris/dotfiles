@@ -98,6 +98,11 @@ usage() {
   help_row "tar -xf backup.tar.zst -C ~/restore" "" "# Extract to specific directory"
   help_row "tar -tf backup.tar.zst | head" "" "# List contents without extracting"
 
+  help_section "Exit codes"
+  help_row "0" "" "Backup written, or help shown"
+  help_row "1" "" "The backup failed"
+  help_row "2" "" "Usage error: a missing or unknown argument"
+
   help_end
 }
 
@@ -147,6 +152,10 @@ trap cleanup EXIT INT TERM
 # Argument Parsing
 # ============================================================================
 
+# A mistake in what was typed exits 2 and a backup that failed exits 1, so a
+# caller can tell a retry with other arguments from a retry of the same run.
+readonly EXIT_USAGE=2
+
 parse_arguments() {
   while [[ $# -gt 0 ]]; do
     case $1 in
@@ -157,7 +166,7 @@ parse_arguments() {
       -n | --name)
         if [[ -z "${2:-}" ]]; then
           echo "Error: --name requires a name" >&2
-          exit 1
+          exit "$EXIT_USAGE"
         fi
         BACKUP_NAME="$2"
         shift 2
@@ -165,7 +174,7 @@ parse_arguments() {
       -d | --dest)
         if [[ -z "${2:-}" ]]; then
           echo "Error: --dest requires a directory path" >&2
-          exit 1
+          exit "$EXIT_USAGE"
         fi
         DEST_DIR="$2"
         shift 2
@@ -173,7 +182,7 @@ parse_arguments() {
       -e | --exclude)
         if [[ -z "${2:-}" ]]; then
           echo "Error: --exclude requires a pattern" >&2
-          exit 1
+          exit "$EXIT_USAGE"
         fi
         EXTRA_EXCLUDES+=("$2")
         shift 2
@@ -181,7 +190,7 @@ parse_arguments() {
       -*)
         echo "Error: Unknown option: $1" >&2
         usage
-        exit 1
+        exit "$EXIT_USAGE"
         ;;
       *)
         PATHS_TO_BACKUP+=("$1")
@@ -199,11 +208,11 @@ parse_arguments() {
   # Validate required arguments
   if [[ -z "$BACKUP_NAME" ]]; then
     echo "Error: --name is required" >&2
-    exit 1
+    exit "$EXIT_USAGE"
   fi
   if [[ -z "$DEST_DIR" ]]; then
     echo "Error: --dest is required" >&2
-    exit 1
+    exit "$EXIT_USAGE"
   fi
 }
 

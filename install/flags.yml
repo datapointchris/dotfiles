@@ -83,6 +83,8 @@ required:
     consumers:
       - apps/common/repos-registry
       - configs/common/.config/prs/config.yml.tmpl
+      - configs/common/.config/projects/config.toml.tmpl
+      - configs/common/.config/syncer/config.toml.tmpl
 
 # Machine-local files the repo declares but deliberately never contains.
 # Same principle as `required:` above — the repo knows a machine needs it and

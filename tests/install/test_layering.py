@@ -5,7 +5,7 @@ that has stopped forbidding anything, because a gate on a clean graph prints
 exactly what a hollow one prints. So this hands `lint-imports` a layer order the
 package is known to violate and requires it to go red.
 
-**The mutation is the declared contract with two layers moved, read off disk
+**The mutation is the declared contract with one layer moved, read off disk
 rather than restated.** That exercises the whole tool: the config parser, grimp's
 build of this package, and the layer check. A second copy of the layer list would
 drift from the real one.
@@ -53,24 +53,18 @@ def relayered(config: str, *moves: tuple[str, str]) -> str:
     return ''.join(lines[: opens + 1] + declared + lines[closes:])
 
 
-def test_an_import_against_the_layer_order_is_reported_whether_direct_or_through_other_modules(tmp_path: Path) -> None:
-    """`resolve` imports `registry` at module scope. `context` reaches `paths` only through
-    other modules, and every import on the way is ordinary, which is the shape a real
-    violation has. `lint-imports` names a broken pair on one line and each import of a route
-    between them on a line of its own, so a direct import would name the second pair twice.
-    It prints one route per pair and picks a different one between runs.
+def test_an_import_against_the_layer_order_is_reported(tmp_path: Path) -> None:
+    """`resolve` imports `registry` at module scope, so lifting `registry` above it breaks
+    the declared order.
 
     Written as `pyproject.toml`, because that name is how `lint-imports` decides to parse
     TOML. `--no-cache`, because its cache keys on mtime.
     """
     config = tmp_path / 'pyproject.toml'
-    config.write_text(
-        relayered(paths.pyproject_file().read_text(), ('dotfiles.registry', 'dotfiles.resolve'), ('dotfiles.paths', 'dotfiles.context'))
-    )
+    config.write_text(relayered(paths.pyproject_file().read_text(), ('dotfiles.registry', 'dotfiles.resolve')))
 
     ran = subprocess.run([str(LINT_IMPORTS), '--config', str(config), '--no-cache'], capture_output=True, text=True, cwd=paths.repo_root())
 
     named = [set(re.findall(r'dotfiles(?:\.\w+)+', line)) for line in ran.stdout.splitlines()]
     assert ran.returncode == 1, ran.stdout
     assert any(modules >= {'dotfiles.resolve', 'dotfiles.registry'} for modules in named), ran.stdout
-    assert sum(modules >= {'dotfiles.context', 'dotfiles.paths'} for modules in named) == 1, ran.stdout

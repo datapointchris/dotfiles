@@ -158,9 +158,9 @@ Run `dotfiles` for all commands, or `task --list-all` when working inside the re
 
 ## Symlink Management
 
-`dotfiles symlinks` deploys configs from the repo to their actual locations. Written in Python because shell scripts for path manipulation are a recipe for sadness.
+`dotfiles symlinks` deploys configs from the base packaged in the installed engine to their actual locations. Written in Python because shell scripts for path manipulation are a recipe for sadness.
 
-**Important**: After adding or removing files in the repo, run `dotfiles symlinks apply` to update symlinks. Otherwise Neovim will complain about missing modules and you'll spend 20 minutes debugging before remembering this note.
+**Important**: After adding, removing or renaming a file in the repo, commit it to the clone's `main`, then run `dotfiles update`. The installed engine deploys the base it was built with, so `dotfiles symlinks apply` alone does not carry a repo edit. `update` rebuilds the engine from the clone's HEAD and applies the symlinks itself. A box with no clone takes the change from the next release, through the same `dotfiles update`. Skip this and Neovim will complain about missing modules, and you'll spend 20 minutes debugging before remembering this note.
 
 ## Theme System
 

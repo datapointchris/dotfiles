@@ -1,10 +1,12 @@
 # syncer tool config. Every option, annotated: syncer config example config
 #
-# The registry is the machine's own, listing its own work, at the XDG config path
-# every machine has. An overlay that keeps the registry elsewhere carries its own
-# copy of this file, and its copy replaces this one whole, because syncer reads one
-# file and has no merge step.
-repos_registry = "~/.config/repos.json"
+# A template, because syncer reads the registry that dotfiles' own repos_registry
+# setting names, and REPOS_REGISTRY renders from that setting. A machine that
+# moves its registry changes that one setting, and this file follows on the next
+# apply. An overlay that wants other syncer settings carries its own copy of this
+# file, which replaces this one whole, because syncer reads one file and has no
+# merge step.
+repos_registry = "${REPOS_REGISTRY}"
 
 default_policy = "standard"
 
