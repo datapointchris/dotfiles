@@ -16,7 +16,7 @@ CLI is its entry point. This is why the Taskfile stays short as the install
 grows.
 
 **Platform detection is not reimplemented per task.** A machine's coordinates
-come from its manifest through `src/dotfiles/coordinates.py`, so no task and no
+come from its profile through `src/dotfiles/coordinates.py`, so no task and no
 script asks `uname` what it is running on.
 
 ## A machine operation is a `dotfiles` command, never a task

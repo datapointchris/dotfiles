@@ -28,8 +28,7 @@ alongside `refcheck` and `syncer` — category 4 in
 [App Installation Patterns](../learnings/app-installation-patterns.md).
 
 That is the difference worth knowing. A symlinked app arrives on every machine that gets `apps/`
-symlinks; a uv tool arrives only where a manifest or its profiles name it. `linux-lxc-server` deliberately
-does not, because it takes no Python CLIs at all.
+symlinks; a uv tool arrives only where a tool set or profile that the box takes names it.
 
 Its terminal style comes from [pytermstyle](https://github.com/datapointchris/pytermstyle), the
 package extracted from this repo's former `appcore/formatting.py`. That extraction is what made the

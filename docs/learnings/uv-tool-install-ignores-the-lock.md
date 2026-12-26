@@ -10,8 +10,8 @@ v0.1.4 locks typer 0.20.0 and ran 0.27.2. From typer 0.26, `typer.Exit` is typer
 class rather than click's. A tool catching click's class saw every clean finish as a
 crash and exited 3, while its CI passed.
 
-dotfiles' own CLI had the same gap. `install.sh` and `dotfiles update` both run
-`uv tool install --editable`, which ignores the lock too.
+dotfiles' own CLI had the same gap while its install was editable, because an
+editable install ignores the lock too.
 
 So did a tool installed from a package index, whose wheel carries no lock at all.
 logsift v0.4.0 locks typer 0.20.0 and installed with 0.29.0, where Typer runs its own
@@ -25,7 +25,9 @@ files: registry pins as `--constraints`, URL pins as `--overrides`.
 `src/dotfiles/uv_lock.py` holds the mechanism. The git tool provider clones the tag at
 depth 1 to export its lock. An index row names its GitHub `repo`, and its install
 clones the `v<version>` tag of the version it is about to install. A tag with no
-`uv.lock` installs unconstrained, with a warning naming the tag.
+`uv.lock` installs unconstrained, with a warning naming the tag. `install.sh` and
+`dotfiles update` hand the clone's own lock over the same way. Each installs the CLI as a
+tool rather than editable, with the exported lists as constraints and overrides.
 
 `packages check` reports a tool at its newest tag or index version as drift when the tag
 carries a lock and the tool's receipt holds neither list. The release cache records whether each tag

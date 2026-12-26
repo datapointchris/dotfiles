@@ -59,11 +59,11 @@ are worth knowing about from here.
 in rather than getting one by default. What each check leaves for a reader who
 is not watching is `src/dotfiles/status.py`.
 
-Its state depends on the manifest it is measured for. A manifest's
-`check_schedule` overrides the trust domain's `[schedule] enabled` for that
+Its state depends on the profile it is measured for. A profile's
+`check_schedule` overrides the deployed config's `[schedule] enabled` for that
 machine. A machine that declines still plans the row, so a timer installed
 earlier is found and removed. `registry.SystemConfigProvider.states` is how the
-manifest reaches the row.
+profile reaches the row.
 
 **The `/etc/hosts` sudo grant is a `steps` row, though it writes one file.** A
 `managed_files` row observes by reading the file, and a sudoers drop-in cannot be

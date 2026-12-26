@@ -41,12 +41,13 @@ does not match the measurement. `test_machine.py` needs an installed machine, an
 today cost: a container died and thirty minutes went with it, then an assertion
 added after a run started needed another thirty to answer. The install writes its
 exit status and log into the container, so a later run reads them back instead of
-producing them again. It re-copies the repo first, so the verification scripts and
-the editable CLI are current even though the install is not — what is stale is
-exactly `install_status` and `install_log`, and the flag's name says so.
+producing them again. It re-copies the repo first, so the verification scripts are
+current even though the install is not. The installed CLI is a tool built from a
+clone, so it stays as the last install left it, with `install_status`,
+`install_log` and the run record.
 
-Run it without the flag when `install.sh`, a provider or a package list
-changes. Run it with the flag when a test, an assertion or a verification script
+Run it without the flag when `install.sh`, anything under `src/dotfiles/` or a
+package list changes. Run it with the flag when a test, an assertion or a verification script
 changes, which is most of the time.
 
     uv run pytest tests/e2e --docker --environment archlinux   # one environment

@@ -127,7 +127,7 @@ that drives a package manager, a library sourced into an interactive shell.
 
 ## Every test builds its own tree
 
-A declaration-validation test writes a `packages.yml` and manifest set into
+A declaration-validation test writes a `packages.yml` and tool set files into
 `tmp_path`, calls `validate.declaration(root)` and asserts on the findings it
 returns — one test per check. Reading the actual repo would make each test a
 description of today's package list: failing on the next unrelated addition, and
@@ -240,7 +240,7 @@ rather than in a test because it is a question about a machine somebody is using
 
 A copy is only a finding when nothing explains it. Two explanations are read off
 the declaration: the location the item's own evidence names, and a copy the OS
-package manager attributes to a package this manifest declares. The second is not
+package manager attributes to a package this profile declares. The second is not
 a nicety — fnm owns `node` and `npm` while pacman's `nodejs` ships `/usr/bin/node`
 underneath it, which is the bootstrap the declaration asks for, and reporting that
 pair was two of the nine findings the shell script produced on a healthy machine.

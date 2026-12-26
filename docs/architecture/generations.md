@@ -21,9 +21,7 @@ generations.
 ```
 
 Which directory of each tree deploys comes from `Profile.coordinates`. A platform bundle
-and its four axes written out select the same directories. Base always selects the trust
-axis's directory for an untrusted network, because an overlay carries what a trusted
-network selects.
+and its four axes written out select the same directories.
 
 ## A generation is whole, so an apply that fails changes nothing
 

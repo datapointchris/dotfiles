@@ -120,14 +120,14 @@ section declares: an OS with a package manager, curl, git and unzip.
 
 The base is tagged `dotfiles-e2e-base:<digest>`, where the digest covers the
 resolved plan at or below that stage plus the source image's id — so a comment
-edit in `packages.yml` does not rebuild multiple GB and a manifest that drops a
+edit in `packages.yml` does not rebuild multiple GB and a profile that drops a
 package does. The digest is the whole tag, so two environments differing only in
 how the install is *run* against the base share one image: `offline` and
-`restricted` declare the same manifest over the same source image, and naming
+`restricted` declare the same profile over the same source image, and naming
 each in its own tag built and stored that base twice. It is rebuilt anyway after
 two weeks, because the digest cannot see which versions the distro shipped.
 `$XDG_CACHE_HOME/dotfiles/e2e-bases.json` records what each tag holds — the
-source image and manifest that made it, never which environment asked first —
+source image and profile that made it, never which environment asked first —
 and docker's store is the storage.
 
 `test_harness.py` is everything decidable without starting anything: the network
@@ -143,8 +143,9 @@ files lands where its fixtures put it and a new file needs nothing declared.
 `--installed` reads the exit status, log and run record the last install pinned in
 the container instead of producing them again, so changing an assertion costs
 seconds rather than a second half hour. It re-copies the repo first, so the
-verification scripts and the editable CLI are current; what is stale is exactly
-those three artifacts. Install for real when `install.sh`, a provider or a package
+verification scripts are current. The installed CLI is a tool built from a clone,
+so it stays as the last install left it, along with those three artifacts.
+Install for real when `install.sh`, anything under `src/dotfiles/` or a package
 list changes — use `--installed` for everything else.
 
 The record is pinned rather than read from `dotfiles/latest` because *something

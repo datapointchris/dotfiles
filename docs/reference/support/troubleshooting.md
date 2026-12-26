@@ -3,7 +3,7 @@
 ## Start here
 
 ```sh
-dotfiles plan        # symlink health and package-manifest drift
+dotfiles plan        # symlink health and drift from the declared packages
 dotfiles packages check   # declared in packages.yml but not installed
 ```
 
@@ -45,9 +45,11 @@ dotfiles symlinks apply       # reconcile every declared link
 
 `ls /etc/zshenv /etc/zsh/zshenv` says which one this machine has; whichever it
 is should contain `export ZDOTDIR="$HOME/.config/zsh"`. Reaching for the wrong
-spelling is silent, because zsh reads the other and says nothing. `dotfiles apply`
-writes it on every platform, so a missing one means the apply did not finish —
-or was never run, the bootstrap having only installed the CLI.
+spelling is silent, because zsh reads the other and says nothing. The `zdotdir`
+row in `install/system.yml` is opt-in. `dotfiles apply` writes it on a box that
+takes the `interactive-shell` tool set, or whose profile names the row. On such a
+box, a missing one means the apply did not finish — or was never run, the
+bootstrap having only installed the CLI.
 
 There is deliberately no `~/.zshenv` or `~/.zprofile`; see
 [Architecture](../../architecture/index.md).

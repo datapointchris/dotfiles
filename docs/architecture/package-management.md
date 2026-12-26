@@ -142,7 +142,7 @@ A profile's `system_packages: true` installs every `system_packages` row that th
 box's package manager carries, and a profile without it installs none. No
 smaller tier exists, because every box that applies this repo is a desk.
 
-## Shell plugin load order lives in `.zshrc`, not in the manifest
+## Shell plugin load order lives in `.zshrc`, not in a tool set
 
 ZSH plugins that need sourcing directly are git-cloned into
 `~/.config/zsh/plugins/` by `src/dotfiles/resources/plugins.py`.
@@ -307,7 +307,7 @@ itself, are the module docstring in `src/dotfiles/validate.py`.
 
 **`dotfiles plan` is the machine-side counterpart** and is deliberately a separate
 command. This one compares the repo against itself and runs on every commit;
-`plan` compares *this machine* against what its manifest declares, and a box
+`plan` compares *this machine* against what its profile declares, and a box
 part-way through a rollout is not a repo defect that should fail a commit.
 `dotfiles check` asks the third question — whether anything is actually wrong —
 and a machine merely behind on versions answers no.

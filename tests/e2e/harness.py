@@ -1239,7 +1239,7 @@ def unexplained_copies(machine: Machine, items: Sequence[DesiredItem]) -> dict[s
 
     The same two explanations `resources.packages._shadowing` applies, reached
     independently: a copy the OS package manager attributes to a package this
-    manifest declares, and a copy owned by a package installed to satisfy
+    profile declares, and a copy owned by a package installed to satisfy
     something else. Both are declaration questions rather than evidence ones,
     which is why sharing them costs no independence — what is not shared is
     anything that decides whether a thing is installed.
@@ -1326,7 +1326,7 @@ def base_digest(environment: Environment) -> str:
     """What makes one base different from another, and nothing else.
 
     Content-addressed on the *plan* rather than on `packages.yml`, so a comment
-    edit or a reordering does not rebuild multiple GB while a manifest that stops
+    edit or a reordering does not rebuild multiple GB while a profile that stops
     subscribing to a package does. The source image id is in it because a base is
     that image plus this plan, and `archlinux:latest` moves under its own tag.
 
@@ -1344,7 +1344,7 @@ def base_tag(environment: Environment) -> str:
     """The digest alone, so environments resolving to the same base share one image.
 
     The environment's name was in front of it, and was the only thing separating
-    `offline` from `restricted`: identical source image, identical manifest,
+    `offline` from `restricted`: identical source image, identical profile,
     therefore identical digest and the same multi-GB image built and stored twice.
     What an environment *is* beyond that — firewalled, carrying a bundle, expected
     to converge — decides how the install is run against the base, never what the

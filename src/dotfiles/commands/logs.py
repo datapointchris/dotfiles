@@ -2,10 +2,10 @@
 
 Separate from `report` because the two artifacts are separate. A record is
 *composed* — `sinks.record` walks the events and builds a typed `RunRecord` with
-a schema and a versioned reader — and what it composes is what survives being
-uploaded off the machine. A stream is *emitted* — whatever any module logged, at
-debug, in whatever shape that module chose — and it stays behind saying what the
-command actually printed. `docs/architecture/observability.md` places both among
+a schema and a versioned reader — so any later reader can parse what it composes.
+A stream is *emitted* — whatever any module logged, at debug, in whatever shape
+that module chose — and it says what the command actually printed. Both stay on
+the box that wrote them. `docs/architecture/observability.md` places both among
 the artifacts a run leaves.
 
 `show` rather than `read`, because one word does one job:

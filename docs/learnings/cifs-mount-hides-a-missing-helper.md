@@ -38,9 +38,8 @@ ignore this one with no placeholder values:
   description: CIFS/SMB mount helper (required by the WSL mount-* functions)
 ```
 
-It is untagged, so it lands in the workstation tier that
-`wsl-work-workstation.yml` requests, and stays off the LXC servers that ask for
-`core`.
+The row names only `apt`, so it installs on every apt box whose profile sets
+`system_packages: true`.
 
 ## Key Learnings
 

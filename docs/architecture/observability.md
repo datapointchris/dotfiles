@@ -38,9 +38,11 @@ mechanism". A machine reports what is wrong when `dotfiles check` is run, which
 is the only place it says so.
 
 The record and the stream divide one level down, on the same question. A record
-is composed and travels off the machine. A stream is emitted and stays behind.
-That is why the stream gets its own noun instead of a verb under `report`, which
-`src/dotfiles/commands/logs.py` argues in full.
+is composed into a typed schema, so a reader days later or a log shipper can
+parse it. A stream is emitted in whatever shape each module chose, and says what
+the command printed. Both stay on the box. That is why the stream gets its own
+noun instead of a verb under `report`, which `src/dotfiles/commands/logs.py`
+argues in full.
 
 ## The artifacts grade the walk; a verb grades the question it was asked
 

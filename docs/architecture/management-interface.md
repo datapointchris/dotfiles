@@ -147,19 +147,16 @@ by nothing, with no way to say which had drifted.
 
 A flag is for behavior that is present and cheap, where the only question is
 whether this machine wants it running. Payload that is expensive to install stays
-a manifest tool list. Config a program discovers by path and cannot branch on
-(hyprland, waybar, ghostty) stays a coordinate variant under `configs/`. A
+a tool set or profile list. Config a program discovers by path and cannot branch
+on (hyprland, waybar, ghostty) stays a coordinate variant under `configs/`. A
 `command -v fzf` guard is not a flag and should not become one, because fzf has
 no reason to be installed and unwanted. A gate earns a flag only when *installed
 but off* is a state worth having.
 
 The shell plugins qualify, because they carry both a preference and a real
-startup cost. The manifests use that: `linux-lxc-server` turns
-off the whole interactive plugin set, because a box that exists to be SSHed into
-for diagnosis wants a fast shell rather than a personal one. The plugins are
-still *installed* there, so turning one back on mid-debugging is a `~/.env` edit
-rather than a reinstall. What each flag costs on this machine is
-`zsh-startup flags`.
+startup cost. A plugin turned off by its flag stays *installed*, so turning it
+back on is a `~/.env` edit rather than a reinstall. What each flag costs on this
+machine is `zsh-startup flags`.
 
 A plugin must be sourced at top level, never from inside a helper function. A
 function scope changes what a plugin's own `typeset` calls do, so the loads stay

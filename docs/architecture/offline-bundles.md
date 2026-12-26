@@ -56,7 +56,7 @@ and its deleter on the other. A bundle then stays until a sweep removes it.
 The restricted box is only partly blocked, and its config says which part:
 `[network] blocked` lists the hosts it refuses. `src/dotfiles/routing.py` reads
 the list once per run, from the deployed config or, on a first apply, from the
-trust copy the symlink stage will deploy.
+copy the symlink stage will deploy.
 
 Every item reaches two kinds of host, and they are routed apart. The version
 check asks one and the download fetches from another. A release tool on this
@@ -147,8 +147,8 @@ reads each one before it goes.
 
 Two guards stand in front of it, and `src/dotfiles/publishing.py` is the account
 of both — why an allowlist rather than a denylist, why a row carrying an
-identifying name is withheld rather than the whole document refused, and why the
-trust coordinate decides which names count. `dotfiles bundle request --dry-run`
+identifying name is withheld rather than the whole document refused, and why
+`[publishing] hostname` decides which names count. `dotfiles bundle request --dry-run`
 prints the document after both guards, and sends nothing.
 
 ## For go, cargo and winget the bundler is the only verifier

@@ -7,10 +7,10 @@ The offline WSL box died at the node phase with `fnm not found`, even though
 pattern, description, tags. Three independent faults stacked up behind that one
 message:
 
-1. **No manifest listed it.** None named `fnm` under `cargo_packages`, so the
+1. **No declaration listed it.** None named `fnm` under `cargo_packages`, so the
    cargo phase never had it to install. An entry in `packages.yml` only describes
-   *how* a tool installs; the manifest and the profiles it takes decide *whether*
-   it installs on this machine.
+   *how* a tool installs; the box's profile and the tool sets it takes decide
+   *whether* it installs on this machine.
 2. **The bundle could not have downloaded it anyway.** `{target}` expands to a Rust
    target triple, and fnm names its assets after the OS word — `fnm-linux.zip`,
    `fnm-macos.zip` — so the URL would have 404'd. The zip repackager also assumed
@@ -25,8 +25,8 @@ bundle entry when there is no network to fall back on.
 
 ## Solution
 
-Adding to `packages.yml` is half the change — add the tool to the manifests that
-need it, and check the asset name the bundler will construct actually exists:
+Adding to `packages.yml` is half the change — add the tool to the tool set or profile
+that needs it, and check the asset name the bundler will construct actually exists:
 
 ```bash
 gh api repos/<owner>/<repo>/releases/latest --jq '.tag_name, (.assets[].name)'
@@ -39,13 +39,13 @@ longer two: the whole install runs in one Python process and `Stage` in
 
 ## Key Learnings
 
-- packages.yml describes an install; a manifest requests one. A tool in the first
+- packages.yml describes an install; a tool set or profile requests one. A tool in the first
   and none of the second is dead configuration that reads as working.
 - A phase that consumes what an earlier phase installed is an ordering *and* a PATH
   dependency — the installers never read `.zshenv`.
 - Test the invariant, not the instance: `tests/resolver/test_validate.py` asserts
-  that any manifest with `npm_globals` also installs fnm, read off disk rather than
-  from a list of names, so a new manifest is covered the day it is written.
+  that any tool set with `npm_globals` also installs fnm, read off disk rather than
+  from a list of names, so a new tool set is covered the day it is written.
 - Anything the bundler only exercises for one tool (a zip layout, a naming scheme)
   should be a function with unit tests, not an inline block that has never met a
   second shape.

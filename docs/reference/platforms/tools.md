@@ -89,22 +89,27 @@ both orders.
 
 === "macOS"
 
-    GNU coreutils install from Homebrew under unprefixed names, prepended to
-    PATH. GNU therefore wins over BSD in scripts as well as in interactive
-    shells, so write GNU syntax — `sed -i`, never `sed -i ''`.
+    GNU coreutils install from Homebrew under unprefixed names. `.zshrc`
+    prepends them to PATH and `.zshenv` does not. So GNU wins over BSD in an
+    interactive shell and what it starts. A launchd job, a GUI app or a
+    non-interactive shell finds BSD first. A script that may run there keeps
+    to flags both accept.
 
     Homebrew's prefix differs by architecture: `/usr/local` on Intel,
-    `/opt/homebrew` on Apple Silicon. `BREW_PREFIXES` in
-    `src/dotfiles/providers/bootstrap.py` is the pair every caller resolves
-    through, so nothing hardcodes one.
+    `/opt/homebrew` on Apple Silicon. Each reader probes both rather than
+    assume one. The engine resolves through `BREW_PREFIXES` in
+    `src/dotfiles/providers/bootstrap.py`. The shell builds its paths from
+    `HOMEBREW_PREFIX`, which `.zshenv` sets to the first prefix holding a
+    `brew`.
 
 === "Ubuntu/WSL"
 
-    Fonts install to Windows with no manual step and no admin rights, because
-    the per-user font directory under `%LOCALAPPDATA%` needs neither. The
-    `windows-fonts` step in `install/system.yml` installs them and points
-    fontconfig at that directory, so `fc-list` and the `font` CLI both see what
-    Windows has.
+    Install a font into Windows with
+    `install/wsl/install-windows-font.sh <font-file>`. It needs no admin
+    rights, because it writes to the per-user font directory under
+    `%LOCALAPPDATA%`. The `windows-fonts` step in `install/system.yml` installs
+    no font. It points fontconfig at that directory, so `fc-list` and the
+    `font` CLI both see what Windows has.
 
     `/etc/wsl.conf` belongs to the distro and this repo does not deploy it.
     `apps/virtualization/wsl/wsl-tools` reports what it holds and what each setting buys —
