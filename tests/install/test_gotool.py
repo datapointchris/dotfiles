@@ -37,13 +37,10 @@ if argv[0] == 'install':
 
 
 @pytest.fixture
-def go(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The record of a `go` that installs, at the one path the provider asks for it by.
-
-    `GO_ROOT` is patched because it is absolute, and no variable moves it."""
-    monkeypatch.setattr(toolchain, 'GO_ROOT', tmp_path / 'go-root')
-    (tmp_path / 'go-root' / 'bin').mkdir(parents=True)
-    install_spy(tmp_path / 'go-root' / 'bin', tmp_path / 'go-record', name='go', does=WRITES_THE_BINARY)
+def go(home: Path, tmp_path: Path) -> Path:
+    """The record of a `go` that installs, at the one path the provider asks for it by."""
+    (toolchain.go_root() / 'bin').mkdir(parents=True)
+    install_spy(toolchain.go_root() / 'bin', tmp_path / 'go-record', name='go', does=WRITES_THE_BINARY)
     return tmp_path / 'go-record'
 
 
@@ -51,7 +48,7 @@ def go(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def unreachable_proxy(go: Path) -> Path:
     """The same record, of a `go` the module proxy does not answer."""
     said = 'go: downloading github.com/a/b\ngo: tls: handshake failure\n'
-    install_spy(toolchain.GO_ROOT / 'bin', go, name='go', code=1, said=said)
+    install_spy(toolchain.go_root() / 'bin', go, name='go', code=1, said=said)
     return go
 
 
@@ -109,7 +106,7 @@ def test_an_online_run_installs_from_the_proxy_with_the_toolchain_this_repo_unpa
     assert installed.read_bytes() == BINARY
     assert recorded(go) == [['install', f'{GDU.package}@{version}']]
     assert recorded(tmp_path / 'other-go') == []
-    assert str(toolchain.GO_ROOT / 'bin') in os.environ['PATH'].split(os.pathsep)
+    assert str(toolchain.go_root() / 'bin') in os.environ['PATH'].split(os.pathsep)
 
 
 @pytest.mark.parametrize(
@@ -194,7 +191,7 @@ def test_a_failed_install_reports_what_go_said_without_its_progress(
 ) -> None:
     """`go: downloading` is most of the transcript for a tool with a large dependency tree."""
     transcript = 'go: downloading github.com/a/b\ngo: tls: handshake failure\n'
-    install_spy(toolchain.GO_ROOT / 'bin', go, name='go', code=code, said=transcript)
+    install_spy(toolchain.go_root() / 'bin', go, name='go', code=code, said=transcript)
 
     result = gotool.install(GDU, offline=False, floor='')
 
@@ -226,14 +223,14 @@ MOD_INFO = (
 def test_module_version_reads_the_mod_line_go_prints(go: Path, said: str, code: int, version: str | None) -> None:
     """`path` carries the same `/v5` gdu's module lives under, and reading the version off
     that line would answer `v5` forever."""
-    install_spy(toolchain.GO_ROOT / 'bin', go, name='go', said=said, code=code)
+    install_spy(toolchain.go_root() / 'bin', go, name='go', said=said, code=code)
 
     assert gotool.module_version(Path('/home/chris/go/bin/gdu')) == version
     assert recorded(go) == [['version', '-m', '/home/chris/go/bin/gdu']]
 
 
 def test_a_machine_with_no_go_has_no_module_version_and_nothing_to_install_with(home: Path, go: Path, staged: Path) -> None:
-    (toolchain.GO_ROOT / 'bin' / 'go').unlink()
+    (toolchain.go_root() / 'bin' / 'go').unlink()
 
     assert gotool.module_version(Path('/home/chris/go/bin/gdu')) is None
     assert gotool.install(GDU, offline=False, floor='').kind is Kind.PREREQUISITE_MISSING

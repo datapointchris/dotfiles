@@ -66,7 +66,7 @@ export PATH
 # Apple's bash 3.2 before brew's. So each directory .zshenv's PATH line names moves
 # back to the front, in that line's order, keeping every other entry.
 if [[ "$OSTYPE" == darwin* ]]; then
-  for path_directory in /usr/local/bin /opt/homebrew/sbin /opt/homebrew/bin /usr/local/go/bin "$GOPATH/bin" \
+  for path_directory in /usr/local/bin /opt/homebrew/sbin /opt/homebrew/bin "$HOME/.local/share/goroot/bin" "$GOPATH/bin" \
     "$CARGO_HOME/bin" "$HOME/.local/bin" "$HOME/.local/share/npm/bin" "$HOME/.local/share/fnm/aliases/default/bin"; do
     [[ -d "$path_directory" ]] || continue
     PATH=":$PATH:"

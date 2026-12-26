@@ -50,9 +50,11 @@ VERSIONS = {
 
 @pytest.fixture
 def bin_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A PATH of the test's own, and the same home `session` hands the run, where a fixed-home runtime is looked for."""
     directory = tmp_path / 'bin'
     directory.mkdir()
     monkeypatch.setenv('PATH', str(directory))
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
     return directory
 
 
@@ -232,9 +234,8 @@ def test_node_follows_the_npm_globals_that_need_it(tmp_path: Path, bin_dir: Path
 
 def test_an_absent_toolchain_is_missing(tmp_path: Path, bin_dir: Path) -> None:
     """Go is answered by where it is unpacked, so the absent case is that path
-    being absent — pointed somewhere controlled, because `/usr/local/go/bin/go`
-    exists on a developer's own machine and a test that reads it is testing the
-    developer."""
+    being absent — under the test's own home, because a developer's machine has a
+    Go in its own, and a test that reads it is testing the developer."""
     live = session(tmp_path, {**BARE, 'go_tools': ['task']})
 
     found = [change for change in changes(live) if change.item == 'go-toolchain/go']
@@ -247,7 +248,7 @@ def test_a_runtime_answered_by_path_is_probed_at_that_path(tmp_path: Path, bin_d
     """A package manager's copy on PATH is a different binary from the one this repo
     unpacks, so a version read by name can describe a runtime the machine does not
     run — which is exactly what let a transitively-installed `go` satisfy the
-    toolchain while `/usr/local/go` did not exist."""
+    toolchain while the repo's own Go did not exist."""
     unpacked = tmp_path / 'unpacked' / 'go'
     unpacked.parent.mkdir(parents=True)
     unpacked.write_text('#!/bin/sh\necho "go version go9.9.9 linux/amd64"\n')
@@ -465,22 +466,6 @@ def test_the_floor_comes_from_the_plan_not_from_this_module(tmp_path: Path, bin_
 # ─────────────────────────────────────────────────────────────────────────────
 # What apply does with it
 # ─────────────────────────────────────────────────────────────────────────────
-
-
-def test_the_go_row_says_in_advance_that_it_will_ask_for_a_password(tmp_path: Path, bin_dir: Path) -> None:
-    """`privileged` is a static fact on the Change, which is what lets `plan` state
-    the count without asking for one — the half of the front-loaded design worth
-    keeping now that root is acquired at the write."""
-    stub(bin_dir, 'uv')
-    live = session(tmp_path, {**BARE, 'go_tools': ['task']})
-
-    assert [change.privileged for change in changes(live)] == [True]
-
-
-def test_uv_does_not(tmp_path: Path, bin_dir: Path) -> None:
-    live = session(tmp_path, BARE)
-
-    assert [change.privileged for change in changes(live)] == [False]
 
 
 def test_repairing_a_runtime_goes_through_the_provider_that_planned_it(

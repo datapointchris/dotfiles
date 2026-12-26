@@ -314,7 +314,7 @@ def no_tool_home_from_the_desk_running_the_suite(monkeypatch):
 
     `processes.run` then hands a child the homes under the test's own `$HOME`.
     Inherited, `$CARGO_HOME` sends a stub rustup's `rustc` into the desk's own cargo
-    bin. A test reaches the real `/usr/local/go`, and a `go.work` above the checkout
+    bin. A test that leaves `HOME` alone reaches the desk's real Go, and a `go.work` above the checkout
     asking for a newer Go made each such call download one into the test's module cache.
     """
     for name in tool_homes.environment():

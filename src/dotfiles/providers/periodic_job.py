@@ -87,7 +87,7 @@ def unit_path() -> str:
     `shutil.which`, so without these directories a headless box would report
     installed tools as missing.
     """
-    ours = [str(providers.bin_dir()), str(Path.home() / toolchain.CARGO_BIN), str(gotool.gobin()), str(toolchain.GO_ROOT / 'bin')]
+    ours = [str(providers.bin_dir()), str(Path.home() / toolchain.CARGO_BIN), str(gotool.gobin()), str(toolchain.go_root() / 'bin')]
     mac = (*MACPORTS_PATH, *HOMEBREW_PATH) if is_darwin() else ()
     return os.pathsep.join(dict.fromkeys([*ours, *mac, *SYSTEM_PATH]))
 

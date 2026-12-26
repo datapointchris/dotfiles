@@ -1057,6 +1057,14 @@ steps:
   - name: git-template-hooks
     description: The commit hooks git copies into every clone, which run a trusted repo's pre-commit config
     needs_root: false
+
+  # Go installs under ~/.local/share/goroot, which needs no root. The tree that
+  # older installs unpacked over /usr/local/go is root's, so only a run holding
+  # root removes it, and only once the home Go runs.
+  - name: usr-local-go-removed
+    description: No Go left in /usr/local/go once the Go toolchain runs from ~/.local/share/goroot
+    excludes_os_family: windows
+    needs_root: true
   - name: windows-fonts
     description: fontconfig pointing at the Windows user font directory
     virtualization: wsl

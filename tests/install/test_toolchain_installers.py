@@ -1,8 +1,7 @@
 """Putting a language runtime on a machine: what each version manager decides.
 
 go.dev, astral's mirror and rustup's host are answered where the socket would be, and every
-command is an executable the test put on PATH. `sudo` is one of them: it does what `rm` and
-`cp` were asked to under the test's own directory, and records the `chown` that only root may do.
+command is an executable the test put on PATH.
 """
 
 from __future__ import annotations
@@ -26,7 +25,6 @@ from dotfiles import providers
 from dotfiles.coordinates import Arch
 from dotfiles.coordinates import OSFamily
 from dotfiles.coordinates import Target
-from dotfiles.privilege import Privilege
 from dotfiles.providers import Kind
 from dotfiles.providers import toolchain
 
@@ -74,15 +72,11 @@ MODULE_ENV = 'github.com/someone/*'
 
 
 @pytest.fixture
-def goroot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The Go this machine already has, in a tree of the test's own.
-
-    `GO_ROOT` is an absolute path that no variable moves, and a desk has a real Go there.
-    """
-    root = tmp_path / 'usr-local-go'
-    root.mkdir()
+def goroot(home: Path) -> Path:
+    """The Go this machine already has, under the test's own home."""
+    root = toolchain.go_root()
+    root.mkdir(parents=True)
     (root / 'VERSION').write_text('go1.20\n')
-    monkeypatch.setattr(toolchain, 'GO_ROOT', root)
     return root
 
 
@@ -92,16 +86,6 @@ def go_tarball(tmp_path: Path, argv: Path) -> bytes:
     built = tmp_path / 'built'
     built.mkdir()
     return tarred({'go/bin/go': install_spy(built, argv, name='go', said=f'go version {RELEASE}\n').read_bytes()})
-
-
-def sudo(fake_bin: Path, record: Path, *, refuses: str = '') -> None:
-    does = f"""
-        if argv[0] == {refuses!r}:
-            sys.exit('sudo: refused')
-        if argv[0] in ('rm', 'cp'):
-            os.execv('/bin/' + argv[0], argv)
-    """
-    install_spy(fake_bin, record, name='sudo', does=does, said='sudo narrating\n')
 
 
 def go_dev(upstreams: FakeUpstreams, name: str, body: bytes) -> None:
@@ -128,32 +112,26 @@ def test_go_replaces_the_whole_tree_and_is_ready_for_the_tools_built_with_it(
     goroot: Path,
     go_tarball: bytes,
     argv: Path,
-    tmp_path: Path,
-    capfd: pytest.CaptureFixture[str],
     target: Target,
     name: str,
     left_in_home: bool,
 ) -> None:
-    """Unpacked as this user and only then copied in as root, which owns the result.
+    """Swapped in by rename as this user, leaving neither the old tree nor the scratch beside it.
 
     A tarball fetched by hand and dropped in `$HOME` installs where a firewall stops the
     download. `GONOSUMDB` is written because a cold lookup of a version published minutes
-    ago stalls for a minute and then fails. What root says while it moves files stays off the
-    screen, where a package transaction asks to be streamed.
+    ago stalls for a minute and then fails.
     """
-    escalated = tmp_path / 'escalated'
-    sudo(fake_bin, escalated)
     go_dev(upstreams, name, go_tarball)
     if left_in_home:
         del upstreams.plain[f'{toolchain.GO_DOWNLOAD_URL}/{name}']
         (home / name).write_bytes(go_tarball)
 
-    result = toolchain.install_go(target, Privilege(), offline=False, module_env=MODULE_ENV)
+    result = toolchain.install_go(target, offline=False, module_env=MODULE_ENV)
 
     assert (result.kind, result.detail) == (Kind.APPLIED, f'go version {RELEASE}')
     assert [path.relative_to(goroot) for path in goroot.rglob('*') if path.is_file()] == [Path('bin/go')]
-    assert recorded(escalated)[-1] == ['chown', '-R', '0:0', str(goroot)]
-    assert 'narrating' not in capfd.readouterr().err
+    assert [path.name for path in goroot.parent.iterdir()] == [goroot.name]
     assert recorded(argv) == [['version'], ['env', '-w', f'GONOSUMDB={MODULE_ENV}', f'GOPATH={home}/.local/share/go']]
     assert os.environ['PATH'].split(os.pathsep)[0] == str(goroot / 'bin')
 
@@ -169,25 +147,19 @@ def test_go_replaces_the_whole_tree_and_is_ready_for_the_tools_built_with_it(
         ('the copy in home is another file', Kind.UNVERIFIED),
         ('the tarball is no archive', Kind.ARCHIVE_UNREADABLE),
         ('the tarball holds no go', Kind.ARCHIVE_INCOMPLETE),
-        ('the machine has no sudo', Kind.PRIVILEGE_UNAVAILABLE),
         ('the bundle is all there is', Kind.NOT_IN_BUNDLE),
     ],
 )
 def test_a_go_that_cannot_be_fetched_and_trusted_leaves_the_one_in_place(
     home: Path,
-    fake_bin: Path,
     upstreams: FakeUpstreams,
     goroot: Path,
     go_tarball: bytes,
-    tmp_path: Path,
     fault: str,
     kind: Kind,
 ) -> None:
     """The whole tree is replaced, so a bad archive would take the working Go with it. Offline
     is a refusal: the tools Go would build come out of the bundle already built."""
-    escalated = tmp_path / 'escalated'
-    if kind is not Kind.PRIVILEGE_UNAVAILABLE:
-        sudo(fake_bin, escalated)
     served = {'the tarball is no archive': b'<html>', 'the tarball holds no go': tarred({'go/README': b''})}
     go_dev(upstreams, LINUX_TARBALL, served.get(fault, go_tarball))
     if fault == 'go.dev is unreachable':
@@ -203,36 +175,21 @@ def test_a_go_that_cannot_be_fetched_and_trusted_leaves_the_one_in_place(
     if fault == 'the copy in home is another file':
         (home / LINUX_TARBALL).write_bytes(b'another file')
 
-    result = toolchain.install_go(LINUX, Privilege(), offline=kind is Kind.NOT_IN_BUNDLE, module_env=MODULE_ENV)
+    result = toolchain.install_go(LINUX, offline=kind is Kind.NOT_IN_BUNDLE, module_env=MODULE_ENV)
 
     assert (result.ok, result.kind) == (False, kind), result.detail
     assert result.refused is (kind is Kind.NOT_IN_BUNDLE)
     assert (str(paths.staging_dir()) in result.detail) is result.refused
-    assert recorded(escalated) == []
     assert (goroot / 'VERSION').read_text() == 'go1.20\n'
 
 
-@pytest.mark.parametrize(
-    ('refuses', 'kind', 'said'),
-    [
-        ('rm', Kind.WRITE_FAILED, 'could not remove'),
-        ('cp', Kind.WRITE_FAILED, 'could not write'),
-        ('chown', Kind.WRITE_FAILED, 'could not write'),
-        ('', Kind.VERIFY_FAILED, 'does not run'),
-    ],
-    ids=['rm', 'cp', 'chown', 'a-go-that-does-not-run'],
-)
-def test_a_go_that_did_not_land_whole_is_a_failure(
-    home: Path, fake_bin: Path, upstreams: FakeUpstreams, goroot: Path, tmp_path: Path, refuses: str, kind: Kind, said: str
-) -> None:
-    sudo(fake_bin, tmp_path / 'escalated', refuses=refuses)
+def test_a_go_that_does_not_run_once_placed_is_a_failure(home: Path, upstreams: FakeUpstreams, goroot: Path) -> None:
     go_dev(upstreams, LINUX_TARBALL, tarred({'go/bin/go': b'#!/bin/sh\nexit 1\n'}))
 
-    result = toolchain.install_go(LINUX, Privilege(), offline=False, module_env=MODULE_ENV)
+    result = toolchain.install_go(LINUX, offline=False, module_env=MODULE_ENV)
 
-    assert (result.ok, result.kind) == (False, kind)
-    assert said in result.detail
-    assert not refuses or 'sudo: refused' in result.detail
+    assert (result.ok, result.kind) == (False, Kind.VERIFY_FAILED)
+    assert 'does not run' in result.detail
 
 
 # ─────────────────────────────────────────────────────────────────────────────

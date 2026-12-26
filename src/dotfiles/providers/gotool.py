@@ -268,12 +268,12 @@ def from_proxy(entry: catalog.GoTool) -> Result:
     """
     go = toolchain.go_command()
     if not go:
-        return Result(False, f'there is no go at {toolchain.GO_ROOT / "bin" / "go"} to install with', kind=Kind.PREREQUISITE_MISSING)
+        return Result(False, f'there is no go at {toolchain.go_root() / "bin" / "go"} to install with', kind=Kind.PREREQUISITE_MISSING)
 
     # Still placed on PATH, for the child rather than for this command: `go
     # install` shells out to git for a module the proxy will not serve, and git
     # is reached by name.
-    toolchain.put_on_path(toolchain.GO_ROOT / 'bin')
+    toolchain.put_on_path(toolchain.go_root() / 'bin')
     query = module_query(entry)
     # Go copies a cached build over its target in place, truncating a binary another
     # process may be executing, so it writes into scratch and `place` renames it in.

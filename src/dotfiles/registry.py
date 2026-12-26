@@ -1089,14 +1089,13 @@ class ToolchainProvider(Provider):
 
     It exists because `which` answers a different question than the declaration
     asks. A container picked up Arch's `go` package transitively, `which go` found
-    `/usr/sbin/go`, and the toolchain reported itself installed while
-    `/usr/local/go` did not exist — so every Go tool built against a runtime this
-    repo did not put there.
+    `/usr/sbin/go`, and the toolchain reported itself installed while the repo's
+    own Go did not exist — so every Go tool built against a runtime this repo did
+    not put there.
 
-    That is not container-only, and the same split is live on the fleet: an Arch
-    box reached over ssh resolves `/usr/bin/go` at go1.26.6 while the repo's
-    go1.26.5 sits at `GO_ROOT` unused. `toolchain.go_command` is this same rule
-    applied to the Go *tools*, which were still asking PATH.
+    That is not container-only: an Arch shell that never sourced `.zshrc` resolves
+    the pacman `/usr/bin/go` while the repo's Go sits unused at its fixed home.
+    `toolchain.go_command` is this same rule applied to the Go *tools*.
     """
 
     ownable: bool = False
@@ -1277,12 +1276,10 @@ class SwiftToolchain(ToolchainProvider):
 
 @dc.dataclass(frozen=True, slots=True)
 class GoToolchain(ToolchainProvider):
-    """A tarball unpacked over `/usr/local/go`, which is why this one needs root.
+    """A tarball unpacked into `toolchain.go_root()`, under the home like every other runtime.
 
-    The only runtime that does. The other three install under `$HOME`, and Go
-    could too — but `.zshenv` and `toolchain.TOOL_PATH_DIRS` both name
-    `/usr/local/go/bin`, so moving it is a change to both and to every machine
-    already built.
+    So no runtime needs root, and an apply with no terminal for sudo raises Go on a
+    pin move as it raises the rest.
     """
 
     writes_tool_home_readers = True
@@ -1298,14 +1295,10 @@ class GoToolchain(ToolchainProvider):
         declared = planned[0].entry if planned else None
         return toolchain.install_go(
             coordinates.target_for(session.machine.coordinates),
-            privilege,
             offline=self.routed(session).bundled,
             module_env=toolchain.gonosumdb(session.catalog),
             version=declared.version if isinstance(declared, catalogs.Runtime) else '',
         )
-
-    def needs_root(self, item: DesiredItem, machine: machines.Machine) -> bool:
-        return True
 
 
 PACKAGED_NODE: dict[coordinates.PackageManager, tuple[Path, ...]] = {
@@ -1545,7 +1538,7 @@ PROVIDERS: tuple[Provider, ...] = (
         runtime='go',
         executable='go',
         needed_by='go_tools',
-        installed_at=str(toolchain.GO_ROOT / 'bin' / 'go'),
+        installed_at=str(Path('~') / toolchain.GO_ROOT_HOME / 'bin' / 'go'),
     ),
     RustToolchain(
         'rust-toolchain',

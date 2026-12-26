@@ -661,12 +661,10 @@ else
   add_path "/snap/bin"
 fi
 
-# Go is not platform-specific: go.dev's macOS installer and this repo's tarball
-# both unpack to /usr/local/go, and providers/toolchain.py has no branch for it.
-# These two sat in the else-branch from when macOS took Go from brew, and stayed
-# after that stopped being true — so no Mac shell could reach `go` at all.
+# Go is not platform-specific: this repo unpacks go.dev's tarball into
+# ~/.local/share/goroot on every system, so neither line sits in a platform branch.
 # Ahead of tier 3, so the repo's toolchain wins over a distro /usr/bin/go.
-add_path "/usr/local/go/bin"
+add_path "$HOME/.local/share/goroot/bin"
 add_path "$GOPATH/bin"
 
 # Tier 1: User tools (highest priority - added last, ends up first)

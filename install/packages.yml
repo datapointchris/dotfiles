@@ -2563,7 +2563,7 @@ retired:
 #   - Node.js: Managed by fnm, default pinned in providers/toolchain.py; the
 #              brew/pacman package is only the bootstrap npm
 #   - Python: Managed by uv
-#   - Go: The go.dev tarball, unpacked over /usr/local/go (see runtimes.go.min_version)
+#   - Go: The go.dev tarball, unpacked into ~/.local/share/goroot (see runtimes.go.version)
 #   - Rust: Installed via rustup, only where a tool set or profile names rust
 #           under runtimes. Every other box has the toolchain removed.
 #

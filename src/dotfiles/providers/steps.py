@@ -54,6 +54,7 @@ from dotfiles.processes import run
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import schedule
+from dotfiles.providers import toolchain
 from dotfiles.providers.sysconfig import State
 from dotfiles.providers.sysconfig import current_user
 from dotfiles.resources import Repair
@@ -621,6 +622,38 @@ def write_git_template_hooks() -> Result:
     if stuck:
         detail += f'; {len(stuck)} copies still run any repo config, because they could not be written: {", ".join(stuck)}'
     return Result(True, detail, kind=Kind.PARTIALLY_APPLIED if stuck else Kind.APPLIED)
+
+
+USR_LOCAL_GO = Path('/usr/local/go')
+"""Where older installs of this repo unpacked go.dev's tarball, as root."""
+
+
+def usr_local_go_removed() -> State:
+    """Whether the root-owned Go in /usr/local/go is still there. No PATH from this repo names it."""
+    if not USR_LOCAL_GO.exists():
+        return State(Verdict.MATCHED)
+    return State(Verdict.STALE, f'{USR_LOCAL_GO} still holds a Go that nothing runs, beside {toolchain.go_root()}')
+
+
+def remove_usr_local_go(privilege: Escalates) -> Result:
+    """Remove the old tree, once the home Go runs, so a box is never left with no Go."""
+    home_go = toolchain.go_root() / 'bin' / 'go'
+    if not home_go.is_file():
+        return Result(
+            False,
+            f'{home_go} is not installed, and the toolchains stage that installs it has not run',
+            kind=Kind.PREREQUISITE_MISSING,
+            refused=True,
+        )
+    try:
+        removed = privilege.run(
+            ['rm', '-rf', str(USR_LOCAL_GO)], reason=f'remove the Go in {USR_LOCAL_GO}, which now installs under the home'
+        )
+    except PrivilegeUnavailable:
+        return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
+    if not removed.ok:
+        return Result(False, f'could not remove {USR_LOCAL_GO}: {removed.transcript.strip()}', kind=Kind.WRITE_FAILED)
+    return Result(True, f'{USR_LOCAL_GO} removed', kind=Kind.APPLIED)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1501,6 +1534,7 @@ STEPS: dict[str, tuple[Observer, Applier]] = {
     'windows-fonts': (anywhere(windows_fonts), unprivileged(write_fontconfig)),
     'windows-terminal-resize-keys': (anywhere(windows_terminal_resize_keys), unprivileged(unbind_windows_terminal_resize_keys)),
     'git-template-hooks': (anywhere(git_template_hooks), unprivileged(write_git_template_hooks)),
+    'usr-local-go-removed': (anywhere(usr_local_go_removed), escalating(remove_usr_local_go)),
     'psql-linked': (anywhere(psql_linked), unprivileged(link_psql)),
     'port-selections': (anywhere(port_selections), escalating(select_ports)),
     'etc-hosts-sudo-grant': (anywhere(hosts_write_granted), escalating(grant_hosts_write)),

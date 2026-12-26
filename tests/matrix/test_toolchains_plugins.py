@@ -62,13 +62,10 @@ RUNTIMES: dict[str, Any] = {
     'cargo_packages': [{'name': 'ripgrep', 'command': 'rg'}],
     'npm_globals': {'lsp': [{'name': 'bash-language-server'}]},
 }
-"""One catalog carrying a tool for each runtime, and a floor for one of them.
+"""One catalog carrying a tool for each runtime, and a floor for rust.
 
-Rust is the runtime the floor is declared for because its `installed_at` is
-`~/.local/share/cargo/bin/rustc`, inside the sandbox's home. Go declares
-`installed_at=/usr/local/go/bin/go`, an absolute path outside any sandbox, so a
-floor asserted against Go would be asserted against whatever the developer's
-`/usr/local` holds.
+Rust's `installed_at` is `~/.local/share/cargo/bin/rustc`, inside the sandbox's home,
+so the floor is asserted against a binary the test placed.
 """
 
 PLUGINS: dict[str, Any] = {
@@ -420,13 +417,11 @@ def test_a_go_on_path_cannot_satisfy_the_toolchain_a_fixed_path_answers_for(
     """Go declares `installed_at`, so the question is where it was unpacked and not
     what `which` finds. A container picked up Arch's `go` package transitively,
     `which go` answered `/usr/sbin/go`, and the toolchain reported itself installed
-    while `/usr/local/go` did not exist — so every Go tool built against a runtime
+    while the repo's own Go did not exist — so every Go tool built against a runtime
     this repo had not put there.
 
-    Asserted as the version that must *not* appear, which is the one claim that
-    holds on both kinds of machine: `/usr/local/go` is outside every sandbox, so
-    whether Go is present here is the developer's business and whether this stub
-    answered for it is not.
+    Asserted as the version that must *not* appear: the stub on PATH answers go9.9.9,
+    and the toolchain's row never quotes it.
     """
     only_the_sandbox_on_path(sandbox, monkeypatch)
     sandbox.declare(packages=RUNTIMES, profile={**BARE, 'go_tools': ['task']})
@@ -436,24 +431,6 @@ def test_a_go_on_path_cannot_satisfy_the_toolchain_a_fixed_path_answers_for(
 
     assert 'go-toolchain/go' in unwrapped(ran.stderr)
     assert 'go9.9.9' not in unwrapped(ran.stderr)
-
-
-def test_the_runtimes_that_install_under_home_ask_for_no_password(
-    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation]
-) -> None:
-    """Go is the one runtime whose repair escalates, because it is unpacked over
-    `/usr/local/go`; rust, node and uv install under `$HOME`. `privileged` is a
-    static fact on the change, which is what lets a read-only verb state the count
-    without acquiring anything — and a plan of two missing runtimes states nought.
-    """
-    only_the_sandbox_on_path(sandbox, monkeypatch)
-    sandbox.declare(packages=RUNTIMES, profile={**RUST, 'npm_globals': ['bash-language-server']})
-
-    ran = cli('toolchains', 'plan', '--json')
-    findings = resource(ran, 'toolchains')['findings']
-
-    assert sorted(change['item'] for change in findings) == ['node-toolchain/node', 'rust-toolchain/rust']
-    assert [change['item'] for change in findings if change['privileged']] == []
 
 
 # ─────────────────────────────────────────────────────────────────────────────

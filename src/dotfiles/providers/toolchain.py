@@ -4,8 +4,8 @@ Four unrelated mechanisms wearing one word, which is why this is four functions
 rather than an engine with the variation pushed into a data class. uv is the
 pinned release's archive, checked against the sha256 astral publishes beside it;
 rustup publishes an install script and is one more caller of `providers/script.py`;
-Go publishes a tarball that belongs under `/usr/local`, making it the one runtime
-whose install needs root; Node is whatever fnm pins as its default alias, and fnm
+Go publishes a tarball, unpacked under the home as every other runtime is, so no
+runtime's install needs root; Node is whatever fnm pins as its default alias, and fnm
 itself arrives as a cargo package earlier in the same run.
 
 *Which* of them a machine needs is not decided here. `registry.ToolchainProvider`
@@ -48,9 +48,6 @@ from dotfiles.coordinates import MACPORTS_PORT
 from dotfiles.coordinates import OSFamily
 from dotfiles.coordinates import Target
 from dotfiles.output import err_console
-from dotfiles.privilege import Escalates
-from dotfiles.privilege import PrivilegeUnavailable
-from dotfiles.privilege import refusal
 from dotfiles.processes import Output
 from dotfiles.providers import BIN_DIR
 from dotfiles.providers import Kind
@@ -430,7 +427,20 @@ GO_DOWNLOAD_URL = 'https://go.dev/dl'
 GO_RELEASES_URL = 'https://go.dev/dl/?mode=json&include=all'
 """Every release go.dev has published. The list without `include=all` holds only the
 newest patch of each current line, so a pinned patch drops off it at the next release."""
-GO_ROOT = Path('/usr/local/go')
+
+GO_ROOT_HOME = Path('.local/share/goroot')
+"""Where the Go toolchain unpacks, relative to home.
+
+Under the home, so raising it on a pin move needs no root, and an unattended apply
+with no terminal for sudo still converges it. `.local/share/go` is GOPATH, and Go
+warns where GOROOT and GOPATH are one directory.
+"""
+
+
+def go_root() -> Path:
+    """The Go toolchain's directory. A function so a test can move `HOME`."""
+    return Path.home() / GO_ROOT_HOME
+
 
 GO_ENV_SECONDS = 10.0
 """`go env` reads and writes one small file — no proxy, no network — so this
@@ -439,7 +449,7 @@ bounds a stuck subprocess rather than a slow download."""
 GO_BIN = tool_homes.relative_place('GOPATH') / 'bin'
 """Where `go install` writes, relative to home: `GOPATH/bin`, with GOPATH where `tool_homes` puts it.
 
-Beside `GO_ROOT` rather than in `gotool` because `TOOL_PATH_DIRS` has to name it
+Beside `GO_ROOT_HOME` rather than in `gotool` because `TOOL_PATH_DIRS` has to name it
 and cannot import a module that imports this one. `gotool.gobin()` reads it from
 here, so the two cannot come apart.
 """
@@ -448,12 +458,10 @@ here, so the two cannot come apart.
 def go_command() -> str | None:
     """The `go` this repo installed, in preference to whatever PATH offers.
 
-    `shutil.which` asks a different question, and both fleet machines answer it
-    wrong. `.zshrc` added `/usr/local/go/bin` on Linux only, so a Mac found no
-    `go` at all; an Arch shell that never sourced `.zshrc` found the pacman
-    `/usr/bin/go` instead. The Mac then reports every Go tool unmeasurable, and
-    Arch reads their build info with a toolchain this repo did not install while
-    the one it did sits unused.
+    `shutil.which` asks a different question. A shell that never sourced `.zshrc`
+    finds whatever PATH offers, such as Arch's pacman `/usr/bin/go`, or no `go` at
+    all. A run would then read every Go tool's build info with a toolchain this repo
+    did not install, or report every Go tool unmeasurable.
 
     `resources/toolchains.py` reached this rule from the other side — ask the
     provider where it put the runtime, never PATH what it can see. A measurement
@@ -462,7 +470,7 @@ def go_command() -> str | None:
     Falls back to PATH so a machine whose Go came from elsewhere still measures,
     and answers None where there is no `go` at all.
     """
-    installed = GO_ROOT / 'bin' / 'go'
+    installed = go_root() / 'bin' / 'go'
     if installed.is_file():
         return str(installed)
     return shutil.which('go')
@@ -481,23 +489,22 @@ def gonosumdb(declaration: catalog.Catalog) -> str:
     return ','.join(f'github.com/{owner}/*' for owner in owners)
 
 
-def install_go(target: Target, privilege: Escalates, *, offline: bool, module_env: str, version: str = '') -> Result:
-    """The Go release `runtimes.go` pins, unpacked over `/usr/local/go`.
+def install_go(target: Target, *, offline: bool, module_env: str, version: str = '') -> Result:
+    """The Go release `runtimes.go` pins, unpacked into `go_root()`.
 
     Go is the one runtime with no version manager of its own, so this is the
     manager: take the pinned release, or what go.dev calls current where none is
-    pinned, fetch the tarball, and replace the whole tree. `/usr/local/go` because that is where go.dev puts it on macOS
-    and Linux alike, so there is no platform branch to write.
+    pinned, fetch the tarball, and replace the whole tree. A Go tarball runs from
+    any directory, so one home-relative root serves macOS and Linux alike.
 
     The tarball must match the SHA-256 go.dev publishes, whichever source it came
     from, and a value that cannot be read refuses the install. go.dev answers that
     itself, where the tarball redirects to dl.google.com, so the value is readable
     wherever the version is and holds a copy left in `$HOME` to the same check.
 
-    Moving it is a change to `GO_ROOT` and to `.zshenv`, and to nothing else:
-    `TOOL_PATH_DIRS`, `go_command` and the registry's `installed_at` all read it
-    from there. `.zshenv` is the one copy that cannot, and `tests/cli/test_apply.py`
-    is what holds it in step.
+    Moving it is a change to `GO_ROOT_HOME` and to the shell files that name its
+    `bin`: `TOOL_PATH_DIRS`, `go_command` and the registry's `installed_at` all read
+    it from here. `tests/cli/test_apply.py` holds `.zshenv` in step.
     """
     if offline:
         return Result(
@@ -516,7 +523,10 @@ def install_go(target: Target, privilege: Escalates, *, offline: bool, module_en
     if published is None:
         return Result(False, f'could not read the SHA-256 of {archive_name} from {GO_RELEASES_URL}', kind=Kind.UNVERIFIED)
 
-    with tempfile.TemporaryDirectory(prefix='dotfiles-go-') as scratch:
+    root = go_root()
+    root.parent.mkdir(parents=True, exist_ok=True)
+    # Beside the root rather than under /tmp, so `replace_goroot` swaps it in by rename.
+    with tempfile.TemporaryDirectory(prefix='dotfiles-go-', dir=root.parent) as scratch:
         staging = Path(scratch)
         archive = tarball(archive_name, staging)
         if archive is None:
@@ -534,16 +544,17 @@ def install_go(target: Target, privilege: Escalates, *, offline: bool, module_en
         if not (unpacked / 'go' / 'bin' / 'go').is_file():
             return Result(False, f'{archive_name} carries no go/bin/go', kind=Kind.ARCHIVE_INCOMPLETE)
 
-        replaced = replace_goroot(unpacked / 'go', privilege)
+        replaced = replace_goroot(unpacked / 'go')
         if not replaced.ok:
             return replaced
 
-    installed = processes.run([str(GO_ROOT / 'bin' / 'go'), 'version'], output=Output.QUIET)
+    go = root / 'bin' / 'go'
+    installed = processes.run([str(go), 'version'], output=Output.QUIET)
     if not installed.ok:
-        return Result(False, f'{GO_ROOT / "bin" / "go"} does not run after installing {release}', kind=Kind.VERIFY_FAILED)
+        return Result(False, f'{go} does not run after installing {release}', kind=Kind.VERIFY_FAILED)
 
-    put_on_path(GO_ROOT / 'bin')
-    set_go_env(go_env_wanted(module_env), GO_ROOT / 'bin' / 'go')
+    put_on_path(root / 'bin')
+    set_go_env(go_env_wanted(module_env), go)
     return Result(True, installed.transcript.strip(), kind=Kind.APPLIED)
 
 
@@ -598,30 +609,30 @@ def tarball(name: str, into: Path) -> Path | None:
     return None
 
 
-def replace_goroot(unpacked: Path, privilege: Escalates) -> Result:
+def replace_goroot(unpacked: Path) -> Result:
     """Swap the whole tree, which is the only supported way to move Go versions.
 
-    Unpacked as this user first and copied in as root, rather than handing the
-    tar to `sudo tar -C /usr/local`: `archives.unpack` extracts under
-    `filter='data'`, which refuses absolute paths, `..` traversal and device
-    nodes. This is an archive off the internet, unpacked as root.
+    Two renames on one filesystem, so a build that starts during the swap finds no
+    tree for two system calls rather than half a tree for the length of a copy.
+    `archives.unpack` has already extracted under `filter='data'`, which refuses
+    absolute paths, `..` traversal and device nodes in an archive off the internet.
 
-    `cp -a` keeps the unpacking user as owner, so `chown` hands the tree to root:
-    every Go tool is built with this compiler, and a process running as this user
-    has no business rewriting it.
+    The user owns the tree, as rustup's toolchains and every binary in GOPATH/bin
+    are. Root owning this one compiler would guard nothing that PATH, which the user
+    also writes, does not already hand over.
     """
+    root = go_root()
+    retired = root.with_name(f'{root.name}.retired')
+    shutil.rmtree(retired, ignore_errors=True)
     try:
-        removed = privilege.run(['rm', '-rf', str(GO_ROOT)], reason=f'replace the Go toolchain in {GO_ROOT}')
-        if not removed.ok:
-            return Result(False, f'could not remove {GO_ROOT}: {removed.transcript.strip()}', kind=Kind.WRITE_FAILED)
-        placed = privilege.run(['cp', '-a', str(unpacked), str(GO_ROOT)], reason=f'install the Go toolchain into {GO_ROOT}')
-        if placed.ok:
-            placed = privilege.run(['chown', '-R', '0:0', str(GO_ROOT)], reason=f'make root the owner of {GO_ROOT}')
-    except PrivilegeUnavailable:
-        return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
-
-    if not placed.ok:
-        return Result(False, f'could not write {GO_ROOT}: {placed.transcript.strip()}', kind=Kind.WRITE_FAILED)
+        if root.exists():
+            root.rename(retired)
+        unpacked.rename(root)
+    except OSError as refused:
+        if retired.exists() and not root.exists():
+            retired.rename(root)
+        return Result(False, f'could not place Go at {root}: {refused}', kind=Kind.WRITE_FAILED)
+    shutil.rmtree(retired, ignore_errors=True)
     return Result(True, '', kind=Kind.APPLIED)
 
 
@@ -664,9 +675,9 @@ def set_go_env(settings: dict[str, str], go: str | Path | None = None) -> Result
     non-interactively and never source one.
 
     **Takes the binary where the caller has one.** `install_go` has just unpacked
-    and verified `GO_ROOT/bin/go`, so resolving a second time there asks a
+    and verified `go_root()/bin/go`, so resolving a second time there asks a
     question already answered — and answers it differently on a machine with no
-    Go at `GO_ROOT`, which is every CI runner. Resolving unconditionally made this
+    Go at `go_root()`, which is every CI runner. Resolving unconditionally made this
     a no-op under the installer's own test: `go_command` fell through to a PATH
     with no `go` on it, returned None, and the write never happened. Green on a
     developer Mac that has Go, red on ubuntu-latest that does not.
@@ -683,7 +694,7 @@ def set_go_env(settings: dict[str, str], go: str | Path | None = None) -> Result
     """
     binary = str(go) if go else go_command()
     if not binary:
-        return Result(False, f'there is no go at {GO_ROOT / "bin" / "go"} to configure', kind=Kind.PREREQUISITE_MISSING)
+        return Result(False, f'there is no go at {go_root() / "bin" / "go"} to configure', kind=Kind.PREREQUISITE_MISSING)
     assignments = [f'{name}={value}' for name, value in settings.items()]
     written = processes.run([binary, 'env', '-w', *assignments], output=Output.QUIET, timeout=GO_ENV_SECONDS)
     if not written.ok:
@@ -837,7 +848,7 @@ TOOL_PATH_DIRS = (
     under_home(BIN_DIR),
     under_home(CARGO_BIN),
     under_home(GO_BIN),
-    str(GO_ROOT / 'bin'),
+    under_home(GO_ROOT_HOME / 'bin'),
     str(MACPORTS_PORT.parent),
     '/opt/local/sbin',
     '/opt/homebrew/bin',

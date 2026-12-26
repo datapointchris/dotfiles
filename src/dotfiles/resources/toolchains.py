@@ -173,7 +173,7 @@ class ToolchainsResource:
             # home is answered by that path, and `which` is a different question:
             # Arch's `go` package arrived transitively in a container, `which go`
             # found /usr/sbin/go, and this reported the toolchain present while
-            # /usr/local/go did not exist — so every Go tool built against a
+            # the repo's own Go did not exist — so every Go tool built against a
             # runtime this repo had not installed. The provider already knew; only
             # this second measurement did not ask it.
             found = registry.toolchain_evidence(item, session)

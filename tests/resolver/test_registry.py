@@ -236,23 +236,16 @@ def test_a_system_package_needs_root_where_the_manager_that_installs_it_runs_thr
     assert registry.needs_root(item('system', 'tesseract', entry), on(platform)) is escalates
 
 
-def test_the_go_runtime_is_the_only_one_that_needs_root() -> None:
-    """It unpacks over `/usr/local/go`; every other runtime installs under `$HOME`.
+def test_no_runtime_needs_root() -> None:
+    """Every runtime installs under `$HOME`, so an apply with no terminal for sudo still raises one.
 
-    Go could too, but `.zshenv` and `toolchain.TOOL_PATH_DIRS`
-    all name `/usr/local/go/bin`, so moving it is a change to every one of them
-    and to every machine already built.
+    A scoped `packages apply --package <tool>` plans the runtime that tool needs, and a
+    root-only runtime there failed every unattended install on a pin move.
     """
     runtimes = {provider.name: provider for provider in registry.for_resource('toolchains')}
     needs_root = {name: provider.needs_root(None, on('archlinux')) for name, provider in runtimes.items()}  # type: ignore[arg-type]
 
-    assert needs_root == {
-        'go-toolchain': True,
-        'rust-toolchain': False,
-        'swift-toolchain': False,
-        'uv-toolchain': False,
-        'node-toolchain': False,
-    }
+    assert needs_root == dict.fromkeys(runtimes, False)
 
 
 def test_every_runtime_can_actually_install_itself() -> None:
@@ -516,12 +509,9 @@ def test_the_go_toolchain_is_answered_by_where_it_is_unpacked(tmp_path, monkeypa
     """`which` answers a different question than the declaration asks.
 
     A container picked up Arch's `go` package transitively, so `which go` found
-    `/usr/sbin/go` and the toolchain reported itself installed while
-    `/usr/local/go` did not exist — every Go tool then built against a runtime this
-    repo had not put there, and nothing measuring the version noticed.
-
-    Still live on the fleet rather than a container artifact: an Arch box reached
-    over ssh resolves `/usr/bin/go` at go1.26.6 while `GO_ROOT` holds go1.26.5.
+    `/usr/sbin/go` and the toolchain reported itself installed while the repo's own
+    Go did not exist — every Go tool then built against a runtime this repo had not
+    put there, and nothing measuring the version noticed.
     """
     shadowing = tmp_path / 'bin'
     shadowing.mkdir()
@@ -545,7 +535,7 @@ def test_the_go_toolchain_is_answered_by_where_it_is_unpacked(tmp_path, monkeypa
 def test_the_registered_go_toolchain_names_the_path_everything_else_names() -> None:
     """One constant behind every naming of the Go root.
 
-    `toolchain.GO_ROOT` is the source: `TOOL_PATH_DIRS` derives from it,
+    `toolchain.GO_ROOT_HOME` is the source: `TOOL_PATH_DIRS` derives from it,
     `go_command` resolves through it, and this registration reads it rather than
     respelling it. `.zshenv` is the one copy that cannot import Python, and
     `tests/cli/test_apply.py` is what holds it to the list.
@@ -553,8 +543,8 @@ def test_the_registered_go_toolchain_names_the_path_everything_else_names() -> N
     provider = registry.named('go-toolchain')
 
     assert isinstance(provider, registry.GoToolchain)
-    assert provider.installed_at == str(toolchain.GO_ROOT / 'bin' / 'go')
-    assert str(toolchain.GO_ROOT / 'bin') in toolchain.TOOL_PATH_DIRS
+    assert provider.installed_at == str(Path('~') / toolchain.GO_ROOT_HOME / 'bin' / 'go')
+    assert toolchain.under_home(toolchain.GO_ROOT_HOME / 'bin') in toolchain.TOOL_PATH_DIRS
 
 
 def test_rust_is_answered_by_the_cargo_bin_rustup_installs_into(tmp_path, monkeypatch) -> None:

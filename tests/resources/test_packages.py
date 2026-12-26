@@ -1935,7 +1935,7 @@ def fake_go(monkeypatch: pytest.MonkeyPatch, directory: Path, *built: tuple[str,
     `installed_modules` resolves through `toolchain.go_command`, which prefers the
     Go this repo unpacked over anything PATH offers — that is the whole point of
     it, and it means a stub reachable only by PATH is silently stepped over on any
-    machine that has a real /usr/local/go.
+    machine whose home holds the repo's own Go.
     """
     lines = []
     for binary, module in built:

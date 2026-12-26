@@ -18,11 +18,11 @@ fi
 # where the wrong node bites — life pins 24 and its vitest suite fails
 # outright on 26. --use-on-cd in .zshrc handles per-directory overrides on top.
 #
-# /usr/local/go/bin is the Go toolchain itself, and it belongs here rather than
-# only in .zshrc for the same reason as fnm. It was in neither file on macOS, so
-# `go` was on no PATH this machine has: gopls failed to load every Go workspace,
-# and `dotfiles check` reported all 18 declared Go tools unmeasurable because
-# nothing could run `go version -m` to read them.
+# $HOME/.local/share/goroot/bin is the Go toolchain itself, and it belongs here
+# rather than only in .zshrc for the same reason as fnm. Without it `go` is on no
+# PATH a non-interactive shell has: gopls fails to load every Go workspace, and
+# `dotfiles check` reports every declared Go tool unmeasurable because nothing can
+# run `go version -m` to read them.
 #
 # /opt/homebrew is Homebrew's prefix on Apple silicon, and no macOS default PATH
 # names it, where Intel's /usr/local/bin is on every one. /opt/local is MacPorts',
@@ -31,7 +31,7 @@ fi
 # The cargo and Go bins come from the homes the file above set. Held to
 # toolchain.TOOL_PATH_DIRS by tests/cli/test_apply.py, which is the only thing that
 # stops this line and that tuple drifting apart again.
-export PATH="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local/share/npm/bin:$HOME/.local/bin:$CARGO_HOME/bin:$GOPATH/bin:/usr/local/go/bin:/opt/local/bin:/opt/local/sbin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"
+export PATH="$HOME/.local/share/fnm/aliases/default/bin:$HOME/.local/share/npm/bin:$HOME/.local/bin:$CARGO_HOME/bin:$GOPATH/bin:$HOME/.local/share/goroot/bin:/opt/local/bin:/opt/local/sbin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"
 
 # terraform checks for a new release on each run, and keeps that check in
 # ~/.terraform.d, which no variable moves.
