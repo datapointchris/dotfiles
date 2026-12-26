@@ -215,6 +215,23 @@ looks no deeper than the pane's child, where the board sits. An adapter in
 `~/.config/tmux-restore/agents/` saves such a pane as the conversation's resume command followed by
 the board's own, so quitting the conversation lands back in the board, as it did before.
 
+**When a coordinator had work running, its pane comes back taking one turn.** A reboot kills each
+coordinator's background waits, Monitors and cron jobs with its process, and tmux restores none of
+tmuxctl's pane marks. Restored idle, a coordinator would hold its build until a person typed. So
+`configs/common/.config/tmux-restore/agents/claude.sh` replaces the stock claude adapter and wraps
+its resume command. It appends a first prompt under two conditions:
+
+- the pane carries `@place_role coordinator`
+- the session's registry entry reads `busy`, or `shell`, which means it sits at its prompt with
+  background shells running
+
+The prompt says the session was restored. It then asks the session to claim its pane again, read
+where its work stands from its records, re-arm each open wait and re-announce its name.
+
+*Rejected:* a first prompt for every restored session. It would start a turn in sessions that the
+user had left cold, and each turn pays for a whole context. The adapter leaves out a coordinator
+reading `idle` for the same reason, because it has no wait to re-arm.
+
 **The save at shutdown runs before anything is stopped.** `tmux-shutdown-save`, run by its user
 unit, holds a logind delay lock and saves on `PrepareForShutdown`. logind waits up to
 `InhibitDelayMaxSec`, 5 s by default. The save, its hooks and the prune after it have to finish
