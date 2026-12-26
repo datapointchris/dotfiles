@@ -41,6 +41,6 @@ Ghostty window *outside* tmux are lost.
   errors. Concatenating Ghostty's uniform block with the shader body and running it through
   `glslc -fshader-stage=fragment` catches syntax and type errors in a second.
 - Ghostty resolves `custom-shader` relative paths against the config file's *realpath*, while
-  `config-file` resolves against the symlink's directory. A shader stored in this repo therefore
-  resolves through the symlink back into the repo, which works on any machine and any clone
-  location.
+  `config-file` resolves against the symlink's directory. A shader stored beside the config in this
+  repo therefore resolves through the symlinks into the current generation's copy of the same tree,
+  which works on any machine and any clone location.

@@ -1,0 +1,13 @@
+# projects — machine config.
+#
+# Database mode: no api key, so every command reads and writes the SQLite database
+# under ~/.local/share/projects, and nothing written here travels to an API. An
+# overlay whose machines share a projects API carries its own copy of this file,
+# and its copy replaces this one.
+#
+# A template, because projects reads the registry that dotfiles' own
+# repos_registry setting names, and REPOS_REGISTRY renders from that setting. A
+# machine that moves its registry changes that one setting, and this file follows
+# on the next apply. A bare key, so it stays above any [section] added later —
+# TOML reads anything after one as belonging to it.
+repos_registry = "${REPOS_REGISTRY}"

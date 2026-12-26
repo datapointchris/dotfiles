@@ -219,8 +219,9 @@ reports it missing on a box whose overlay declares it.
 
 safekeep restores it rather than an installer writing it, so a machine part way
 through a rebuild is legitimately without one. Both consumers guard on the file
-existing. `dotfiles symlinks apply` removes only links that resolve into the
-repo, so a real file there survives every run untouched.
+existing. `dotfiles symlinks apply` removes only links that resolve into
+`~/.local/share/dotfiles/generations/`, so a real file there survives every run
+untouched.
 
 The split to hold to is mechanism versus values. Mounting a Windows share is a
 WSL capability, so `mount-cifs` lives in `shell/virtualization/wsl/wsl.sh` and takes the

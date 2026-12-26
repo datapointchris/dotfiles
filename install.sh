@@ -28,6 +28,13 @@ die() {
   exit 1
 }
 
+# 2 rather than die's 1, so a caller can tell an argument this script refuses
+# from a bootstrap that ran and failed.
+usage_error() {
+  echo "install.sh: $*" >&2
+  exit 2
+}
+
 require() {
   command -v "$1" >/dev/null || die "$1 is required — install it with the OS package manager, then re-run"
 }
@@ -39,6 +46,9 @@ Usage: ./install.sh
 Puts uv and the dotfiles CLI on this machine and stops. Converging the machine
 is `dotfiles apply`, which this prints and never runs; selectors and every other
 flag belong to the CLI: `dotfiles apply --help`.
+
+Exits 0 once the CLI is installed, 1 when the bootstrap fails, and 2 for an
+argument it does not take.
 EOF
   exit 0
 }
@@ -46,7 +56,7 @@ EOF
 while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help) usage ;;
-    *) die "unknown argument: $1 — phases and their flags live on \`dotfiles apply\`, which this prints" ;;
+    *) usage_error "unknown argument: $1 — phases and their flags live on \`dotfiles apply\`, which this prints" ;;
   esac
 done
 

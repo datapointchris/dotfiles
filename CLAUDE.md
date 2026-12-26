@@ -191,8 +191,10 @@ question is whether this machine wants it. Expensive payload stays a tool set or
 program finds by path and cannot branch on (hyprland, waybar, ghostty) stays a coordinate variant.
 
 **This repo does not use `stow`.** After adding, removing or renaming anything under `configs/`,
-`apps/` or `shell/`, run `dotfiles symlinks apply` — idempotent, one verb for the whole declaration.
-It decides per link and never unlinks everything first: a remove-everything pass gave Hyprland a
+`apps/` or `shell/`, land the commit, then run `dotfiles update`. The installed engine deploys its
+packaged base, so `dotfiles symlinks apply` alone never carries a repo edit. `update` rebuilds the
+engine from the clone's HEAD and runs `dotfiles symlinks apply`, idempotent and one verb for the
+whole declaration. It decides per link and never unlinks everything first: a remove-everything pass gave Hyprland a
 window to find its config gone and write itself a default. `link_into_home` in `generations.py`
 skips a link that already goes through `current`. Stale symlinks show as Neovim "module not found" or
 a config not being picked up.

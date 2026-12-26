@@ -32,8 +32,6 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from dotfiles import bundle_service
 from dotfiles import catalog as catalogs
 from dotfiles import coordinates as axes
@@ -123,7 +121,6 @@ def declaration(
     findings.extend(colliding_variants(root))
     findings.extend(templates(root, points))
     for tree in (root, *(machine.overlays if machine else ())):
-        findings.extend(registry_paths(tree))
         findings.extend(bundle_service_tables(tree))
         findings.extend(schedule_declared(tree))
         findings.extend(network_declared(tree))
@@ -515,57 +512,6 @@ def git_variants(root: Path) -> list[Finding]:
     shipped |= {path.name for path in common.parent.glob('*.gitconfig')} | FIXED_GIT_INCLUDES
     for name in sorted(included - shipped):
         findings.append(Finding('gitconfig', Severity.WARNING, f'{COMMON_GITCONFIG} includes {name!r}, which no variant ships'))
-    return findings
-
-
-def yaml_mapping(text: str) -> dict[str, Any]:
-    """A YAML config as a mapping, empty for anything that is not one.
-
-    An empty document parses to None and a list parses to a list; neither declares
-    a key, and `.get` on either is an AttributeError rather than a finding.
-    """
-    parsed = catalogs.parse_yaml(text)
-    return parsed if isinstance(parsed, dict) else {}
-
-
-REGISTRY_KEY = 'repos_registry'
-PARSEABLE_CONFIGS: dict[str, Callable[[str], dict[str, Any]]] = {
-    '.toml': tomllib.loads,
-    '.yml': yaml_mapping,
-    '.yaml': yaml_mapping,
-}
-
-
-def registry_paths(root: Path) -> list[Finding]:
-    """Every config in one tree that names the repo registry names the same file.
-
-    The deployed file *is* the tree's file, so each tool that reads the registry
-    carries the literal, and a tree writes it out once per tool. Repeating it is the
-    accepted cost. This keeps the copies from drifting: they all resolve on the same
-    machine, and a tool reading the odd one out answers about a different set of
-    repos. An overlay that keeps the registry elsewhere carries its own copy of each
-    such file, which replaces base's whole.
-
-    Only `.toml`, `.yml` and `.yaml` are read, which is every format a tool config
-    here is written in. Parsed rather than matched, so a commented-out example is
-    correctly not a declaration.
-    """
-    findings: list[Finding] = []
-    named: dict[str, str] = {}
-    for config in sorted((root / 'configs').rglob('*')):
-        parse = PARSEABLE_CONFIGS.get(config.suffix)
-        if parse is None or not config.is_file():
-            continue
-        try:
-            declared = parse(config.read_text()).get(REGISTRY_KEY)
-        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, yaml.YAMLError) as unreadable:
-            findings.append(Finding('registry', Severity.ERROR, f'{config.relative_to(root)} cannot be read — {unreadable}'))
-            continue
-        if declared:
-            named[str(config.relative_to(root))] = str(declared)
-    if len(set(named.values())) > 1:
-        disagreement = '; '.join(f'{where} says {path}' for where, path in sorted(named.items()))
-        findings.append(Finding('registry', Severity.ERROR, f'{root} names more than one registry — {disagreement}'))
     return findings
 
 

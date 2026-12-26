@@ -285,52 +285,6 @@ def configs_tree(root: Path, *, configs: dict[str, str]) -> Path:
     return root
 
 
-REGISTRY = '~/.config/repos.json'
-
-
-def test_two_registries_in_one_tree_is_an_error(tmp_path: Path) -> None:
-    """Every copy in a tree can reach one box, so a tool reading the odd one out
-    answers about a different set of repos and says nothing about having done so."""
-    root = configs_tree(
-        tmp_path,
-        configs={
-            'common/.config/alpha/config.toml': f'repos_registry = "{REGISTRY}"\n',
-            'virtualization/wsl/.config/beta/config.yml': 'repos_registry: ~/elsewhere/repos.json\n',
-        },
-    )
-
-    assert messages(validate.declaration(root), Severity.ERROR) == [
-        f'{root} names more than one registry — '
-        'configs/common/.config/alpha/config.toml says ~/.config/repos.json; '
-        'configs/virtualization/wsl/.config/beta/config.yml says ~/elsewhere/repos.json'
-    ]
-
-
-def test_a_commented_out_or_empty_config_is_not_a_declaration(tmp_path: Path) -> None:
-    """Parsed rather than matched. Every one of these files carries a comment
-    explaining the key, and an empty document or a list declares no key at all."""
-    root = configs_tree(
-        tmp_path,
-        configs={
-            'common/.config/syncer/config.toml': '# repos_registry = "~/elsewhere.json"\ndefault_policy = "standard"\n',
-            'common/.config/gh-dash/config.yml': '# repos_registry: somewhere\n',
-            'common/.config/aerc/accounts.yml': '',
-            'common/.config/zk/tags.yaml': '- one\n- two\n',
-        },
-    )
-
-    assert validate.declaration(root) == ()
-
-
-def test_a_config_that_will_not_parse_is_an_error(tmp_path: Path) -> None:
-    """Reported rather than raised, so one unparseable file is a finding beside the others."""
-    root = configs_tree(tmp_path, configs={'common/.config/alpha/config.toml': 'repos_registry = "unterminated\n'})
-
-    assert [message.split(' — ')[0] for message in messages(validate.declaration(root), Severity.ERROR)] == [
-        'configs/common/.config/alpha/config.toml cannot be read'
-    ]
-
-
 DOTFILES_CONFIG = '.config/dotfiles/config.toml'
 STATED = '[schedule]\nenabled = false\n\n[network]\nblocked = []\n'
 """What every dotfiles config states, so a tree that omits it reports that instead of what a test is about."""

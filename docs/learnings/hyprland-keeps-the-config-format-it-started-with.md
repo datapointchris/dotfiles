@@ -42,9 +42,9 @@ restarted.
 
 ## Key Learnings
 
-- Remove `hyprland.conf` only after the session is on Lua. A legacy session whose config
-  disappears writes itself a default config on its next reload, through the dangling
-  symlink and into the repo checkout.
+- Remove `hyprland.conf` only after the session is on Lua. The apply that drops it removes
+  its link, and a legacy session whose config disappears writes itself a default config on
+  its next reload, as a real file at `~/.config/hypr/hyprland.conf`.
 - `Hyprland --verify-config -c ~/.config/hypr/hyprland.lua` checks a config against the
   installed build without starting a compositor. It names the file and line of each error.
 - `hyprctl eval` is refused under the legacy parser, so a reply of `ok` from it proves the
