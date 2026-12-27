@@ -600,9 +600,13 @@ def test_casks_install_in_one_brew_call(tmp_path: Path, fake_bin: Path, manager,
     assert [outcome.status for outcome in outcomes] == [OutcomeStatus.DONE] * 2
 
 
-def test_an_app_store_app_is_installed_by_its_numeric_id(tmp_path: Path, fake_bin: Path, manager, bootstraps) -> None:
+def test_an_app_store_app_is_installed_by_its_numeric_id(
+    tmp_path: Path, fake_bin: Path, manager, bootstraps, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`mas install Xcode` is not a command. The name is for the report and the
     bundle check; the id is the only thing the App Store answers to."""
+    # The bundle check reads the host's /Applications, so a Mac with Xcode would read it as installed
+    monkeypatch.setattr(ev, 'macos_app', lambda name: None)
     recorder = manager()
     bootstraps()
     live = session(tmp_path, {'mas_apps': [{'name': 'Xcode', 'id': 497799835}]}, MAC)
