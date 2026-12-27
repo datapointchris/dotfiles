@@ -1,8 +1,8 @@
 """Machine state with no shared mechanism behind it: one pair of functions per row.
 
 `~/Library` being visible is a file flag plus an extended attribute. The
-screenshot directory existing is a directory existing. The Xcode license is the
-one observation in the repo that genuinely needs root. OrbStack's plugin
+screenshot directory existing is a directory existing. The Xcode license is
+read from two plists, because `xcodebuild` reads it only as root. OrbStack's plugin
 directory is a JSON merge into a user config. libpq is a formula Homebrew
 installs and deliberately does not link. The Windows font path is discovered by
 asking Windows across a filesystem boundary only a WSL machine can see. Windows Terminal's settings are a JSON
@@ -20,9 +20,9 @@ sets match in both directions. A `check:`/`apply:` argv pair in the YAML would b
 a command language invented for a handful of rows, and most of them would not fit
 it.
 
-Every function here observes without escalating. `xcode_license` is the
-exception the design predicted — `xcodebuild -license status` needs root to read
-— so it reports `UNKNOWN` with the reason rather than reaching for a password
+Every function here observes without escalating. Where the direct read needs
+root, as `xcodebuild -license status` does, a row reads a record that needs no
+root, or reports `UNKNOWN` with the reason. It never reaches for a password
 from the half of the run that must never prompt.
 """
 
@@ -71,6 +71,7 @@ FINDER_INFO = 'com.apple.FinderInfo'
 ORBSTACK_PLUGINS = Path('/Applications/OrbStack.app/Contents/MacOS/xbin')
 COMMAND_LINE_TOOLS = '/Library/Developer/CommandLineTools'
 XCODE_DEVELOPER = Path('/Applications/Xcode.app/Contents/Developer')
+XCODE_LICENSE_RECORD = Path('/Library/Preferences/com.apple.dt.Xcode.plist')
 IOS_RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-'
 
 
@@ -156,14 +157,13 @@ def make_screenshots() -> Result:
 
 
 def xcode_license() -> State:
-    """The exception `check` is built to survive rather than to hide.
+    """The license the active Xcode offers, against the one this Mac last accepted.
 
-    `xcodebuild -license status` needs root, and `observe` is never handed an
-    `Escalates` — so this reports what it cannot answer instead of prompting from
-    the half of the run that must never prompt. Two cheaper questions come first,
-    because they settle it without root on every machine that has no full Xcode:
-    no `xcodebuild` at all, or an active developer directory that is the Command
-    Line Tools, means there is no license to accept.
+    `xcodebuild -license status` needs root, so this reads two plists instead.
+    The app's `LicenseInfo.plist` names the license it offers. The record under
+    `/Library/Preferences` names the last one accepted, keyed as the xcode-install
+    gem writes it. No `xcodebuild` at all, or an active developer directory that
+    is the Command Line Tools, means there is no license to accept.
     """
     if not xcodebuild_present():
         return State(Verdict.MATCHED, 'no Xcode command line tools, so no license to accept')
@@ -172,7 +172,22 @@ def xcode_license() -> State:
     if selected.ok and selected.stdout.strip() == COMMAND_LINE_TOOLS:
         return State(Verdict.MATCHED, 'Command Line Tools only, which needs no license')
 
-    return State(Verdict.UNKNOWN, 'needs root to read (xcodebuild -license status)', repair=Repair.NONE)
+    offered = plist_at(Path(selected.stdout.strip()).parent / 'Resources' / 'LicenseInfo.plist')
+    if 'licenseID' not in offered:
+        return State(Verdict.UNKNOWN, f'no license named beside {selected.stdout.strip() or "the developer directory"}', repair=Repair.NONE)
+    kind = 'GM' if offered.get('licenseType') == 'GM' else 'Beta'
+    if plist_at(XCODE_LICENSE_RECORD).get(f'IDELast{kind}LicenseAgreedTo') == offered['licenseID']:
+        return State(Verdict.MATCHED)
+    return State(Verdict.MISSING, f'Xcode license {offered["licenseID"]} not accepted')
+
+
+def plist_at(path: Path) -> dict[str, object]:
+    """A plist's top-level keys, or none where the file is absent or unreadable."""
+    with contextlib.suppress(OSError, plistlib.InvalidFileException, ValueError):
+        loaded = plistlib.loads(path.read_bytes())
+        if isinstance(loaded, dict):
+            return loaded
+    return {}
 
 
 def xcodebuild_present() -> bool:

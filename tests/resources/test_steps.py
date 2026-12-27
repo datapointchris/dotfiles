@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import shutil
 import stat
 import subprocess
@@ -114,17 +115,21 @@ def test_command_line_tools_alone_need_no_license(fake_bin: Path) -> None:
     assert steps.observe('xcode-license', ANY_RUN).verdict is Verdict.MATCHED
 
 
-def test_a_full_xcode_is_unknown_because_the_read_needs_root(fake_bin: Path) -> None:
-    """`observe` is never handed a Privilege, so the code to prompt is not
-    reachable from the half `check` runs. Saying so is the whole point of
-    `Verdict.UNKNOWN`."""
+def test_a_full_xcode_compares_the_license_it_offers_with_the_one_accepted(
+    fake_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read without root, so an apply accepts the license that an Xcode update brings."""
+    developer = tmp_path / 'Xcode.app' / 'Contents' / 'Developer'
+    (developer.parent / 'Resources').mkdir(parents=True)
+    (developer.parent / 'Resources' / 'LicenseInfo.plist').write_bytes(plistlib.dumps({'licenseID': 'EA2701', 'licenseType': 'GM'}))
+    record = tmp_path / 'com.apple.dt.Xcode.plist'
+    monkeypatch.setattr(steps, 'XCODE_LICENSE_RECORD', record)
     executable(fake_bin, 'xcodebuild')
-    executable(fake_bin, 'xcode-select', '#!/bin/sh\nprintf "/Applications/Xcode.app/Contents/Developer\\n"\n')
-    state = steps.observe('xcode-license', ANY_RUN)
+    executable(fake_bin, 'xcode-select', f'#!/bin/sh\nprintf "%s\\n" "{developer}"\n')
 
-    assert state.verdict is Verdict.UNKNOWN
-    assert state.repair is Repair.NONE
-    assert 'needs root' in state.detail
+    for accepted, verdict in (('EA2601', Verdict.MISSING), ('EA2701', Verdict.MATCHED)):
+        record.write_bytes(plistlib.dumps({'IDELastGMLicenseAgreedTo': accepted}))
+        assert steps.observe('xcode-license', ANY_RUN).verdict is verdict
 
 
 def test_xcode_becomes_the_developer_directory_only_after_its_license_is_accepted(

@@ -1072,9 +1072,9 @@ class SystemConfig(Entry):
 
     A field with a per-section default rather than a class constant, because it
     is mostly a property of the section and occasionally not: macOS preferences
-    are user-level throughout, and the Xcode license is the one step in the repo
-    whose *read* needs root. Treating a whole section as privileged would put a
-    password prompt in front of a Mac that needs none.
+    are user-level throughout, and accepting the Xcode license is a step that
+    needs root. Treating a whole section as privileged would put a password
+    prompt in front of a Mac that needs none.
     """
 
     os_family: str = ''
@@ -1279,7 +1279,7 @@ class Step(SystemConfig):
     """A piece of machine state with no shared mechanism behind it.
 
     `~/Library` being visible is a file flag, the screenshot directory existing
-    is a directory existing, the Xcode license is a `sudo` read, OrbStack's
+    is a directory existing, the Xcode license is a `sudo` write, OrbStack's
     plugin directory is a JSON merge, and the Windows font path is discovered by
     asking Windows. Five rows with nothing in common.
 

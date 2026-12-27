@@ -951,8 +951,8 @@ steps:
   - name: screenshot-directory
     description: The directory com.apple.screencapture location points at
     os_family: darwin
-  # The one observation in the repo that genuinely needs root, so `check` reports
-  # it unknown rather than prompting from the half that must never prompt.
+  # Accepting it needs root. Reading it does not, because `check` compares the
+  # license the active Xcode offers with the one recorded under /Library/Preferences.
   - name: xcode-license
     description: The Xcode license, where a full Xcode is installed
     os_family: darwin
