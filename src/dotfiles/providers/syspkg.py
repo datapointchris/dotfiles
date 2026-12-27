@@ -391,10 +391,13 @@ MANAGERS: dict[str, Manager] = {
     ),
     'mas': Manager(
         install=('mas', 'install'),
+        remove_advice='sudo mas uninstall',
+        uninstall=('mas', 'uninstall'),
         outdated=('mas', 'outdated'),
         upgrade=('mas', 'upgrade'),
         inventory=('mas', 'list'),
         calls_sudo_itself=True,
+        removes_as_root=True,
         networked=True,
     ),
     'flatpak': Manager(

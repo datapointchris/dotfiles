@@ -84,10 +84,17 @@ nothing uninstalls a uv tool or a file that no entry declares. So its row goes
 in the top-level `retired` list of `packages.yml`, in the same spelling. Every
 box's next `apply` then removes the copy through the same removal. `check`
 reports a retired copy still present as drift that `apply` repairs. The list
-takes `go:`, `release:` and `uv:` rows only, because those are the copies found
-by name. Every other installer's copy is found beside the entry that replaces
-it, and a retired row has none. `load` refuses a row that an entry also
-installs, because `apply` would install it and remove it again on every run.
+takes `go:`, `release:`, `uv:`, `cask:` and `mas:` rows only, because those are
+the copies found by name. A cask is found by its Caskroom directory and an App
+Store app by its id in `mas list`. Every other installer's copy is found beside
+the entry that replaces it, and a retired row has none. `load` refuses a row
+that an entry also installs, because `apply` would install it and remove it
+again on every run.
+
+macOS installs Pages, GarageBand and three more App Store apps on every new Mac,
+and the same list removes them. Those rows never leave, because the next new Mac
+brings the apps back. `mas uninstall` needs root, so a retired App Store row is a change that
+needs a password.
 
 ## Verification defends the transfer, not the publisher
 

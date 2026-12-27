@@ -109,11 +109,12 @@ UV_INDEXES = 'uv_indexes'
 """The `packages.yml` key mapping an index name to its URL. A declaration beside the sections, not one of them."""
 
 RETIRED = 'retired'
-"""The `packages.yml` key listing copies that no entry installs any more, which `apply` removes from every box.
+"""The `packages.yml` key listing copies that no entry installs, which `apply` removes from every box.
 
 A replacement's `supersedes` row removes the copy it takes over from. A tool
 retired with nothing in its place has no entry to carry that row, so the row
-stands here alone, in the same `<installer>:<name>` spelling.
+stands here alone, in the same `<installer>:<name>` spelling. So does an app
+that macOS installs on a new Mac and no box wants.
 """
 
 CONSTRAINTS = ('version', 'min_version', 'max_version')
@@ -211,12 +212,14 @@ a tool by its package, as uv's receipt does, whatever executables it installs.
 """
 
 
-RETIRABLE_INSTALLERS = ('go', 'release', 'uv')
+RETIRABLE_INSTALLERS = ('cask', 'go', 'mas', 'release', 'uv')
 """The installers a `retired` row names: those whose copy is found by its name alone.
 
 `go:` and `release:` name a file in `superseded.PLACED`, and `uv:` names a tool
-by its receipt. A copy under any other installer is found as a second copy on
-PATH beside the entry replacing it, and a retired row has no such entry.
+by its receipt. `cask:` names a Homebrew cask by its Caskroom directory, and
+`mas:` names an App Store app by its id, as `mas list` reports it. A copy under
+any other installer is found as a second copy on PATH beside the entry
+replacing it, and a retired row has no such entry.
 """
 
 
@@ -1666,7 +1669,15 @@ def retired_rows(declared: Any, entries: Mapping[str, tuple[Entry, ...]]) -> tup
 
 
 def entries_installing(installer: str, name: str, entries: Mapping[str, tuple[Entry, ...]]) -> list[Entry]:
-    """The entries that install the copy a retired row names: a uv tool by its package, a placed file by its executable."""
+    """The entries that install the copy a retired row names.
+
+    A cask by its name, an App Store app by its id, a uv tool by its package, and
+    a placed file by its executable.
+    """
+    if installer == 'cask':
+        return [entry for entry in entries[MacosCask.section] if entry.name == name]
+    if installer == 'mas':
+        return [entry for entry in entries[MasApp.section] if isinstance(entry, MasApp) and str(entry.id) == name]
     if installer == 'uv':
         uv_entries = chain.from_iterable(entries[cls.section] for cls in (UvTool, GitUvTool))
         return [entry for entry in uv_entries if entry.name == name]

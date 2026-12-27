@@ -607,8 +607,8 @@ def superseded(item: DesiredItem, installed: Inventory) -> Blocker | None:
     """A package this release took over from, still installed under any manager.
 
     A release entry declares no installer of its own, so the question goes to every
-    manager that answered. `syspkg.REMOVE` leaves out `mas`, which has no uninstall
-    command to report.
+    manager that answered. The App Store's inventory lists app ids, so no bare
+    package name matches in it.
     """
     answered = [installer for installer in syspkg.REMOVE if installed.get(INSTALLER_QUERIES[installer]) is not None]
     return blocker(item, installed, answered, under_force=DISPLACE.format(name=item.name))

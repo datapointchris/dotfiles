@@ -1808,6 +1808,21 @@ def test_apply_removes_a_retired_uv_tool_and_leaves_a_declared_one(
     assert changes(live) == ()
 
 
+def test_a_retired_app_store_app_is_a_privileged_removal_named_by_its_bundle(tmp_path: Path, fake_bin: Path) -> None:
+    """`mas uninstall` needs root, so `plan` counts the row as needing a password, and the id it runs by names nothing to a reader."""
+    app = tmp_path / 'Pages Creator Studio.app'
+    app.mkdir()
+    listing = f'{{"adamID":361309726,"name":"Pages","path":"{app}"}}'
+    executable(fake_bin, 'mas', f'#!/bin/sh\n[ "$1 $2 $3" = "list --json 361309726" ] || exit 1\necho \'{listing}\'\n')
+    live = session(tmp_path, {'retired': ['mas:361309726']}, {'machine': 'box', 'platform': 'macos'})
+
+    retiring = only_change(live)
+
+    assert (retiring.item, retiring.privileged, retiring.repair) == ('Pages Creator Studio', True, Repair.AUTOMATIC)
+    assert retiring.removes is not None
+    assert superseded.command_line(retiring.removes) == 'sudo mas uninstall 361309726'
+
+
 def test_a_removal_whose_copy_the_reinstall_already_took_is_done(fake_bin: Path, tmp_path: Path, unprivileged: Privilege) -> None:
     """A stale release plans its reinstall beside the removal its `supersedes`
     names, and the reinstall removes the copy first. uv then refuses a second

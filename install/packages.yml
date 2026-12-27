@@ -2517,10 +2517,6 @@ macos_casks:
     description: Video conferencing
     tags: [gui, communication]
 
-  - name: obsidian
-    description: Note-taking app
-    tags: [gui, editor]
-
   # Kept for reference and not installed: every Mac installs every cask here.
   # - name: visual-studio-code
   #   description: Code editor
@@ -2554,14 +2550,23 @@ macos_casks:
 # RETIRED
 # ================================================================
 # Every box's apply removes each copy listed here, because no entry installs
-# it any more. Each row is `<installer>:<name>` in `supersedes` spelling, under
-# go, release or uv.
+# it. Each row is `<installer>:<name>` in `supersedes` spelling, under go,
+# release or uv, or `cask:<cask>` or `mas:<App Store id>` on a Mac.
 # A tool replaced by another is the replacement's `supersedes` row instead.
-# A row stays until no box still holds the copy.
+# A row stays until no box still holds the copy. The App Store rows stay for
+# good, because macOS installs those apps on every new Mac. Removing one needs
+# root, so the run asks for sudo. GarageBand's sound library in /Library stays,
+# because Logic Pro reads its Apple Loops and Logic folders.
 
 retired:
   - uv:claude-code-metrics # the `ccm` command, whose checks the warehouse runs
   - release:msg # the terminal iMessage client, no longer wanted on the Linux desks
+  - cask:obsidian # the note-taking app, no longer used
+  - mas:682658836 # GarageBand
+  - mas:408981434 # iMovie
+  - mas:361285480 # Keynote
+  - mas:361304891 # Numbers
+  - mas:361309726 # Pages
 
 # ================================================================
 # NOTES

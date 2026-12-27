@@ -9,6 +9,7 @@ left alone.
 
 from __future__ import annotations
 
+import json
 import shlex
 import shutil
 from collections.abc import Callable
@@ -23,6 +24,7 @@ from dotfiles.processes import Output
 from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import bin_dir
+from dotfiles.providers import bootstrap
 from dotfiles.providers import gotool
 from dotfiles.providers import npm
 from dotfiles.providers import syspkg
@@ -38,6 +40,13 @@ UNINSTALL: dict[str, tuple[str, ...]] = {
 PLACED: dict[str, Callable[[], Path]] = {'go': gotool.gobin, 'release': bin_dir}
 """Where each installer that keeps no receipt writes a binary. Its copy is a file
 there, and removing it is deleting that file."""
+
+LISTED = ('cask', 'mas')
+"""The installers whose retired copy is found where the installer records it:
+a cask by its Caskroom directory, an App Store app by its id in `mas list`."""
+
+CASKROOMS = tuple(prefix.parent / 'Caskroom' for prefix in bootstrap.BREW_PREFIXES)
+"""Where Homebrew keeps each installed cask's directory, which its uninstall deletes."""
 
 UV_ENVIRONMENT = 'uv-environment'
 """The mechanism of a uv tool whose executable's path the entry's own install has
@@ -79,6 +88,32 @@ def under_former_name(installer: str, name: str, keep: str = '') -> Removal | No
     if any(link.is_symlink() and link.resolve().is_relative_to(environment.resolve()) for link in links):
         return None
     return Removal(UV_ENVIRONMENT, f'rm -r {paths.under_home(environment, Path.home())}', name, path=str(environment))
+
+
+def listed(installer: str, name: str) -> Removal | None:
+    """The copy a `cask:` or `mas:` retired row names, where this Mac holds one."""
+    if installer == 'cask':
+        room = next((root / name for root in CASKROOMS if (root / name).is_dir()), None)
+        return Removal(installer, f'{syspkg.REMOVE[installer]} {name}', name, path=str(room)) if room else None
+    app = app_store_path(name)
+    return Removal(installer, f'{syspkg.REMOVE[installer]} {name}', name, path=app) if app else None
+
+
+def app_store_path(app_id: str) -> str:
+    """Where the App Store app with this id is installed, or '' where mas lists no such app."""
+    if not shutil.which('mas'):
+        return ''
+    found = processes.run(['mas', 'list', '--json', app_id], output=Output.QUIET)
+    if not found.ok:
+        return ''
+    for line in found.stdout.splitlines():
+        try:
+            app = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(app, dict) and str(app.get('adamID')) == app_id and app.get('path'):
+            return str(app['path'])
+    return ''
 
 
 def removable(removal: Removal) -> bool:

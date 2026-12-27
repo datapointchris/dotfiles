@@ -458,7 +458,11 @@ def retired_copies(session: Session) -> tuple[diagnose.Removal, ...]:
     return tuple(
         removal
         for installer, name in map(catalog.superseded_row, session.catalog.retired)
-        if (removal := superseded.under_former_name(installer, name))
+        if (
+            removal := superseded.listed(installer, name)
+            if installer in superseded.LISTED
+            else superseded.under_former_name(installer, name)
+        )
     )
 
 
@@ -468,15 +472,20 @@ def named_by_retired(session: Session, installer: str) -> set[str]:
 
 
 def retired_change(removal: diagnose.Removal, observed: Observed) -> Change:
-    """One row for a retired copy still on the machine, which `apply` removes."""
+    """One row for a retired copy still on the machine, which `apply` removes.
+
+    An App Store app is removed by its id and named by its bundle, because an id
+    tells the reader nothing.
+    """
     return Change(
         NAME,
         Stage.TOOLS,
-        removal.package,
+        Path(removal.path).stem if removal.mechanism == 'mas' else removal.package,
         Verdict.UNDECLARED,
         repair=Repair.AUTOMATIC,
         detail=f'found: {paths.under_home(Path(removal.path), observed.home)}, which packages.yml retires',
         advice=f'retired -> apply runs {superseded.command_line(removal)}',
+        privileged=removal.mechanism in syspkg.REMOVES_AS_ROOT,
         removes=removal,
     )
 
