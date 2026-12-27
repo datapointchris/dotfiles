@@ -38,7 +38,6 @@ from __future__ import annotations
 import dataclasses as dc
 import enum
 import hashlib
-import itertools
 import os
 import re
 import shutil
@@ -68,6 +67,7 @@ from dotfiles.providers import Kind
 from dotfiles.providers import Result
 from dotfiles.providers import bin_dir
 from dotfiles.providers import cargo
+from dotfiles.providers import gpg_signatures
 from dotfiles.providers import local_dir
 from dotfiles.providers import script
 from dotfiles.providers import toolchain
@@ -451,7 +451,7 @@ block, copied. gpg still reports a good signature from it once it expires, and
 exits 0, so the copy changes only when AWS signs with another key.
 """
 
-AWSCLI_KEY_FILE = Path(__file__).with_name('signing_keys') / 'aws-cli-team.asc'
+AWSCLI_KEY_FILE = gpg_signatures.KEYS_DIR / 'aws-cli-team.asc'
 
 
 def awscli_zip(entry: catalog.CustomInstaller, target: Target) -> str:
@@ -496,7 +496,7 @@ def awscli(request: Request) -> Result:
         if not arrived:
             return Result(False, f'could not download {url}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
 
-        refused = verify_signature('awscli', archive, f'{url}.sig', AWSCLI_KEY_FILE, AWSCLI_KEYS, staging)
+        refused = gpg_signatures.verify('awscli', archive, f'{url}.sig', AWSCLI_KEY_FILE, AWSCLI_KEYS, staging)
         if refused:
             return Result(False, refused, kind=Kind.UNVERIFIED)
 
@@ -576,7 +576,7 @@ def mount_s3(request: Request) -> Result:
         if not arrived:
             return Result(False, f'could not download {tarball_url}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
 
-        refused = verify_signature(
+        refused = gpg_signatures.verify(
             'mount-s3', archive, f'{tarball_url}.asc', f'{request.entry.url}/public_keys/KEYS', MOUNT_S3_KEYS, staging
         )
         if refused:
@@ -593,60 +593,6 @@ def mount_s3(request: Request) -> Result:
     if not have_fuse():
         warn('libfuse2 is not installed, so mount-s3 can run but cannot mount (apt: libfuse2, pacman: fuse2)')
     return confirm_on_path('mount-s3', request.entry.executable)
-
-
-def verify_signature(tool: str, archive: Path, signature_url: str, keys: Path | str, pinned: tuple[str, ...], staging: Path) -> str:
-    """'' when the archive's detached signature checks out, else why it does not.
-
-    `keys` is a key file dotfiles ships, or the URL of one the vendor serves. A
-    served one comes from the same bucket as the archive, so only the pinned keys
-    stay in the scratch keyring. `gpg --verify` accepts a signature from any key it
-    holds, and this leaves it holding no key an attacker could have added beside them.
-
-    Fails closed on a bad signature, an unpinned key, or a signature or key file
-    that does not arrive, because the host that just served the archive could as
-    easily withhold its signature. A missing gpg refuses too: `gnupg` is a core
-    package, so a machine without it is broken rather than one that may skip the check.
-    """
-    if not shutil.which('gpg'):
-        return f'gpg is not installed, so the {tool} signature cannot be checked; install gnupg and apply again'
-
-    signature = staging / f'{archive.name}.sig'
-    arrived = downloads.fetch(signature_url, signature)
-    if not arrived:
-        return f'could not download the {tool} signature {signature_url}: {arrived.reason}'
-    if isinstance(keys, str):
-        served = staging / 'KEYS'
-        arrived = downloads.fetch(keys, served)
-        if not arrived:
-            return f'could not download the {tool} signing keys {keys}: {arrived.reason}'
-        keys = served
-
-    home = staging / 'gnupg'
-    home.mkdir(mode=0o700)
-    environment = {'GNUPGHOME': str(home)}
-    processes.run(['gpg', '--quiet', '--import', str(keys)], env=environment, output=Output.QUIET)
-
-    listed = processes.run(['gpg', '--list-keys', '--with-colons'], env=environment, output=Output.QUIET)
-    imported = primary_fingerprints(listed.stdout)
-    if not imported & set(pinned):
-        return f'the {tool} signing key is not one of the pinned fingerprints'
-
-    unpinned = sorted(imported - set(pinned))
-    if unpinned and not processes.run(['gpg', '--batch', '--yes', '--delete-keys', *unpinned], env=environment, output=Output.QUIET).ok:
-        return f'the {tool} signing keys include an unpinned one that could not be removed'
-
-    verified = processes.run(['gpg', '--verify', str(signature), str(archive)], env=environment, output=Output.QUIET)
-    return '' if verified.ok else f'the {tool} GPG signature did not verify against a pinned key'
-
-
-def primary_fingerprints(listing: str) -> set[str]:
-    """Each key's own fingerprint in `--with-colons` output: the `fpr:` after a `pub:`, never one after a `sub:`."""
-    return {
-        after.split(':')[9]
-        for before, after in itertools.pairwise(listing.splitlines())
-        if before.startswith('pub:') and after.startswith('fpr:')
-    }
 
 
 def have_fuse() -> bool:
@@ -786,7 +732,7 @@ def telegraf(request: Request) -> Result:
         if not arrived:
             return Result(False, f'could not download {tarball_url}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
 
-        refused = verify_signature('telegraf', archive, f'{tarball_url}.asc', TELEGRAF_KEY_URL, TELEGRAF_KEYS, staging)
+        refused = gpg_signatures.verify('telegraf', archive, f'{tarball_url}.asc', TELEGRAF_KEY_URL, TELEGRAF_KEYS, staging)
         if refused:
             return Result(False, refused, kind=Kind.UNVERIFIED)
 
@@ -941,7 +887,7 @@ def git_from_source(request: Request) -> Result:
     """kernel.org's tarball at the pinned release, checked against its SHA-256, built as this user and installed as root.
 
     `make install` lays the tree out under a staging directory, and root copies it into `/usr/local`.
-    So the Makefile of an archive off the internet never runs as root, as `replace_goroot` keeps Go's.
+    So the Makefile of an archive off the internet never runs as root, as `toolchain.replace_tree` keeps Go's.
     """
     entry = request.entry
     tarball_url = git_tarball(entry)

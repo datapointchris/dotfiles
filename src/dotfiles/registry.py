@@ -1250,7 +1250,10 @@ class RustToolchain(ToolchainProvider):
 
 @dc.dataclass(frozen=True, slots=True)
 class SwiftToolchain(ToolchainProvider):
-    """swift.org's toolchain, on a Mac that builds a Swift package newer than its command line tools can."""
+    """swift.org's toolchain: on a Mac that builds a Swift package newer than its command line tools can, or a Linux box that names it.
+
+    `installed_at` is the Mac's. A Linux box measures the tree `toolchain.SWIFT_LINUX_ROOT` holds.
+    """
 
     BUILT_WITH: ClassVar[frozenset[str]] = frozenset({'mas'})
     """The `custom_installers` rows built with this toolchain."""
@@ -1260,6 +1263,12 @@ class SwiftToolchain(ToolchainProvider):
             return named
         built = next((item for item in planned if item.section == 'custom_installers' and item.name in self.BUILT_WITH), None)
         return f'{built.section}:{built.name}' if built else ''
+
+    def runtime_row(self, machine: machines.Machine, declaration: catalogs.Catalog, because: str) -> DesiredItem:
+        row = ToolchainProvider.runtime_row(self, machine, declaration, because)
+        if machine.coordinates.os_family is coordinates.OSFamily.DARWIN:
+            return row
+        return dc.replace(row, evidence_path=str(toolchain.swift_linux_root() / 'usr' / 'bin' / 'swift'))
 
     def hosts(self, item: DesiredItem, target: coordinates.Target) -> routing.ItemHosts:
         return routing.ItemHosts(download=routing.hosts_of([toolchain.SWIFT_DOWNLOAD_URL]))

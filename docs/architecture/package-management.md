@@ -108,9 +108,10 @@ the mas row plans the toolchain too. The package installs into
 `~/Library/Developer/Toolchains` with no sudo. The install refuses a package
 unless swift.org's team signed it and Apple notarized it. The build still names
 the command line tools' SDK, because `xcrun` ignores `TOOLCHAINS` when no Xcode is
-installed. The pin moves when a mas release raises its Swift tools version and the
-build fails. mas's own release `.pkg` was rejected, because it is unsigned,
-publishes no checksum and installs into brew's `/usr/local/bin`.
+installed. The pin follows the Swift release that the pinned Xcode ships, because
+a Linux box takes the same row, as the next section says. mas's own release `.pkg`
+was rejected, because it is unsigned, publishes no checksum and installs into
+brew's `/usr/local/bin`.
 
 The App Store rows run in the `system` resource, before any custom installer. On
 a Mac rebuilt from nothing, the first apply fails each app because mas is absent.
@@ -193,6 +194,40 @@ sends it looking in `~/.local/share/nvim/runtime/`, and it fails with "runtime
 files not found". The whole extracted tree lands in `~/.local/nvim-linux-x86_64/`
 and only the binary is symlinked onto PATH, which keeps the relative path intact.
 `src/dotfiles/providers/releases.py` declares that with `tree=True`.
+
+## Swift's Linux toolchain unpacks whole under `~/.local/lib`, with its ncurses gap closed inside the tree
+
+A Linux box that names the `swift-linux-toolchain` tool set takes `runtimes.swift`
+as swift.org's signed archive for its distribution. The tree lands in
+`~/.local/lib/swift`, and only `swift`, `swiftc` and `sourcekit-lsp` link into
+`~/.local/bin`. Its own clang and lld stay off PATH, so they never shadow the
+system's. The driver finds `swift format` and `swift test` beside its resolved
+path, so the links are enough. `src/dotfiles/providers/toolchain.py` holds which
+archive each distribution takes.
+
+swift.org builds nothing for Arch, so Arch takes the Ubuntu 24.04 archive, the
+build CI unpacks for the same pin. On Arch it lacks two things:
+
+| Missing | Who needs it | How the install meets it |
+| --- | --- | --- |
+| `libncurses.so.6`, `libform.so.6`, `libpanel.so.6` | the driver, `swift-package`, `sourcekit-lsp` | a link to the wide library inside `usr/lib/swift/linux`, which their RUNPATH searches |
+| `libxml2.so.2` | lld, so `swift build` and `swift test`, and FoundationXML | the `libxml2-legacy` system package |
+
+Debian 13 lacks only the narrow ncurses names, and the same links close that.
+Arch's libxml2 2.15 is `libxml2.so.16`, and only the system package can supply
+`.so.2`. A profile takes every system package or none, so each Arch box that
+takes them gets `libxml2-legacy`, whether or not it builds Swift.
+
+*Option rejected:* the UBI 10 archive, which the AUR's `swift-bin` packages. It
+needs the same two fixes, and differs only in lldb's libedit, which no hook or
+test reaches.
+
+*Option rejected:* `patchelf --replace-needed`, as `swift-bin` does. It rewrites
+binaries off the internet after their signature was checked, and adds a system
+package.
+
+*Option rejected:* links in `/usr/lib`, as `swiftly-bin` does, and Debian's
+`libncurses6`. Each needs root, while links inside the tree need none.
 
 ## Currency is asked only of the tools that can answer it
 
