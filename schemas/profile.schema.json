@@ -217,6 +217,14 @@
       "description": "Install every flatpak_apps row, and the flatpak runtime they need.",
       "type": "boolean"
     },
+    "mas_apps": {
+      "description": "The opt-in mas_apps rows that this box installs, beside every row that needs no opting in.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
     "logged_in_clis": {
       "description": "The CLIs whose login `dotfiles check` expects on this box.",
       "type": "array",

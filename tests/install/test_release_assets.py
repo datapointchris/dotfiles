@@ -32,6 +32,7 @@ DECLARED = {entry.name: entry for entry in catalog.load().section('github_releas
 ONE_FILE_ON_BOTH_MACS = {
     'ntfy': 'publishes one darwin_all asset, so an Apple Silicon box and an Intel one fetch the same file',
     'asl-language-server': 'publishes one JavaScript bundle that node runs, the same bytes on every system',
+    'xcodegen': 'publishes one zip whose binary is universal, arm64 and x86_64 in one Mach-O file',
 }
 ONE_FILE_EVERYWHERE = {'asl-language-server', 'win32yank'}
 """Exempt from the rule on macs and on systems. Each still owes one artifact, never one name unpacked two ways."""

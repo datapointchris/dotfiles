@@ -218,6 +218,8 @@ def test_each_catalog_section_takes_the_profile_key_its_spelling_reads() -> None
     for section, spelling in machine.SUBSCRIPTIONS.items():
         if spelling in PROFILE_HINT_OF_SPELLING:
             assert hints.get(section) == PROFILE_HINT_OF_SPELLING[spelling], section
+        elif section in machine.OPT_IN_SECTIONS:
+            assert hints.get(section) == tuple[str, ...] and section not in profile.UNNAMED_SECTIONS, section
         else:
             assert section in profile.UNNAMED_SECTIONS and section not in hints, section
     assert tuple(field.name for field in dc.fields(profile.PinnedRow)) == ('name', *catalog.CONSTRAINTS)

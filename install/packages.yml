@@ -1266,6 +1266,18 @@ github_releases:
     description: Windows clipboard bridge for WSL (enables Neovim/tmux clipboard integration)
     tags: [cli, wsl]
 
+  # A Mac's alone: XcodeGen publishes one universal macOS build and nothing for
+  # Linux. Pinned rather than latest, so the project XcodeGen writes changes only
+  # when this pin is raised. Raise it together with the XcodeGen release that each
+  # Swift app's CI runs.
+  - name: xcodegen
+    repo: yonaskolb/XcodeGen
+    version: "2.49.1"
+    excludes_os_family: linux
+    checksum: unpublished
+    description: Generates an Xcode project from a YAML spec
+    tags: [cli, development]
+
   # ── Personal data CLIs ────────────────────────────────────────
   # Each is a nested Go module inside its app repo, released by that repo's CI
   # under a `cli/v*` tag so it never collides with the app's tag namespace.
@@ -2360,6 +2372,9 @@ shell_plugins:
 # Platform: macOS only
 # Note: mas (Mac App Store CLI) may fail on certain macOS versions
 # These apps can be manually installed via the App Store GUI if needed
+#
+# Every Mac takes every row, except a row marked `opt_in: true`. That row
+# installs only where a profile or tool set names it under `mas_apps`.
 
 mas_apps:
   - name: Color Picker
@@ -2405,6 +2420,12 @@ mas_apps:
   - name: UnTrap
     id: 1637438059
     description: Remove YouTube distractions in Safari
+
+  # Opt-in: only a Mac that builds iPhone apps takes Xcode.
+  - name: Xcode
+    id: 497799835
+    opt_in: true
+    description: Apple's IDE and SDKs, which build and test iPhone and Mac apps
 
 # ================================================================
 # LINUX GUI APPLICATIONS

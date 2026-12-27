@@ -307,6 +307,11 @@ def configures(entry: catalog.SystemConfig, machine: machines.Machine, installed
         return False
     if entry.requires_package and entry.requires_package not in installed:
         return False
+    return opted_into(entry, machine)
+
+
+def opted_into(entry: catalog.SystemConfig | catalog.MasApp, machine: machines.Machine) -> bool:
+    """Whether the row needs no opting in, or this box names it under its section's key."""
     return not entry.opt_in or entry.name in machine.opted_in(entry.section)
 
 

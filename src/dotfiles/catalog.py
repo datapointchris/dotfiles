@@ -1027,6 +1027,13 @@ class MasApp(Entry):
 
     id: int
 
+    opt_in: bool = False
+    """The app installs only where the profile, or one of its tool sets, names it under `mas_apps`.
+
+    Every other row reaches every Mac, so a box that builds Apple-platform apps
+    takes Xcode and no other Mac does.
+    """
+
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
 class MacosCask(Entry):
@@ -1065,9 +1072,9 @@ class SystemConfig(Entry):
 
     A field with a per-section default rather than a class constant, because it
     is mostly a property of the section and occasionally not: macOS preferences
-    are user-level throughout, and the Xcode license is the one step in the repo
-    whose *read* needs root. Treating a whole section as privileged would put a
-    password prompt in front of a Mac that needs none.
+    are user-level throughout, and accepting the Xcode license is a step that
+    needs root. Treating a whole section as privileged would put a password
+    prompt in front of a Mac that needs none.
     """
 
     os_family: str = ''
@@ -1272,17 +1279,18 @@ class Step(SystemConfig):
     """A piece of machine state with no shared mechanism behind it.
 
     `~/Library` being visible is a file flag, the screenshot directory existing
-    is a directory existing, the Xcode license is a `sudo` read, OrbStack's
+    is a directory existing, the Xcode license is a `sudo` write, OrbStack's
     plugin directory is a JSON merge, and the Windows font path is discovered by
-    asking Windows. Five rows with nothing in common.
+    asking Windows. The rows have nothing in common, and each is a pair of
+    functions in `providers/steps.py`.
 
     This is the `custom_installers` shape — the declaration says which, and
     `providers/steps.py` says how — because a `check:`/`apply:` argv pair in YAML
-    would be a command language invented for five rows, and three of them would
+    would be a command language invented for these rows, and most of them would
     not fit it anyway.
 
-    `needs_root` defaults to False here rather than to the section default: four
-    of the five are user-level, and the Xcode license declares its own exception.
+    `needs_root` defaults to False here rather than to the section default,
+    because most rows are user-level. A row that writes as root declares it.
     """
 
     section: ClassVar[str] = 'steps'
