@@ -199,3 +199,10 @@ run = 'layout floating'
 if.app-id = 'com.mitchellh.ghostty'
 if.window-title-regex-substring = 'fleet\.inbox\.capture'
 run = 'layout floating'
+
+# The task panel that alt-shift-n opens in webviewrs. webviewrs is a bare binary with no bundle
+# id, so the rule matches its app name and the window's title.
+[[on-window-detected]]
+if.app-name-regex-substring = 'webviewrs'
+if.window-title-regex-substring = '^doit panel$'
+run = 'layout floating'
