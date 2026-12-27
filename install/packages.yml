@@ -1256,8 +1256,8 @@ github_releases:
     tags: [cli, wsl]
 
   # A Mac's alone: XcodeGen publishes one universal macOS build and nothing for
-  # Linux. Pinned to the release that CI's macOS job runs, so a project
-  # generated here is the one CI generates.
+  # Linux. Pinned to the release that the Swift app repos' CI runs, so a project
+  # generated on this Mac matches the one CI generates.
   - name: xcodegen
     repo: yonaskolb/XcodeGen
     version: "2.49.1"
