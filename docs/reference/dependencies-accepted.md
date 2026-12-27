@@ -47,4 +47,5 @@ Bitwarden, uBlock Origin Lite, UnTrap and Claude in Chrome. Google's update serv
   one route `claude --chrome` has into the browser. No managed policy installs an extension and still
   lets a person remove it.
 - **Blast radius if one egresses once.** What is on those pages, and the sessions behind them. Removing
-  an ID from both rows and applying stops the policy that installs it.
+  an ID from the `vivaldi-extensions` row and applying stops the policy that installs it. A Mac
+  gets the shorter list once its person installs the profile that the apply offers again.

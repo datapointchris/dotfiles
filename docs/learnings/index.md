@@ -97,3 +97,6 @@ General technical notes that name nothing in this repo live on the hub at
   build` fails with `disk quota exceeded` while `df` shows gigabytes free on `/tmp`
 - [Removing iwd Renames wlan0 at the Next Boot](removing-iwd-renames-wlan0.md) — after a reboot,
   Wi-Fi stays disconnected and asks for the saved password again
+- [macOS Deletes a Hand-Placed Managed Preference](macos-deletes-a-hand-placed-managed-preference.md)
+  — Vivaldi opens without its force-installed extensions, and every apply finds the policy plist
+  `missing` again

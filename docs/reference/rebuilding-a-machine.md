@@ -122,9 +122,10 @@ Five of these stop at a person, and the apply names each one in its output:
 
 - Choose *Use "Vivaldi"* when macOS asks. macOS confirms every change of browser
   in a dialog, so the apply can only ask.
-- Quit and reopen Vivaldi after the first apply. When Vivaldi is running as the
-  apply writes its extension policy, it installs none of them until it starts
-  again.
+- Install the *Vivaldi extensions* profile, then quit and reopen Vivaldi. The
+  apply opens *System Settings → General → Device Management* to it. Without the
+  profile, macOS deletes the policy at the next login. Vivaldi then removes every
+  extension it installed.
 - Install the *Background item alerts off* profile. The apply opens *System
   Settings → General → Device Management* to it, because macOS installs no
   profile from the command line. Until it is installed, macOS raises a

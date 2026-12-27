@@ -39,11 +39,15 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dotfiles import coordinates as axes
 from dotfiles import paths
+from dotfiles.catalog import Catalog
+from dotfiles.catalog import CatalogError
+from dotfiles.catalog import ManagedFile
 from dotfiles.privilege import Escalates
 from dotfiles.privilege import PrivilegeUnavailable
 from dotfiles.privilege import passwordless
@@ -1036,8 +1040,56 @@ which posts. A setting for an id that never posts changes nothing.
 """
 
 
-def alerts_profile_path() -> Path:
-    return paths.state_home() / 'background-item-alerts-off.mobileconfig'
+def configuration_profile(identifier: str, display_name: str, description: str, scope: str, payload: dict[str, object]) -> bytes:
+    """A configuration profile holding one payload, with UUIDs derived from its identifiers so a rewrite matches."""
+    return plistlib.dumps(
+        {
+            'PayloadType': 'Configuration',
+            'PayloadVersion': 1,
+            'PayloadIdentifier': identifier,
+            'PayloadUUID': str(uuid.uuid5(uuid.NAMESPACE_DNS, identifier)).upper(),
+            'PayloadDisplayName': display_name,
+            'PayloadDescription': description,
+            'PayloadScope': scope,
+            'PayloadContent': [payload],
+        }
+    )
+
+
+def installed_profiles() -> set[str] | None:
+    """Every installed profile's identifier, device and user scope alike, as no root `profiles list` cannot show."""
+    listed = run(['system_profiler', 'SPConfigurationProfileDataType', '-json'], output=Output.QUIET)
+    if not listed.ok:
+        return None
+    try:
+        report = json.loads(listed.stdout)
+    except ValueError:
+        return None
+
+    def identifiers(node: object) -> Iterator[str]:
+        if isinstance(node, dict):
+            if isinstance(found := node.get('spconfigprofile_profile_identifier'), str):
+                yield found
+            yield from (each for value in node.values() for each in identifiers(value))
+        elif isinstance(node, list):
+            yield from (each for value in node for each in identifiers(value))
+
+    return set(identifiers(report))
+
+
+def offer_profile(target: Path, profile: bytes, waiting: str) -> Result:
+    """Hand a profile to System Settings, which is as far as anything but a person goes.
+
+    macOS removed the command line install in Big Sur. Opening the file registers
+    it as downloaded, and the pane opened after it holds the Install button.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(profile)
+    offered = run(['open', str(target)], output=Output.QUIET)
+    if not offered.ok:
+        return Result(False, f'open {target} failed: {offered.transcript.strip()}', kind=Kind.COMMAND_FAILED)
+    run(['open', 'x-apple.systempreferences:com.apple.Profiles-Settings.extension'], output=Output.QUIET)
+    return Result(True, waiting, kind=Kind.PARTIALLY_APPLIED)
 
 
 def alerts_profile() -> bytes:
@@ -1068,27 +1120,20 @@ def alerts_profile() -> bytes:
             for agent in BACKGROUND_ITEM_AGENTS
         ],
     }
-    return plistlib.dumps(
-        {
-            'PayloadType': 'Configuration',
-            'PayloadVersion': 1,
-            'PayloadIdentifier': ALERTS_PROFILE,
-            'PayloadUUID': str(uuid.uuid5(uuid.NAMESPACE_DNS, ALERTS_PROFILE)).upper(),
-            'PayloadDisplayName': 'Background item alerts off',
-            'PayloadDescription': (
-                'Turns off the Background Items Added alert that macOS raises each time a LaunchAgent is installed or its program changes.'
-            ),
-            'PayloadScope': 'User',
-            'PayloadContent': [payload],
-        }
+    return configuration_profile(
+        ALERTS_PROFILE,
+        'Background item alerts off',
+        'Turns off the Background Items Added alert that macOS raises each time a LaunchAgent is installed or its program changes.',
+        'User',
+        payload,
     )
 
 
 def background_item_alerts_off() -> State:
-    listed = run(['profiles', 'list'], output=Output.QUIET)
-    if listed.returncode == 127:
-        return State(Verdict.UNKNOWN, 'no profiles command on this Mac', repair=Repair.NONE)
-    if ALERTS_PROFILE in listed.stdout:
+    profiles = installed_profiles()
+    if profiles is None:
+        return State(Verdict.UNKNOWN, 'system_profiler printed no list of configuration profiles', repair=Repair.NONE)
+    if ALERTS_PROFILE in profiles:
         return State(Verdict.MATCHED)
     return State(
         Verdict.MISSING, f'no {ALERTS_PROFILE} profile is installed, so each new LaunchAgent raises a Background Items Added alert'
@@ -1096,22 +1141,84 @@ def background_item_alerts_off() -> State:
 
 
 def offer_alerts_profile() -> Result:
-    """Hand the profile to System Settings, which is as far as anything but a person goes.
-
-    macOS removed the command line install in Big Sur. Opening the file registers
-    it as downloaded, and the pane opened after it holds the Install button.
-    """
-    target = alerts_profile_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(alerts_profile())
-    offered = run(['open', str(target)], output=Output.QUIET)
-    if not offered.ok:
-        return Result(False, f'open {target} failed: {offered.transcript.strip()}', kind=Kind.COMMAND_FAILED)
-    run(['open', 'x-apple.systempreferences:com.apple.Profiles-Settings.extension'], output=Output.QUIET)
-    return Result(
-        True,
+    return offer_profile(
+        paths.state_home() / 'background-item-alerts-off.mobileconfig',
+        alerts_profile(),
         'the profile is waiting in System Settings → General → Device Management; double-click it there and choose Install',
-        kind=Kind.PARTIALLY_APPLIED,
+    )
+
+
+VIVALDI_PROFILE = 'com.datapointchris.dotfiles.vivaldi-extensions'
+VIVALDI_POLICY_ROW = 'vivaldi-extensions'
+VIVALDI_MANAGED_POLICY = Path('/Library/Managed Preferences') / f'{VIVALDI}.plist'
+"""Where macOS composites a device-scope profile's preferences for Vivaldi, and deletes any file it did not write."""
+
+
+def vivaldi_policy(declared: Catalog) -> dict[str, object] | None:
+    """The JSON Linux's Vivaldi reads from `/etc/vivaldi/policies/managed/`, so the forcelist has one declaration."""
+    try:
+        row = declared.find('managed_files', VIVALDI_POLICY_ROW)
+    except CatalogError:
+        return None
+    if not isinstance(row, ManagedFile):
+        return None
+    with contextlib.suppress(ValueError):
+        policy = json.loads(row.content)
+        if isinstance(policy, dict):
+            return policy
+    return None
+
+
+def vivaldi_extensions_profile(declared: Catalog) -> State:
+    policy = vivaldi_policy(declared)
+    if policy is None:
+        return State(
+            Verdict.UNKNOWN,
+            f'no managed_files row {VIVALDI_POLICY_ROW} holds Vivaldi policy as JSON, so there is nothing to deliver',
+            repair=Repair.NONE,
+        )
+    if not app_installed(VIVALDI):
+        return State(Verdict.MATCHED, 'Vivaldi is not installed, so no browser reads the policy')
+    profiles = installed_profiles()
+    if profiles is None:
+        return State(Verdict.UNKNOWN, 'system_profiler printed no list of configuration profiles', repair=Repair.NONE)
+    if VIVALDI_PROFILE not in profiles:
+        return State(
+            Verdict.MISSING,
+            f'no {VIVALDI_PROFILE} profile is installed, so macOS deletes a policy file at the next login and Vivaldi drops its extensions',
+        )
+    held: object = None
+    with contextlib.suppress(OSError, plistlib.InvalidFileException):
+        held = plistlib.loads(VIVALDI_MANAGED_POLICY.read_bytes())
+    if not isinstance(held, dict) or {key: held.get(key) for key in policy} != policy:
+        return State(Verdict.STALE, f'the {VIVALDI_PROFILE} profile holds other policy than the {VIVALDI_POLICY_ROW} row declares')
+    return State(Verdict.MATCHED)
+
+
+def offer_vivaldi_extensions_profile(declared: Catalog) -> Result:
+    policy = vivaldi_policy(declared)
+    if policy is None:
+        return Result(
+            False, f'no managed_files row {VIVALDI_POLICY_ROW} holds Vivaldi policy as JSON', kind=Kind.PREREQUISITE_MISSING, refused=True
+        )
+    # Custom Settings is the payload macOS installs by hand and marks Forced, which is what Chromium reads as mandatory.
+    payload = {
+        'PayloadType': 'com.apple.ManagedClient.preferences',
+        'PayloadVersion': 1,
+        'PayloadIdentifier': f'{VIVALDI_PROFILE}.preferences',
+        'PayloadUUID': str(uuid.uuid5(uuid.NAMESPACE_DNS, f'{VIVALDI_PROFILE}.preferences')).upper(),
+        'PayloadContent': {VIVALDI: {'Forced': [{'mcx_preference_settings': policy}]}},
+    }
+    return offer_profile(
+        paths.state_home() / 'vivaldi-extensions.mobileconfig',
+        configuration_profile(
+            VIVALDI_PROFILE,
+            'Vivaldi extensions',
+            'The extensions Vivaldi force-installs, as device-wide browser policy.',
+            'System',
+            payload,
+        ),
+        'the profile is waiting in System Settings → General → Device Management; double-click it, choose Install, then restart Vivaldi',
     )
 
 
@@ -1542,6 +1649,10 @@ STEPS: dict[str, tuple[Observer, Applier]] = {
     'vivaldi-default-browser': (anywhere(vivaldi_default_browser), unprivileged(make_vivaldi_default_browser)),
     'macos-shortcuts-off-terminal-keys': (anywhere(terminal_keys_free), unprivileged(free_terminal_keys)),
     'background-item-alerts-off': (anywhere(background_item_alerts_off), unprivileged(offer_alerts_profile)),
+    'vivaldi-extensions-profile': (
+        lambda session: vivaldi_extensions_profile(session.catalog),
+        lambda _privilege, session: offer_vivaldi_extensions_profile(session.catalog),
+    ),
     'alfred-preferences-synced': (anywhere(alfred_synced), unprivileged(point_alfred_at_icloud)),
     'macos-shortcuts-off-alfred-hotkey': (anywhere(alfred_hotkey_free), unprivileged(free_alfred_hotkey)),
     'theme-on-schedule': (anywhere(on_schedule('theme')), unprivileged(put_on_schedule('theme'))),

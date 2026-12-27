@@ -1171,9 +1171,8 @@ class ManagedFile(SystemConfig):
     one of them, because a file that is both wholly ours and only partly ours is
     not a state anything can converge on.
 
-    Mostly `/etc`, and not defined as `/etc`: macOS keeps the equivalent under
-    `/Library/Managed Preferences`, and both are the same question — a
-    world-readable file a root write repairs.
+    Never `/Library/Managed Preferences`: macOS deletes a file there at the next
+    login or profile install unless a configuration profile wrote it.
     """
 
     section: ClassVar[str] = 'managed_files'

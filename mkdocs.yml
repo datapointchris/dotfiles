@@ -200,3 +200,4 @@ nav:
       - Reloading a Running fzf From Outside: learnings/fzf-reload-from-outside.md
       - /tmp Has a Per-User Quota Below Its Size: learnings/tmp-has-a-per-user-quota-below-its-size.md
       - Removing iwd Renames wlan0 at the Next Boot: learnings/removing-iwd-renames-wlan0.md
+      - macOS Deletes a Hand-Placed Managed Preference: learnings/macos-deletes-a-hand-placed-managed-preference.md
