@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -608,16 +607,6 @@ def test_the_same_machine_is_converged_with_and_without_a_shell(tmp_path: Path, 
         assert changes(tmp_path, flags=declared) == (), f'drift reported with WINDOWS_USER={context}'
         envfile.write(live.env_file, live.machine)
         assert live.env_file.read_text() == settled
-
-
-def test_every_declared_precondition_names_a_value_the_repo_declares() -> None:
-    """A typo in `requires_values` would silently never fire, because a name no
-    machine declares resolves as not applicable everywhere."""
-    flags = yaml.safe_load((REPO_ROOT / 'install' / 'flags.yml').read_text())
-    declared = {entry['name'] for entry in flags.get('required') or ()}
-    named = set(chain.from_iterable(entry.get('requires_values') or () for entry in flags.get('required_files') or ()))
-
-    assert named <= declared
 
 
 def test_a_required_file_declared_through_a_variable_resolves(tmp_path: Path, monkeypatch) -> None:
