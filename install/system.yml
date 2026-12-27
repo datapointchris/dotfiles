@@ -622,13 +622,14 @@ macos_defaults:
     type: bool
     value: "true"
     description: Dock auto-hide
-  # The Arch desk has no dock, and the bar's workspaces and Alfred do its work, so it
-  # waits 1000 seconds under the pointer. Cmd-Option-D still shows it.
+  # The Arch desk has no dock, and the bar's workspaces and Alfred do its work, so the
+  # Dock waits a second under the pointer rather than showing as the pointer passes.
+  # macOS reads this key in seconds.
   - domain: com.apple.dock
     key: autohide-delay
     type: int
-    value: "1000"
-    description: Dock out of sight, as the Arch desk has none
+    value: "1"
+    description: Dock shows after a second under the pointer, so a passing pointer leaves it hidden
   - domain: com.apple.dock
     key: show-recents
     type: bool
