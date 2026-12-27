@@ -336,7 +336,7 @@ def available(entry: catalog.Entry, coordinates: axes.Coordinates) -> bool:
         if entry.excludes_virtualization and str(coordinates.virtualization) == entry.excludes_virtualization:
             return False
         return any(entry.package_for(installer) for installer in coordinates.installers)
-    if isinstance(entry, catalog.MacosCask | catalog.MasApp | catalog.MacosDefault):
+    if isinstance(entry, catalog.MacosCask | catalog.MasApp | catalog.MacosDefault | catalog.MacosDock):
         return coordinates.os_family is axes.OSFamily.DARWIN
     if isinstance(entry, catalog.FlatpakApp):
         return coordinates.os_family is axes.OSFamily.LINUX

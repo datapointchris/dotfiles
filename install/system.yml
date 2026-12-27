@@ -932,6 +932,22 @@ macos_defaults:
     value: "true"
     description: Reduce motion
 
+# The Dock's apps between Finder and the Trash, which are fixed ends of every
+# Dock. A listed app missing from a Mac is left out of that Mac's Dock. The
+# folder stacks on the right are emptied. An apply restarts the Dock, because it
+# writes its in-memory tiles back over a change that it never reloaded.
+macos_dock:
+  - name: apps
+    description: Mail, Messages, Ghostty, Vivaldi, Discord, Todoist and System Settings, with no folder stacks
+    apps:
+      - /System/Applications/Mail.app
+      - /System/Applications/Messages.app
+      - /Applications/Ghostty.app
+      - /Applications/Vivaldi.app
+      - /Applications/Discord.app
+      - /Applications/Todoist.app
+      - /System/Applications/System Settings.app
+
 # Machine state with no shared mechanism behind it: a file flag, a directory, a
 # root-only license read, JSON merges, a keg-only formula's link, executable
 # files git copies into each clone, and two paths discovered by asking Windows.

@@ -1278,6 +1278,32 @@ class MacosDefault(SystemConfig):
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
+class MacosDock(SystemConfig):
+    """The Dock's apps between Finder and the Trash, in order, with no folder stacks.
+
+    Its own section rather than a `macos_defaults` row, because the Dock's apps
+    are one `persistent-apps` array of tile dictionaries, which `defaults write`
+    cannot spell as one typed value. Finder and the Trash are fixed ends of every
+    Dock, so neither is listed.
+    """
+
+    section: ClassVar[str] = 'macos_dock'
+
+    apps: tuple[str, ...]
+    needs_root: bool = False
+
+    def problems(self) -> tuple[str, ...]:
+        found = [
+            f'lists {app!r}, which is not an absolute path to an .app bundle'
+            for app in self.apps
+            if not (app.startswith('/') and app.endswith('.app'))
+        ]
+        if not self.apps:
+            found.append('lists no apps')
+        return (*found, *SystemConfig.problems(self))
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
 class Step(SystemConfig):
     """A piece of machine state with no shared mechanism behind it.
 
@@ -1432,6 +1458,7 @@ SYSTEM_SECTION_CLASSES: tuple[type[SystemConfig], ...] = (
     ManagedFile,
     LoginShell,
     MacosDefault,
+    MacosDock,
     Step,
     UserTimer,
     UserService,

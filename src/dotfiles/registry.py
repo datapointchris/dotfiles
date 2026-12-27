@@ -52,6 +52,7 @@ from dotfiles.providers import bootstrap
 from dotfiles.providers import cargo
 from dotfiles.providers import clone
 from dotfiles.providers import custom
+from dotfiles.providers import dock
 from dotfiles.providers import ghrelease
 from dotfiles.providers import gotool
 from dotfiles.providers import macdefaults
@@ -1486,6 +1487,19 @@ class MacDefaultProvider(SystemConfigProvider):
         return macdefaults.apply_default(entry_as(entry, catalogs.MacosDefault))
 
 
+@dc.dataclass(frozen=True, slots=True)
+class DockProvider(SystemConfigProvider):
+    """The Dock's apps, read and written whole as one row."""
+
+    def state(
+        self, entry: catalogs.SystemConfig, stores: dict[macdefaults.Domain, dict[str, object] | None], session: MachineContext
+    ) -> sysconfig.State:
+        return dock.observe(entry_as(entry, catalogs.MacosDock))
+
+    def repair(self, entry: catalogs.SystemConfig, privilege: Escalates, session: MachineContext) -> Result:
+        return dock.apply(entry_as(entry, catalogs.MacosDock))
+
+
 STEP_STAGES: tuple[Stage, ...] = tuple(Stage[name.upper()] for name in catalogs.Step.STAGES)
 """Each stage a `steps` row may name. Looked up as this module loads, so a name `Stage` lacks fails every command."""
 
@@ -1610,6 +1624,7 @@ PROVIDERS: tuple[Provider, ...] = (
     SystemConfigProvider('file', 'system', Stage.SYSTEM_CONFIG, 'managed_files'),
     SystemConfigProvider('login-shell', 'system', Stage.SYSTEM_CONFIG, 'login_shell'),
     MacDefaultProvider('macos-default', 'system', Stage.SYSTEM_CONFIG, 'macos_defaults'),
+    DockProvider('macos-dock', 'system', Stage.SYSTEM_CONFIG, 'macos_dock'),
     StepProvider('step', 'system', Stage.SYSTEM_CONFIG, 'steps'),
     UserTimerProvider('user-timer', 'system', Stage.SYSTEM_CONFIG, 'user_timers'),
     UserServiceProvider('user-service', 'system', Stage.SYSTEM_CONFIG, 'user_services'),

@@ -7,7 +7,9 @@ shell, and — on a Mac — hold its `defaults` keys where this repo put them.
 
 `install/system.yml` declares all of it. Four kinds share one mechanism and live
 in `src/dotfiles/providers/sysconfig.py`. Preference keys are their own kind, in
-`providers/macdefaults.py`. Commands run on an interval are their own kind, in
+`providers/macdefaults.py`. The Dock's apps are one array of tile dictionaries
+rather than a typed key, so they are another kind, in `providers/dock.py`. It is
+the one macOS row whose repair restarts an app. Commands run on an interval are their own kind, in
 `providers/timers.py`, and commands kept running are another, in
 `providers/user_services.py`. What is left shares no mechanism at all and is
 `providers/steps.py`. Root is `src/dotfiles/privilege.py` and nowhere else. Each
