@@ -137,6 +137,11 @@ class Provider:
     a password prompt for a system reconfiguration nobody asked for.
     """
 
+    @property
+    def stages(self) -> tuple[Stage, ...]:
+        """Every stage this provider's rows may sit at, which is its own alone unless a row names another."""
+        return (self.stage,)
+
     def browses(self) -> str:
         """The declaration section a reader looks this provider's items up under.
 
@@ -1403,7 +1408,7 @@ class SystemConfigProvider(Provider):
                 section=self.section,
                 provider=self.name,
                 resource=self.resource,
-                stage=self.stage,
+                stage=self.placed_at(entry),
                 name=entry.name,
                 executable='',
                 evidence_path='',
@@ -1416,6 +1421,10 @@ class SystemConfigProvider(Provider):
             and planning.available(entry, machine.coordinates)
             and planning.configures(entry, machine, installed)
         )
+
+    def placed_at(self, entry: catalogs.SystemConfig) -> Stage:
+        """The stage one row runs at, which is the provider's own unless the row can name another."""
+        return self.stage
 
     def needs_root(self, item: DesiredItem, machine: machines.Machine) -> bool:
         return isinstance(item.entry, catalogs.SystemConfig) and item.entry.needs_root
@@ -1477,9 +1486,20 @@ class MacDefaultProvider(SystemConfigProvider):
         return macdefaults.apply_default(entry_as(entry, catalogs.MacosDefault))
 
 
+STEP_STAGES: tuple[Stage, ...] = tuple(Stage[name.upper()] for name in catalogs.Step.STAGES)
+"""Each stage a `steps` row may name. Looked up as this module loads, so a name `Stage` lacks fails every command."""
+
+
 @dc.dataclass(frozen=True, slots=True)
 class StepProvider(SystemConfigProvider):
     """The rows with no shared mechanism, each a pair of functions in `steps.py`."""
+
+    @property
+    def stages(self) -> tuple[Stage, ...]:
+        return STEP_STAGES
+
+    def placed_at(self, entry: catalogs.SystemConfig) -> Stage:
+        return Stage[entry.stage.upper()] if isinstance(entry, catalogs.Step) and entry.stage else self.stage
 
     def state(
         self, entry: catalogs.SystemConfig, stores: dict[macdefaults.Domain, dict[str, object] | None], session: MachineContext

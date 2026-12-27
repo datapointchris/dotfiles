@@ -158,11 +158,16 @@ def test_command_line_tools_alone_need_no_license(fake_bin: Path) -> None:
     assert steps.observe('xcode-license', ANY_RUN).verdict is Verdict.MATCHED
 
 
-def test_a_full_xcode_compares_the_license_it_offers_with_the_one_accepted(xcode: Path) -> None:
-    """Read without root, so an apply accepts the license that an Xcode update brings."""
+@pytest.mark.parametrize('row', ['xcode-license', 'xcode-developer-directory'])
+def test_a_full_xcode_compares_the_license_it_offers_with_the_one_accepted(xcode: Path, row: str) -> None:
+    """Read without root, so an apply accepts the license that an Xcode update brings.
+
+    The developer directory reads it too. macOS selects a newly installed Xcode by
+    itself, so the selection alone would match while its `git` still refuses to run.
+    """
     for accepted, verdict in (('EA2601', Verdict.MISSING), ('EA2701', Verdict.MATCHED)):
         steps.XCODE_LICENSE_RECORD.write_bytes(plistlib.dumps({'IDELastGMLicenseAgreedTo': accepted}))
-        assert steps.observe('xcode-license', ANY_RUN).verdict is verdict
+        assert steps.observe(row, ANY_RUN).verdict is verdict
 
 
 def test_xcode_becomes_the_developer_directory_only_after_its_license_is_accepted(

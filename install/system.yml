@@ -30,6 +30,11 @@
 # and writes the row — `systemctl --user`, against the calling account rather
 # than the system — and pairs with `needs_root: false`, because sudo would reach
 # root's manager instead of this account's.
+#
+# Every row runs at the end of an apply, after everything it configures is
+# installed. A `steps` row may name `stage: system_apps_config` instead, to run
+# right after the casks and App Store apps install and before the package
+# managers upgrade.
 
 group_memberships:
   - name: docker
@@ -959,12 +964,16 @@ steps:
     needs_root: true
   # A Mac whose tool sets name these builds iPhone apps in Xcode. Each makes Xcode
   # the active developer directory, with its license accepted, before its own
-  # work, so neither depends on the order the plan runs them in.
+  # work, so neither depends on the order the plan runs them in. The directory
+  # runs at system_apps_config, right after mas installs Xcode, because git
+  # refuses to run until the license is accepted, and the brew upgrade and every
+  # clone after it run git. The platform download stays at the end of the apply.
   - name: xcode-developer-directory
     description: Xcode as the active developer directory rather than the Command Line Tools, with its license accepted
     os_family: darwin
     needs_root: true
     opt_in: true
+    stage: system_apps_config
   - name: xcode-ios-platform
     description: The iOS platform and its simulator runtime at the active Xcode's SDK version, which Xcode downloads
     os_family: darwin

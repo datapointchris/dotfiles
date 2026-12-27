@@ -553,3 +553,13 @@ def test_system_configuration_runs_after_everything_it_configures(tmp_path: Path
     stages = [item.stage for item in plan.items]
     assert max(stages) is planning.Stage.SYSTEM_CONFIG
     assert [item.stage for item in plan.for_resource('system')][-1] is planning.Stage.SYSTEM_CONFIG
+
+
+def test_a_step_naming_system_apps_config_runs_before_the_upgrade_and_one_naming_none_runs_last(tmp_path: Path) -> None:
+    """Xcode's license has to be accepted before the brew upgrade, whose `brew tap` runs a git that refuses until it is."""
+    declared = {'steps': [{'name': 'xcode-developer-directory', 'stage': 'system_apps_config'}, {'name': 'library-visible'}]}
+    plan = system_plan(tmp_path, declared, {'machine': 'box', 'platform': 'macos'})
+
+    stages = {item.name: item.stage for item in plan.for_resource('system') if item.provider == 'step'}
+    assert planning.Stage.SYSTEM_APPS < stages['xcode-developer-directory'] < planning.Stage.SYSTEM_UPGRADE
+    assert stages['library-visible'] is planning.Stage.SYSTEM_CONFIG

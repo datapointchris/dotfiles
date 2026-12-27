@@ -52,7 +52,8 @@ def test_no_two_resources_share_a_stage() -> None:
     """
     owners: dict[Stage, set[str]] = {}
     for provider in registry.PROVIDERS:
-        owners.setdefault(provider.stage, set()).add(provider.resource)
+        for stage in provider.stages:
+            owners.setdefault(stage, set()).add(provider.resource)
 
     for resource, stage in engine.UNPROVIDED_STAGES.items():
         owners.setdefault(stage, set()).add(resource)

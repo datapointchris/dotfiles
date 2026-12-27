@@ -197,7 +197,7 @@ class SystemResource:
 
     def observe(self, session: Session, plan: Plan) -> Observed:
         mine = plan.for_resource(NAME)
-        payload = tuple(item for item in mine if item.stage is not Stage.SYSTEM_CONFIG)
+        payload = tuple(item for item in mine if not configures(item))
         inventories = session.inventories
         return Observed(
             evidence={item.address: registry.evidence_for(item, inventories) for item in payload},
@@ -219,7 +219,7 @@ class SystemResource:
         packages = tuple(
             package_change(item, observed, plan.machine)
             for item in plan.for_resource(NAME)
-            if item.stage is not Stage.SYSTEM_CONFIG and observed.evidence[item.address].verdict is not Verdict.MATCHED
+            if not configures(item) and observed.evidence[item.address].verdict is not Verdict.MATCHED
         )
         configuration = tuple(
             Change(
@@ -450,8 +450,13 @@ def declared_names(plan: Plan, manager: str) -> frozenset[str]:
     return frozenset(names)
 
 
+def configures(item: DesiredItem) -> bool:
+    """Whether a row is a `system.yml` row rather than payload, read off its kind because a step may run at either stage."""
+    return isinstance(item.entry, catalog.SystemConfig)
+
+
 def config_items(plan: Plan) -> list[DesiredItem]:
-    return [item for item in plan.for_resource(NAME) if item.stage is Stage.SYSTEM_CONFIG]
+    return [item for item in plan.for_resource(NAME) if configures(item)]
 
 
 def undeclared_timers(session: Session) -> dict[str, str]:
@@ -489,7 +494,7 @@ def observe_config(items: list[DesiredItem], session: Session) -> dict[str, sysc
     states: dict[str, sysconfig.State] = {}
     for name, owned in grouped.items():
         provider = registry.named(name)
-        assert isinstance(provider, registry.SystemConfigProvider), f'{name} plans a SYSTEM_CONFIG item but is not a config provider'
+        assert isinstance(provider, registry.SystemConfigProvider), f'{name} plans a system.yml row but is not a config provider'
         states |= provider.states(owned, session)
     return states
 

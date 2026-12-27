@@ -220,6 +220,18 @@ def xcode_selected() -> State:
     return State(Verdict.MISSING, f'the active developer directory is {selected.stdout.strip() or "unset"}, not {XCODE_DEVELOPER}')
 
 
+def xcode_ready() -> State:
+    """Xcode as the active developer directory, with the license it offers accepted.
+
+    The license as well as the selection, because macOS makes an Xcode in
+    /Applications the developer directory by itself where nothing chose one. The
+    selection then reads as matched while that Xcode's `git` still refuses to run.
+    """
+    if (selected := xcode_selected()).verdict is not Verdict.MATCHED:
+        return selected
+    return xcode_license()
+
+
 def select_xcode(privilege: Escalates) -> Result:
     """Accept Xcode's license through its own `xcodebuild`, then make it the active developer directory.
 
@@ -1769,7 +1781,7 @@ STEPS: dict[str, tuple[Observer, Applier]] = {
     'library-visible': (anywhere(library_visible), unprivileged(show_library)),
     'screenshot-directory': (anywhere(screenshots_exist), unprivileged(make_screenshots)),
     'xcode-license': (anywhere(xcode_license), escalating(accept_xcode_license)),
-    'xcode-developer-directory': (anywhere(xcode_selected), escalating(select_xcode)),
+    'xcode-developer-directory': (anywhere(xcode_ready), escalating(select_xcode)),
     'xcode-ios-platform': (anywhere(ios_platform), escalating(download_ios_platform)),
     'orbstack-docker-plugins': (anywhere(orbstack_plugins), unprivileged(add_orbstack_plugins)),
     'windows-fonts': (anywhere(windows_fonts), unprivileged(write_fontconfig)),

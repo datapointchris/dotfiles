@@ -111,6 +111,12 @@ def test_a_row_narrowing_on_a_value_its_axis_does_not_have_is_refused() -> None:
     assert any("declares virtualization 'wsl2'" in problem for problem in row.problems())
 
 
+def test_a_step_may_name_a_stage_a_step_can_run_at_and_no_other() -> None:
+    """A stage that installs payload, such as `tools`, is refused at load rather than failing the run's lookup."""
+    assert not catalog.Step(name='xcode-developer-directory', stage='system_apps_config').problems()
+    assert any("declares stage 'tools'" in problem for problem in catalog.Step(name='xcode-developer-directory', stage='tools').problems())
+
+
 def test_a_section_is_read_out_of_exactly_one_file() -> None:
     """The two maps partition the sections rather than overlapping.
 

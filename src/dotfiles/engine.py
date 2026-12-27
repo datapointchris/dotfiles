@@ -295,7 +295,7 @@ Looked up as this module loads, so a stage misspelled on a row fails every comma
 def resource_at(stage: Stage) -> str | None:
     """The one resource whose rows sit at this stage, or None where no resource's do."""
     for provider in registry.PROVIDERS:
-        if provider.stage is stage:
+        if stage in provider.stages:
             return provider.resource
     return next((resource for resource, at in UNPROVIDED_STAGES.items() if at is stage), None)
 
@@ -393,8 +393,9 @@ def provider_batches(planned: Iterable[Event]) -> Iterator[list[Event]]:
     """Runs of one resource and one provider, in the order they were handed over.
 
     Consecutive rather than gathered, so a run breaks only where the work genuinely
-    changes hands and the convergence order survives the grouping. A provider sits
-    at exactly one stage, so its items arrive together whatever else is planned.
+    changes hands and the convergence order survives the grouping. A provider's
+    items at one stage arrive together whatever else is planned, so a provider
+    whose rows name two stages, as `steps` rows may, is handed one group at each.
 
     This exists for `Batched` resources and costs the others nothing: a group of
     one is what a provider with nothing to gain from company receives.

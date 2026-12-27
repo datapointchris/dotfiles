@@ -50,6 +50,16 @@ class Stage(enum.IntEnum):
     them would run against a manager that was not there yet.
     """
 
+    SYSTEM_APPS_CONFIG = 26
+    """Configuring an app SYSTEM_APPS installed, before anything runs git.
+
+    A `steps` row runs here only where it names this stage. Accepting Xcode's
+    license is the case it exists for. Once Xcode.app is installed, `git` refuses
+    to run until its license is accepted. `brew tap` at SYSTEM_UPGRADE and every
+    clone from TOOLCHAIN on run git. At SYSTEM_CONFIG the license comes after all
+    of them, so the first apply after Xcode arrives refuses each one.
+    """
+
     SYSTEM_UPGRADE = 27
     """Bringing each package manager's installed set up to date, after both.
 

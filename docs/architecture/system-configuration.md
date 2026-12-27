@@ -73,6 +73,19 @@ installed unchecked, and one unparseable drop-in stops sudo running at all. The
 step reads the grant's effect from `sudo -n -l` instead, through
 `privilege.passwordless`. It installs nothing that `visudo` has not parsed first.
 
+**A step runs at `system_config` unless its row names `system_apps_config`.**
+Every other `system.yml` row runs last, after what it configures is installed.
+`xcode-developer-directory` cannot wait that long. Once the App Store installs
+Xcode, macOS makes it the developer directory by itself, and `git` refuses to run
+until its license is accepted. The brew upgrade runs `brew tap`, and every clone
+from the toolchains on runs `git`. So a license accepted at the end left each of
+them refused until a second apply. The row's state is the selection and the
+license together, because the selection alone reads as matched the moment Xcode
+lands.
+
+*Rejected:* running every step at the earlier stage. `check-schedule` reads the
+config the symlink pass deploys, and the iOS platform download takes minutes.
+
 **`install/wsl/docker-repo.sh` is deliberately not a row.** Nothing in the
 install path runs it. WSL borrows its engine from Docker Desktop, and
 `docs/configuration/docker.md` presents that script as the manual escape hatch

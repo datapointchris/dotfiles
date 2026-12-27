@@ -1295,7 +1295,28 @@ class Step(SystemConfig):
 
     section: ClassVar[str] = 'steps'
 
+    STAGES: ClassVar[tuple[str, ...]] = ('system_apps_config', 'system_config')
+    """The stages a row may name, spelled as `--through` takes them.
+
+    Only these two, because every stage between them installs payload and a step
+    configures the machine. `registry.STEP_STAGES` looks each up as it loads.
+    """
+
     needs_root: bool = False
+
+    stage: str = ''
+    """The stage the row runs at, or '' for `system_config`, where every other row runs.
+
+    `system_apps_config` is for a row that has to run before the brew upgrade and
+    every clone, such as accepting the license of an Xcode `mas_apps` installed.
+    """
+
+    def problems(self) -> tuple[str, ...]:
+        # `SystemConfig.problems(self)` rather than `super()`, for the reason
+        # ManagedFile.problems spells out.
+        if self.stage and self.stage not in self.STAGES:
+            return (f'declares stage {self.stage!r}, which is not one of {", ".join(self.STAGES)}', *SystemConfig.problems(self))
+        return SystemConfig.problems(self)
 
 
 EVERY = re.compile(r'([1-9][0-9]*)([mhdw])')
