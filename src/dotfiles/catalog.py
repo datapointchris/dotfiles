@@ -1281,15 +1281,16 @@ class Step(SystemConfig):
     `~/Library` being visible is a file flag, the screenshot directory existing
     is a directory existing, the Xcode license is a `sudo` write, OrbStack's
     plugin directory is a JSON merge, and the Windows font path is discovered by
-    asking Windows. Five rows with nothing in common.
+    asking Windows. The rows have nothing in common, and each is a pair of
+    functions in `providers/steps.py`.
 
     This is the `custom_installers` shape — the declaration says which, and
     `providers/steps.py` says how — because a `check:`/`apply:` argv pair in YAML
-    would be a command language invented for five rows, and three of them would
+    would be a command language invented for these rows, and most of them would
     not fit it anyway.
 
-    `needs_root` defaults to False here rather than to the section default: four
-    of the five are user-level, and the Xcode license declares its own exception.
+    `needs_root` defaults to False here rather than to the section default,
+    because most rows are user-level. A row that writes as root declares it.
     """
 
     section: ClassVar[str] = 'steps'

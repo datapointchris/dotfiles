@@ -94,8 +94,51 @@ def test_the_screenshot_directory_is_its_own_row(home: Path) -> None:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# The Xcode license — the one read that needs root
+# Xcode: its license, the active developer directory, and the iOS platform
 # ─────────────────────────────────────────────────────────────────────────────
+
+SDK_VERSION = '27.2'
+
+
+@pytest.fixture
+def xcode(fake_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The active Xcode, offering license EA2701, which this Mac has accepted.
+
+    Its `xcodebuild` logs each call to `calls` beside it, and writes the record on `-license accept`.
+    """
+    developer = tmp_path / 'Xcode.app' / 'Contents' / 'Developer'
+    (developer.parent / 'Resources').mkdir(parents=True)
+    (developer.parent / 'Resources' / 'LicenseInfo.plist').write_bytes(plistlib.dumps({'licenseID': 'EA2701', 'licenseType': 'GM'}))
+    record = tmp_path / 'com.apple.dt.Xcode.plist'
+    accepted = tmp_path / 'accepted.plist'
+    accepted.write_bytes(plistlib.dumps({'IDELastGMLicenseAgreedTo': 'EA2701'}))
+    shutil.copy(accepted, record)
+    monkeypatch.setattr(steps, 'XCODE_DEVELOPER', developer)
+    monkeypatch.setattr(steps, 'XCODE_LICENSE_RECORD', record)
+    executable(fake_bin, 'xcode-select', f'#!/bin/sh\nprintf "%s\\n" "{developer}"\n')
+    executable(
+        fake_bin,
+        'xcodebuild',
+        f'#!/bin/sh\n[ "$1" = "-version" ] && exit 0\nprintf "%s\\n" "$*" >> {tmp_path / "calls"}\n'
+        f'[ "$*" = "-license accept" ] && cp {accepted} {record}\nexit 0\n',
+    )
+    return developer
+
+
+def simulators(fake_bin: Path, *runtimes: dict[str, object], status: int = 0) -> None:
+    """An `xcrun` whose iOS Simulator SDK is `SDK_VERSION`, listing `runtimes` and exiting `status`."""
+    listing = json.dumps({'runtimes': list(runtimes)})
+    executable(
+        fake_bin, 'xcrun', f'#!/bin/sh\n[ "$1" = "--sdk" ] && echo {SDK_VERSION} && exit 0\nprintf \'%s\' \'{listing}\'\nexit {status}\n'
+    )
+
+
+def ios_runtime(version: str, *, available: bool = True, platform: str = 'iOS') -> dict[str, object]:
+    return {
+        'identifier': f'com.apple.CoreSimulator.SimRuntime.{platform}-{version.replace(".", "-")}',
+        'version': version,
+        'isAvailable': available,
+    }
 
 
 def test_no_xcodebuild_means_there_is_no_license_to_accept(fake_bin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -115,20 +158,10 @@ def test_command_line_tools_alone_need_no_license(fake_bin: Path) -> None:
     assert steps.observe('xcode-license', ANY_RUN).verdict is Verdict.MATCHED
 
 
-def test_a_full_xcode_compares_the_license_it_offers_with_the_one_accepted(
-    fake_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_full_xcode_compares_the_license_it_offers_with_the_one_accepted(xcode: Path) -> None:
     """Read without root, so an apply accepts the license that an Xcode update brings."""
-    developer = tmp_path / 'Xcode.app' / 'Contents' / 'Developer'
-    (developer.parent / 'Resources').mkdir(parents=True)
-    (developer.parent / 'Resources' / 'LicenseInfo.plist').write_bytes(plistlib.dumps({'licenseID': 'EA2701', 'licenseType': 'GM'}))
-    record = tmp_path / 'com.apple.dt.Xcode.plist'
-    monkeypatch.setattr(steps, 'XCODE_LICENSE_RECORD', record)
-    executable(fake_bin, 'xcodebuild')
-    executable(fake_bin, 'xcode-select', f'#!/bin/sh\nprintf "%s\\n" "{developer}"\n')
-
     for accepted, verdict in (('EA2601', Verdict.MISSING), ('EA2701', Verdict.MATCHED)):
-        record.write_bytes(plistlib.dumps({'IDELastGMLicenseAgreedTo': accepted}))
+        steps.XCODE_LICENSE_RECORD.write_bytes(plistlib.dumps({'IDELastGMLicenseAgreedTo': accepted}))
         assert steps.observe('xcode-license', ANY_RUN).verdict is verdict
 
 
@@ -151,14 +184,32 @@ def test_xcode_becomes_the_developer_directory_only_after_its_license_is_accepte
     ]
 
 
-def test_only_an_available_ios_runtime_counts(fake_bin: Path) -> None:
-    for runtime, verdict in (
-        ({'identifier': 'com.apple.CoreSimulator.SimRuntime.watchOS-27-0', 'isAvailable': True}, Verdict.MISSING),
-        ({'identifier': 'com.apple.CoreSimulator.SimRuntime.iOS-27-0', 'isAvailable': False}, Verdict.MISSING),
-        ({'identifier': 'com.apple.CoreSimulator.SimRuntime.iOS-27-0', 'isAvailable': True}, Verdict.MATCHED),
+def test_after_an_xcode_update_only_an_available_ios_runtime_at_its_sdk_version_counts(xcode: Path, fake_bin: Path) -> None:
+    """A failed listing is unknown rather than missing, so a hung simulator service starts no download."""
+    for runtimes, status, verdict in (
+        ([ios_runtime('27.0')], 0, Verdict.MISSING),
+        ([ios_runtime(SDK_VERSION, platform='watchOS')], 0, Verdict.MISSING),
+        ([ios_runtime(SDK_VERSION, available=False)], 0, Verdict.MISSING),
+        ([ios_runtime('27.0'), ios_runtime(SDK_VERSION)], 0, Verdict.MATCHED),
+        ([], 1, Verdict.UNKNOWN),
     ):
-        executable(fake_bin, 'xcrun', f"#!/bin/sh\nprintf '%s' '{json.dumps({'runtimes': [runtime]})}'\n")
+        simulators(fake_bin, *runtimes, status=status)
         assert steps.observe('xcode-ios-platform', ANY_RUN).verdict is verdict
+
+
+def test_the_ios_step_accepts_a_pending_license_before_it_decides_to_download(
+    xcode: Path, fake_bin: Path, tmp_path: Path, granted: Privilege
+) -> None:
+    """Where the license was all that was owed, the runtime already matches, so nothing downloads."""
+    steps.XCODE_LICENSE_RECORD.write_bytes(plistlib.dumps({'IDELastGMLicenseAgreedTo': 'EA2601'}))
+    simulators(fake_bin, ios_runtime(SDK_VERSION))
+
+    assert steps.apply('xcode-ios-platform', granted, ANY_RUN).ok
+    assert (tmp_path / 'calls').read_text().splitlines() == ['-license accept', '-runFirstLaunch']
+
+    simulators(fake_bin, ios_runtime('27.0'))
+    assert steps.apply('xcode-ios-platform', granted, ANY_RUN).ok
+    assert (tmp_path / 'calls').read_text().splitlines()[2:] == ['-downloadPlatform iOS']
 
 
 def test_accepting_the_license_escalates_and_then_runs_first_launch(fake_bin: Path, tmp_path: Path, granted: Privilege) -> None:

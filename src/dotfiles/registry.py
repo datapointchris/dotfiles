@@ -1029,6 +1029,9 @@ class ManagerProvider(Provider):
         if not ready.ok:
             return Outcome(change, OutcomeStatus.REFUSED, ready.detail, ready.kind)
         result = syspkg.upgrade(item.name, privilege)
+        # `mas upgrade` can bring a new Xcode, whose license the compilers in later stages wait on.
+        if result.ok and item.name == 'mas' and (accepted := steps.accept_pending_xcode_license(privilege)) and not accepted.ok:
+            result = Result(False, f'mas upgraded, and the new Xcode license was not accepted: {accepted.detail}', kind=accepted.kind)
         return Outcome.from_result(change, result)
 
 

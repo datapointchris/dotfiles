@@ -1256,8 +1256,9 @@ github_releases:
     tags: [cli, wsl]
 
   # A Mac's alone: XcodeGen publishes one universal macOS build and nothing for
-  # Linux. Pinned to the release that the Swift app repos' CI runs, so a project
-  # generated on this Mac matches the one CI generates.
+  # Linux. Pinned rather than latest, so the project XcodeGen writes changes only
+  # when this pin is raised. Raise it together with the XcodeGen release that each
+  # Swift app's CI runs.
   - name: xcodegen
     repo: yonaskolb/XcodeGen
     version: "2.49.1"
@@ -2409,7 +2410,7 @@ mas_apps:
     id: 1637438059
     description: Remove YouTube distractions in Safari
 
-  # The swift-development tool set names it, for the Mac that builds iPhone apps.
+  # Opt-in: only a Mac that builds iPhone apps takes Xcode.
   - name: Xcode
     id: 497799835
     opt_in: true

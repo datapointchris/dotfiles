@@ -73,6 +73,8 @@ COMMAND_LINE_TOOLS = '/Library/Developer/CommandLineTools'
 XCODE_DEVELOPER = Path('/Applications/Xcode.app/Contents/Developer')
 XCODE_LICENSE_RECORD = Path('/Library/Preferences/com.apple.dt.Xcode.plist')
 IOS_RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-'
+XCRUN_SECONDS = 60
+"""How long an `xcrun` probe may take, so a hung CoreSimulator service cannot hang a scheduled check."""
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -238,24 +240,82 @@ def select_xcode(privilege: Escalates) -> Result:
     return Result(True, f'{XCODE_DEVELOPER} is the active developer directory, with its license accepted', kind=Kind.APPLIED)
 
 
-def ios_platform() -> State:
-    listed = run(['xcrun', 'simctl', 'list', 'runtimes', '--json'], output=Output.QUIET)
-    runtimes: list[dict[str, object]] = []
-    with contextlib.suppress(ValueError, AttributeError):
-        runtimes = json.loads(listed.stdout).get('runtimes') or []
-    if any(str(runtime.get('identifier', '')).startswith(IOS_RUNTIME) and runtime.get('isAvailable') for runtime in runtimes):
-        return State(Verdict.MATCHED)
-    return State(Verdict.MISSING, 'xcrun simctl lists no available iOS simulator runtime')
+def accept_pending_xcode_license(privilege: Escalates) -> Result | None:
+    """Accept the active Xcode's license where this Mac has not accepted it yet, or None where none is owed.
+
+    An Xcode update brings a new license, and until it is accepted, `brew`,
+    `xcrun` and every compiler shim refuse to run.
+    """
+    if xcode_license().verdict is not Verdict.MISSING:
+        return None
+    return accept_xcode_license(privilege)
 
 
-def download_ios_platform() -> Result:
-    """`xcodebuild -downloadPlatform iOS`, which needs Xcode active and its license accepted.
+def make_xcode_ready(privilege: Escalates) -> Result | None:
+    """Xcode as the active developer directory with its license accepted, or None where it already is.
 
-    The `xcode-developer-directory` row sees to both, and its name sorts before
-    this one's, so the plan runs it first.
+    Each Xcode step calls this before its own work, so none depends on the
+    order in which the plan runs them.
     """
     if xcode_selected().verdict is not Verdict.MATCHED:
-        return Result(False, f'{XCODE_DEVELOPER} is not the active developer directory yet', kind=Kind.PREREQUISITE_MISSING, refused=True)
+        return select_xcode(privilege)
+    return accept_pending_xcode_license(privilege)
+
+
+def ios_platform() -> State:
+    """An available iOS simulator runtime at the version of the active Xcode's iOS Simulator SDK.
+
+    Xcode downloads each platform apart from itself, and an update leaves the
+    last release's runtime installed. So a runtime of another version leaves
+    Xcode unable to build for iOS.
+    """
+    if xcode_selected().verdict is not Verdict.MATCHED:
+        return State(Verdict.MISSING, f'{XCODE_DEVELOPER} is not the active developer directory, so no iOS platform is installed for it')
+    if xcode_license().verdict is Verdict.MISSING:
+        return State(Verdict.STALE, "the active Xcode's license is not accepted, so xcrun cannot list its runtimes")
+
+    sdk = run(['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-version'], output=Output.QUIET, timeout=XCRUN_SECONDS)
+    listed = run(['xcrun', 'simctl', 'list', 'runtimes', '--json'], output=Output.QUIET, timeout=XCRUN_SECONDS)
+    runtimes = simulator_runtimes(listed.stdout) if listed.ok else None
+    if not sdk.ok or runtimes is None:
+        failed = listed if sdk.ok else sdk
+        return State(Verdict.UNKNOWN, f'xcrun exited {failed.returncode}: {failed.transcript.strip()}', repair=Repair.NONE)
+
+    wanted = version_prefix(sdk.stdout.strip())
+    if any(
+        str(runtime.get('identifier', '')).startswith(IOS_RUNTIME)
+        and runtime.get('isAvailable')
+        and version_prefix(str(runtime.get('version', ''))) == wanted
+        for runtime in runtimes
+    ):
+        return State(Verdict.MATCHED)
+    return State(Verdict.MISSING, f'xcrun simctl lists no available iOS {sdk.stdout.strip()} simulator runtime')
+
+
+def simulator_runtimes(listing: str) -> list[dict[str, object]] | None:
+    """The runtimes `xcrun simctl list runtimes --json` names, or None where its output is not that listing."""
+    with contextlib.suppress(ValueError):
+        loaded = json.loads(listing)
+        if isinstance(loaded, dict) and isinstance(loaded.get('runtimes'), list):
+            return [runtime for runtime in loaded['runtimes'] if isinstance(runtime, dict)]
+    return None
+
+
+def version_prefix(version: str) -> tuple[str, ...]:
+    """A version's major and minor parts, which an SDK and the runtime built for it share."""
+    return tuple(version.split('.')[:2])
+
+
+def download_ios_platform(privilege: Escalates) -> Result:
+    """Make Xcode ready, then download the iOS platform that matches its SDK.
+
+    Where an accepted license was all that was owed, the runtime may already
+    match, so nothing downloads.
+    """
+    if (readied := make_xcode_ready(privilege)) is not None and not readied.ok:
+        return readied
+    if ios_platform().verdict is Verdict.MATCHED:
+        return Result(True, 'the iOS simulator runtime matches the active SDK', kind=Kind.APPLIED)
     downloaded = run(['xcodebuild', '-downloadPlatform', 'iOS'])
     if not downloaded.ok:
         return Result(
@@ -1710,7 +1770,7 @@ STEPS: dict[str, tuple[Observer, Applier]] = {
     'screenshot-directory': (anywhere(screenshots_exist), unprivileged(make_screenshots)),
     'xcode-license': (anywhere(xcode_license), escalating(accept_xcode_license)),
     'xcode-developer-directory': (anywhere(xcode_selected), escalating(select_xcode)),
-    'xcode-ios-platform': (anywhere(ios_platform), unprivileged(download_ios_platform)),
+    'xcode-ios-platform': (anywhere(ios_platform), escalating(download_ios_platform)),
     'orbstack-docker-plugins': (anywhere(orbstack_plugins), unprivileged(add_orbstack_plugins)),
     'windows-fonts': (anywhere(windows_fonts), unprivileged(write_fontconfig)),
     'windows-terminal-resize-keys': (anywhere(windows_terminal_resize_keys), unprivileged(unbind_windows_terminal_resize_keys)),
