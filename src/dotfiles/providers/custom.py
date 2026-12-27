@@ -68,6 +68,7 @@ from dotfiles.providers import Result
 from dotfiles.providers import bin_dir
 from dotfiles.providers import cargo
 from dotfiles.providers import gpg_signatures
+from dotfiles.providers import loader_cache
 from dotfiles.providers import local_dir
 from dotfiles.providers import script
 from dotfiles.providers import toolchain
@@ -590,14 +591,9 @@ def mount_s3(request: Request) -> Result:
         if unplaced := place(binary, request.entry.executable):
             return unplaced
 
-    if not have_fuse():
-        warn('libfuse2 is not installed, so mount-s3 can run but cannot mount (apt: libfuse2, pacman: fuse2)')
+    if 'libfuse.so.2' not in loader_cache.libraries(request.target):
+        warn('libfuse.so.2 is not in the loader cache, so mount-s3 can run but cannot mount until the libfuse2 system package installs')
     return confirm_on_path('mount-s3', request.entry.executable)
-
-
-def have_fuse() -> bool:
-    listed = processes.run(['ldconfig', '-p'], output=Output.QUIET)
-    return listed.ok and 'libfuse.so.2' in listed.transcript
 
 
 HASHICORP = 'https://releases.hashicorp.com'

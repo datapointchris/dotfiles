@@ -955,8 +955,9 @@ runtimes:
     install_method: rustup
     url: https://sh.rustup.rs
 
-  # swift.org's toolchain, at the release the pinned Xcode ships, so swift-format and
-  # the compiler read one release on a Linux box, on a Mac with Xcode and in CI.
+  # swift.org's toolchain. 6.4.4 is the Swift that Xcode 27's command line tools ship,
+  # read with `swift --version` on such a Mac in December 2026. Move the pin with Xcode,
+  # so swift-format and the compiler are one release on a Mac and on a Linux box.
   # Planned wherever the mas custom installer is, because mas 7 declares Swift tools
   # 6.2 and an Intel Mac's command line tools stop at Swift 6.1. A Linux box takes
   # it through the `swift-linux-toolchain` tool set. A Mac installs swift.org's

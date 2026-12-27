@@ -47,7 +47,6 @@ from dotfiles import processes
 from dotfiles import tool_homes
 from dotfiles import versions
 from dotfiles.coordinates import MACPORTS_PORT
-from dotfiles.coordinates import Arch
 from dotfiles.coordinates import OSFamily
 from dotfiles.coordinates import Target
 from dotfiles.output import err_console
@@ -60,6 +59,7 @@ from dotfiles.providers import bin_dir
 from dotfiles.providers import bundle
 from dotfiles.providers import cargo
 from dotfiles.providers import gpg_signatures
+from dotfiles.providers import loader_cache
 from dotfiles.providers import npm
 from dotfiles.providers import place
 from dotfiles.providers import script
@@ -737,17 +737,17 @@ SWIFT_PLATFORMS = {
 }
 """swift.org's name for the build each distribution takes, keyed by os-release's `ID` and `VERSION_ID`.
 
-swift.org builds none for Arch, so Arch takes Ubuntu 24.04's, the build CI unpacks for the
-same pin. It runs there once `SWIFT_NARROW_NCURSES` is met and the `libxml2-legacy` system
-package provides libxml2.so.2.
+swift.org builds none for Arch, so Arch takes Ubuntu 24.04's. It runs there once
+`SWIFT_NARROW_NCURSES` is met and the `libxml2-legacy` system package provides libxml2.so.2.
 """
 
 SWIFT_NARROW_NCURSES = {'libncurses.so.6': 'libncursesw.so.6', 'libform.so.6': 'libformw.so.6', 'libpanel.so.6': 'libpanelw.so.6'}
-"""Each narrow ncurses library the toolchain's driver links, beside the wide one that exports the same symbols.
+"""Each narrow ncurses library a binary in the toolchain links, beside the wide one that exports the same symbols.
 
-Arch ships only the wide ones, and Debian installs the narrow ones only with `libncurses6`.
-Where the box lacks one, the install links its name to the wide library inside
-`usr/lib/swift/linux`, which the driver's RUNPATH searches, so nothing outside the tree changes.
+The driver, SwiftPM and sourcekit-lsp link libncurses.so.6. lldb alone links libform.so.6 and
+libpanel.so.6. Arch ships only the wide ones, and Debian installs the narrow ones only with
+`libncurses6`. Where the box lacks one, the install links its name to the wide library inside
+`usr/lib/swift/linux`, which those binaries' RUNPATH searches, so nothing outside the tree changes.
 """
 
 SWIFT_LINKER_NEEDS = 'libxml2.so.2'
@@ -761,9 +761,6 @@ signature from it once it expires, so the copy changes when swift.org signs with
 """
 
 SWIFT_KEY_FILE = gpg_signatures.KEYS_DIR / 'swift-6-release.asc'
-
-LOADER_CACHE_CPU = {Arch.X86_64: 'x86-64', Arch.ARM64: 'AArch64'}
-"""How `ldconfig -p` names each CPU, so a 32-bit library on a multilib box never answers for a 64-bit one."""
 
 
 def swift_package_url(version: str) -> str:
@@ -833,7 +830,7 @@ def install_swift_archive(target: Target, version: str) -> Result:
         if not (tree / 'usr' / 'bin' / 'swift').exists():
             return Result(False, f'{archive.name} carries no usr/bin/swift', kind=Kind.ARCHIVE_INCOMPLETE)
 
-        libraries = loader_libraries(target)
+        libraries = loader_cache.libraries(target)
         link_narrow_ncurses(tree / 'usr' / 'lib' / 'swift' / 'linux', libraries)
         replaced = replace_tree(tree, root, 'Swift')
         if not replaced.ok:
@@ -853,24 +850,6 @@ def install_swift_archive(target: Target, version: str) -> Result:
     if SWIFT_LINKER_NEEDS not in libraries:
         warn(f'swift build and swift test need {SWIFT_LINKER_NEEDS}, which the libxml2-legacy system package provides on Arch')
     return Result(True, f'swift {version} installed at {root}', kind=Kind.APPLIED)
-
-
-def loader_libraries(target: Target) -> dict[str, Path]:
-    """Each library in the dynamic loader's cache for this CPU, by soname, as `ldconfig -p` lists it.
-
-    Debian keeps ldconfig in /usr/sbin, which a user's PATH need not name.
-    """
-    ldconfig = shutil.which('ldconfig', path=os.pathsep.join((os.environ.get('PATH', ''), '/usr/sbin', '/sbin')))
-    if not ldconfig:
-        return {}
-    listed = processes.run([ldconfig, '-p'], output=Output.QUIET)
-    found: dict[str, Path] = {}
-    for line in listed.stdout.splitlines():
-        name, _, rest = line.strip().partition(' (')
-        flags, _, path = rest.partition(') => ')
-        if path and LOADER_CACHE_CPU[target.arch] in (flag.strip() for flag in flags.split(',')):
-            found.setdefault(name, Path(path))
-    return found
 
 
 def link_narrow_ncurses(library_dir: Path, libraries: dict[str, Path]) -> None:

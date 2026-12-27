@@ -108,8 +108,11 @@ the mas row plans the toolchain too. The package installs into
 `~/Library/Developer/Toolchains` with no sudo. The install refuses a package
 unless swift.org's team signed it and Apple notarized it. The build still names
 the command line tools' SDK, because `xcrun` ignores `TOOLCHAINS` when no Xcode is
-installed. The pin follows the Swift release that the pinned Xcode ships, because
-a Linux box takes the same row, as the next section says. mas's own release `.pkg`
+installed. The pin is 6.4.4, the Swift that Xcode 27's command line tools ship,
+read with `swift --version` on such a Mac in December 2026. It moves with Xcode,
+so swift-format and the compiler are one release on a Mac and on a Linux box. A
+Linux box takes the same row, as the section on Swift's Linux toolchain says.
+mas's own release `.pkg`
 was rejected, because it is unsigned, publishes no checksum and installs into
 brew's `/usr/local/bin`.
 
@@ -205,12 +208,13 @@ system's. The driver finds `swift format` and `swift test` beside its resolved
 path, so the links are enough. `src/dotfiles/providers/toolchain.py` holds which
 archive each distribution takes.
 
-swift.org builds nothing for Arch, so Arch takes the Ubuntu 24.04 archive, the
-build CI unpacks for the same pin. On Arch it lacks two things:
+swift.org builds nothing for Arch, so Arch takes the Ubuntu 24.04 archive. On
+Arch it lacks these libraries:
 
 | Missing | Who needs it | How the install meets it |
 | --- | --- | --- |
-| `libncurses.so.6`, `libform.so.6`, `libpanel.so.6` | the driver, `swift-package`, `sourcekit-lsp` | a link to the wide library inside `usr/lib/swift/linux`, which their RUNPATH searches |
+| `libncurses.so.6` | the driver, SwiftPM and `sourcekit-lsp` | a link to the wide library inside `usr/lib/swift/linux`, which their RUNPATH searches |
+| `libform.so.6`, `libpanel.so.6` | lldb alone | a link to the wide library inside `usr/lib/swift/linux`, which their RUNPATH searches |
 | `libxml2.so.2` | lld, so `swift build` and `swift test`, and FoundationXML | the `libxml2-legacy` system package |
 
 Debian 13 lacks only the narrow ncurses names, and the same links close that.
