@@ -215,7 +215,7 @@ Arch it lacks these libraries:
 | --- | --- | --- |
 | `libncurses.so.6` | the driver, SwiftPM and `sourcekit-lsp` | a link to the wide library inside `usr/lib/swift/linux`, which their RUNPATH searches |
 | `libform.so.6`, `libpanel.so.6` | lldb alone | a link to the wide library inside `usr/lib/swift/linux`, which their RUNPATH searches |
-| `libxml2.so.2` | lld, so `swift build` and `swift test`, and FoundationXML | the `libxml2-legacy` system package |
+| `libxml2.so.2` | lld, and through FoundationXML SwiftPM (`swift build`, `swift test`, `swift package`) and `sourcekit-lsp` | the `libxml2-legacy` system package |
 
 Debian 13 lacks only the narrow ncurses names, and the same links close that.
 Arch's libxml2 2.15 is `libxml2.so.16`, and only the system package can supply

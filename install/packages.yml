@@ -132,12 +132,13 @@ system_packages:
     pacman: zlib
     description: zlib compression development files
 
-  # libxml2.so.2, which the Swift toolchain's lld links, so `swift build` and `swift
-  # test` need it on a box that names `swift` under `runtimes`. Arch's libxml2 2.15 is
-  # libxml2.so.16. Debian and Ubuntu install libxml2.so.2 with their own libxml2.
+  # libxml2.so.2, which the Swift toolchain's lld links and its FoundationXML loads.
+  # Without it, `swift build`, `swift test` and sourcekit-lsp fail to start on a box
+  # that names `swift` under `runtimes`. Arch's libxml2 2.15 is libxml2.so.16. Debian
+  # and Ubuntu install libxml2.so.2 with their own libxml2.
   - name: libxml2-legacy
     pacman: libxml2-legacy
-    description: libxml2.so.2, for the Swift toolchain's linker
+    description: libxml2.so.2, for the Swift toolchain's package manager, sourcekit-lsp and linker
 
   # Core Development Tools
   - name: git

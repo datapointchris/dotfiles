@@ -750,8 +750,12 @@ libpanel.so.6. Arch ships only the wide ones, and Debian installs the narrow one
 `usr/lib/swift/linux`, which those binaries' RUNPATH searches, so nothing outside the tree changes.
 """
 
-SWIFT_LINKER_NEEDS = 'libxml2.so.2'
-"""What the toolchain's lld links, so `swift build` and `swift test` fail without it while `swift format` runs."""
+SWIFT_LIBXML2_SONAME = 'libxml2.so.2'
+"""The libxml2 that lld links, and that SwiftPM and sourcekit-lsp load through FoundationXML.
+
+Without it, `swift build`, `swift test`, `swift package` and sourcekit-lsp fail to start,
+while the driver and `swift format` run.
+"""
 
 SWIFT_KEYS = ('52BB7E3DE28A71BE22EC05FFEF80A866B47A981F',)
 """The Swift 6.x Release Signing Key, which signs every Swift 6 archive, from swift.org's all-keys.asc.
@@ -847,8 +851,10 @@ def install_swift_archive(target: Target, version: str) -> Result:
     bin_dir().mkdir(parents=True, exist_ok=True)
     for name in SWIFT_LINKED:
         file_placement.link_through_rename(bin_dir() / name, root / 'usr' / 'bin' / name)
-    if SWIFT_LINKER_NEEDS not in libraries:
-        warn(f'swift build and swift test need {SWIFT_LINKER_NEEDS}, which the libxml2-legacy system package provides on Arch')
+    if SWIFT_LIBXML2_SONAME not in libraries:
+        warn(
+            f'swift build, swift test and sourcekit-lsp need {SWIFT_LIBXML2_SONAME}, which Arch gets from the libxml2-legacy system package'
+        )
     return Result(True, f'swift {version} installed at {root}', kind=Kind.APPLIED)
 
 

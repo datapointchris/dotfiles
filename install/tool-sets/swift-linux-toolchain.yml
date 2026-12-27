@@ -5,7 +5,8 @@
 # A Mac takes no part of this set. Xcode carries its own Swift there, and a Mac that
 # builds mas plans swift.org's package through the mas row instead.
 #
-# On Arch, `swift build` and `swift test` also need the `libxml2-legacy` system
-# package, and a profile takes every system package or none.
+# On Arch, `swift build`, `swift test` and sourcekit-lsp also need the
+# `libxml2-legacy` system package, and a profile takes every system package or
+# none. The swift-format hook runs without it.
 
 runtimes: [swift]
