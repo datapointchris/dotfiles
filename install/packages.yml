@@ -132,6 +132,14 @@ system_packages:
     pacman: zlib
     description: zlib compression development files
 
+  # libxml2.so.2, which the Swift toolchain's lld links and its FoundationXML loads.
+  # Without it, `swift build`, `swift test` and sourcekit-lsp fail to start on a box
+  # that names `swift` under `runtimes`. Arch's libxml2 2.15 is libxml2.so.16. Debian
+  # and Ubuntu install libxml2.so.2 with their own libxml2.
+  - name: libxml2-legacy
+    pacman: libxml2-legacy
+    description: libxml2.so.2, for the Swift toolchain's package manager, sourcekit-lsp and linker
+
   # Core Development Tools
   - name: git
     apt: git
@@ -948,12 +956,16 @@ runtimes:
     install_method: rustup
     url: https://sh.rustup.rs
 
-  # swift.org's toolchain, for a Mac that builds mas: mas 7 declares Swift tools
-  # 6.2, and an Intel Mac's command line tools stop at Swift 6.1. Planned wherever
-  # the mas custom installer is.
+  # swift.org's toolchain. 6.4.4 is the Swift that Xcode 27's command line tools ship,
+  # read with `swift --version` on such a Mac in December 2026. Move the pin with Xcode,
+  # so swift-format and the compiler are one release on a Mac and on a Linux box.
+  # Planned wherever the mas custom installer is, because mas 7 declares Swift tools
+  # 6.2 and an Intel Mac's command line tools stop at Swift 6.1. A Linux box takes
+  # it through the `swift-linux-toolchain` tool set. A Mac installs swift.org's
+  # signed package, and a Linux box its signed archive for the distribution.
   swift:
-    version: "6.3.3"
-    install_method: pkg
+    version: "6.4.4"
+    install_method: swift.org
     url: https://download.swift.org
 
 # ================================================================

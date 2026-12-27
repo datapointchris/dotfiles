@@ -34,6 +34,7 @@ from dotfiles.providers import cargo
 from dotfiles.providers import ghrelease
 from dotfiles.providers import gotool
 from dotfiles.providers import releases as providers
+from dotfiles.providers import toolchain
 from dotfiles.providers import winget
 
 LINUX = Target(OSFamily.LINUX, Arch.X86_64)
@@ -154,6 +155,16 @@ def test_the_pinned_install_script_still_resolves(name: str, url: str) -> None:
     A script and not only a 200, because that host answers some refs with an HTML page.
     """
     assert github_release.request(url).startswith(b'#!'), f'{name}: {url} did not come back as a script'
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize('platform_name', sorted(set(toolchain.SWIFT_PLATFORMS.values())))
+@pytest.mark.parametrize('target', sorted(TARGETS[OSFamily.LINUX], key=str), ids=str)
+def test_swift_org_signs_the_pinned_archive_each_distribution_takes(platform_name: str, target: Target) -> None:
+    """A pin moved to a release that swift.org has not built for one distribution fails here, not on that box's apply."""
+    url = toolchain.swift_archive_url(catalog.load().runtime('swift').version, platform_name, target)
+
+    assert github_release.request(f'{url}.sig').startswith(b'-----BEGIN PGP SIGNATURE'), url
 
 
 def test_an_install_script_is_fetched_from_a_tag_rather_than_a_branch() -> None:

@@ -1,0 +1,12 @@
+# swift.org's Linux toolchain, for a Linux box that commits Swift through a repo's
+# swift-format hook and runs a package's `swift test`. It unpacks under
+# ~/.local/lib/swift and links swift, swiftc and sourcekit-lsp into ~/.local/bin.
+#
+# A Mac takes no part of this set. Xcode carries its own Swift there, and a Mac that
+# builds mas plans swift.org's package through the mas row instead.
+#
+# On Arch, `swift build`, `swift test` and sourcekit-lsp also need the
+# `libxml2-legacy` system package, and a profile takes every system package or
+# none. The swift-format hook runs without it.
+
+runtimes: [swift]

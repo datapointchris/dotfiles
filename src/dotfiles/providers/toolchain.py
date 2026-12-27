@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import re
 import shutil
 import tempfile
@@ -39,6 +40,7 @@ import yaml
 from dotfiles import archives
 from dotfiles import catalog
 from dotfiles import downloads
+from dotfiles import file_placement
 from dotfiles import github_release
 from dotfiles import paths
 from dotfiles import processes
@@ -48,6 +50,7 @@ from dotfiles.coordinates import MACPORTS_PORT
 from dotfiles.coordinates import OSFamily
 from dotfiles.coordinates import Target
 from dotfiles.output import err_console
+from dotfiles.output import warn
 from dotfiles.processes import Output
 from dotfiles.providers import BIN_DIR
 from dotfiles.providers import Kind
@@ -55,6 +58,8 @@ from dotfiles.providers import Result
 from dotfiles.providers import bin_dir
 from dotfiles.providers import bundle
 from dotfiles.providers import cargo
+from dotfiles.providers import gpg_signatures
+from dotfiles.providers import loader_cache
 from dotfiles.providers import npm
 from dotfiles.providers import place
 from dotfiles.providers import script
@@ -525,7 +530,7 @@ def install_go(target: Target, *, offline: bool, module_env: str, version: str =
 
     root = go_root()
     root.parent.mkdir(parents=True, exist_ok=True)
-    # Beside the root rather than under /tmp, so `replace_goroot` swaps it in by rename.
+    # Beside the root rather than under /tmp, so `replace_tree` swaps it in by rename.
     with tempfile.TemporaryDirectory(prefix='dotfiles-go-', dir=root.parent) as scratch:
         staging = Path(scratch)
         archive = tarball(archive_name, staging)
@@ -544,7 +549,7 @@ def install_go(target: Target, *, offline: bool, module_env: str, version: str =
         if not (unpacked / 'go' / 'bin' / 'go').is_file():
             return Result(False, f'{archive_name} carries no go/bin/go', kind=Kind.ARCHIVE_INCOMPLETE)
 
-        replaced = replace_goroot(unpacked / 'go')
+        replaced = replace_tree(unpacked / 'go', root, 'Go')
         if not replaced.ok:
             return replaced
 
@@ -609,8 +614,8 @@ def tarball(name: str, into: Path) -> Path | None:
     return None
 
 
-def replace_goroot(unpacked: Path) -> Result:
-    """Swap the whole tree, which is the only supported way to move Go versions.
+def replace_tree(unpacked: Path, root: Path, runtime: str) -> Result:
+    """Swap a runtime's whole tree, which is the only supported way to move Go or Swift versions.
 
     Two renames on one filesystem, so a build that starts during the swap finds no
     tree for two system calls rather than half a tree for the length of a copy.
@@ -621,7 +626,6 @@ def replace_goroot(unpacked: Path) -> Result:
     are. Root owning this one compiler would guard nothing that PATH, which the user
     also writes, does not already hand over.
     """
-    root = go_root()
     retired = root.with_name(f'{root.name}.retired')
     shutil.rmtree(retired, ignore_errors=True)
     try:
@@ -631,7 +635,7 @@ def replace_goroot(unpacked: Path) -> Result:
     except OSError as refused:
         if retired.exists() and not root.exists():
             retired.rename(root)
-        return Result(False, f'could not place Go at {root}: {refused}', kind=Kind.WRITE_FAILED)
+        return Result(False, f'could not place {runtime} at {root}: {refused}', kind=Kind.WRITE_FAILED)
     shutil.rmtree(retired, ignore_errors=True)
     return Result(True, '', kind=Kind.APPLIED)
 
@@ -715,25 +719,156 @@ SWIFT_LATEST = SWIFT_TOOLCHAINS / 'swift-latest.xctoolchain'
 SWIFT_TEAM = 'V9AUD2URP3'
 """The Apple developer team that signs swift.org's toolchain packages."""
 
+SWIFT_LINUX_ROOT = Path('.local/lib/swift')
+"""Where swift.org's Linux toolchain unpacks, relative to home.
+
+A self-contained tree under `lib`, where a distribution puts one: the AUR's swift-bin at
+/usr/lib/swift, Debian's Go at /usr/lib/go-<n>. Its `usr/bin` stays off PATH, because it
+carries its own clang and lld. `SWIFT_LINKED` names what links out of it.
+"""
+
+SWIFT_LINKED = ('swift', 'swiftc', 'sourcekit-lsp')
+"""The entry points linked into `~/.local/bin`, the three a distribution's package links into /usr/bin."""
+
+SWIFT_PLATFORMS = {
+    'debian 13': 'debian13',
+    'ubuntu 24.04': 'ubuntu24.04',
+    'arch': 'ubuntu24.04',
+}
+"""swift.org's name for the build each distribution takes, keyed by os-release's `ID` and `VERSION_ID`.
+
+swift.org builds none for Arch, so Arch takes Ubuntu 24.04's. It runs there once
+`SWIFT_NARROW_NCURSES` is met and the `libxml2-legacy` system package provides libxml2.so.2.
+"""
+
+SWIFT_NARROW_NCURSES = {'libncurses.so.6': 'libncursesw.so.6', 'libform.so.6': 'libformw.so.6', 'libpanel.so.6': 'libpanelw.so.6'}
+"""Each narrow ncurses library a binary in the toolchain links, beside the wide one that exports the same symbols.
+
+The driver, SwiftPM and sourcekit-lsp link libncurses.so.6. lldb alone links libform.so.6 and
+libpanel.so.6. Arch ships only the wide ones, and Debian installs the narrow ones only with
+`libncurses6`. Where the box lacks one, the install links its name to the wide library inside
+`usr/lib/swift/linux`, which those binaries' RUNPATH searches, so nothing outside the tree changes.
+"""
+
+SWIFT_LIBXML2_SONAME = 'libxml2.so.2'
+"""The libxml2 that lld links, and that SwiftPM and sourcekit-lsp load through FoundationXML.
+
+Without it, `swift build`, `swift test`, `swift package` and sourcekit-lsp fail to start,
+while the driver and `swift format` run.
+"""
+
+SWIFT_KEYS = ('52BB7E3DE28A71BE22EC05FFEF80A866B47A981F',)
+"""The Swift 6.x Release Signing Key, which signs every Swift 6 archive, from swift.org's all-keys.asc.
+
+`signing_keys/swift-6-release.asc` is that one key, exported. gpg still reports a good
+signature from it once it expires, so the copy changes when swift.org signs with another key.
+"""
+
+SWIFT_KEY_FILE = gpg_signatures.KEYS_DIR / 'swift-6-release.asc'
+
 
 def swift_package_url(version: str) -> str:
     tag = f'swift-{version}-RELEASE'
     return f'{SWIFT_DOWNLOAD_URL}/{tag.lower()}/xcode/{tag}/{tag}-osx.pkg'
 
 
-def install_swift(target: Target, *, offline: bool, version: str) -> Result:
-    """swift.org's toolchain package at the release `runtimes.swift` pins, installed into the home without sudo.
+def swift_archive_url(version: str, platform_name: str, target: Target) -> str:
+    """`.../swift-6.4.4-release/ubuntu2404-aarch64/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04-aarch64.tar.gz`."""
+    tag = f'swift-{version}-RELEASE'
+    cpu = '-aarch64' if target.is_arm else ''
+    return f'{SWIFT_DOWNLOAD_URL}/{tag.lower()}/{platform_name.replace(".", "")}{cpu}/{tag}/{tag}-{platform_name}{cpu}.tar.gz'
 
-    For a Mac whose command line tools carry a Swift older than a package it builds. The package must be
-    notarized and signed by swift.org's team, and each older toolchain goes once the new one answers.
-    """
-    if not target.is_darwin:
-        return Result(False, 'swift.org publishes this toolchain as a macOS package', kind=Kind.DECLARATION_INVALID)
+
+def swift_linux_root() -> Path:
+    """The Linux toolchain's directory. A function so a test can move `HOME`."""
+    return Path.home() / SWIFT_LINUX_ROOT
+
+
+def install_swift(target: Target, *, offline: bool, version: str) -> Result:
+    """swift.org's toolchain at the release `runtimes.swift` pins, installed into the home without sudo."""
+    if target.os_family is OSFamily.WINDOWS:
+        return Result(False, 'swift installs on macOS and Linux alone', kind=Kind.DECLARATION_INVALID)
     if offline:
         return Result(False, f'swift installs from {SWIFT_DOWNLOAD_URL}, and no bundle carries it', kind=Kind.NOT_IN_BUNDLE, refused=True)
     if not version:
         return Result(False, 'runtimes.swift pins no version', kind=Kind.DECLARATION_INVALID)
+    if target.is_darwin:
+        return install_swift_package(version)
+    return install_swift_archive(target, version)
 
+
+def install_swift_archive(target: Target, version: str) -> Result:
+    """The archive swift.org builds for this distribution, checked against the Swift 6.x key and swapped in whole.
+
+    For a Linux box that runs a Swift repo's swift-format hook and its package tests.
+    """
+    try:
+        release = platform.freedesktop_os_release()
+    except OSError:
+        release = {}
+    distribution = ' '.join(filter(None, (release.get('ID', ''), release.get('VERSION_ID', ''))))
+    platform_name = SWIFT_PLATFORMS.get(distribution, '')
+    if not platform_name:
+        return Result(
+            False, f'swift.org builds no toolchain this installs for {distribution or "this distribution"}', kind=Kind.DECLARATION_INVALID
+        )
+
+    url = swift_archive_url(version, platform_name, target)
+    root = swift_linux_root()
+    root.parent.mkdir(parents=True, exist_ok=True)
+    # Beside the root rather than under /tmp, so `replace_tree` swaps it in by rename.
+    with tempfile.TemporaryDirectory(prefix='dotfiles-swift-', dir=root.parent) as scratch:
+        staging = Path(scratch)
+        archive = staging / url.rsplit('/', 1)[1]
+        err_console.print(f'swift {version}: {url}', soft_wrap=True)
+        arrived = downloads.fetch(url, archive)
+        if not arrived:
+            return Result(False, f'could not download {url}: {arrived.reason}', kind=Kind.DOWNLOAD_FAILED)
+        if refused := gpg_signatures.verify('swift', archive, f'{url}.sig', SWIFT_KEY_FILE, SWIFT_KEYS, staging):
+            return Result(False, refused, kind=Kind.UNVERIFIED)
+
+        unpacked = staging / 'unpacked'
+        if not archives.unpack(archive, unpacked):
+            return Result(False, f'{archive.name} would not extract', kind=Kind.ARCHIVE_UNREADABLE)
+        tree = unpacked / archive.name.removesuffix('.tar.gz')
+        if not (tree / 'usr' / 'bin' / 'swift').exists():
+            return Result(False, f'{archive.name} carries no usr/bin/swift', kind=Kind.ARCHIVE_INCOMPLETE)
+
+        libraries = loader_cache.libraries(target)
+        link_narrow_ncurses(tree / 'usr' / 'lib' / 'swift' / 'linux', libraries)
+        replaced = replace_tree(tree, root, 'Swift')
+        if not replaced.ok:
+            return replaced
+
+    swift = root / 'usr' / 'bin' / 'swift'
+    reported = processes.run([str(swift), '--version'], output=Output.QUIET)
+    if not reported.ok or f'swift-{version}-RELEASE' not in reported.transcript:
+        said = reported.transcript.strip().splitlines()
+        return Result(
+            False, f'{swift} does not report swift-{version}-RELEASE: {said[-1] if said else "it printed nothing"}', kind=Kind.VERIFY_FAILED
+        )
+
+    bin_dir().mkdir(parents=True, exist_ok=True)
+    for name in SWIFT_LINKED:
+        file_placement.link_through_rename(bin_dir() / name, root / 'usr' / 'bin' / name)
+    if SWIFT_LIBXML2_SONAME not in libraries:
+        warn(
+            f'swift build, swift test and sourcekit-lsp need {SWIFT_LIBXML2_SONAME}, which Arch gets from the libxml2-legacy system package'
+        )
+    return Result(True, f'swift {version} installed at {root}', kind=Kind.APPLIED)
+
+
+def link_narrow_ncurses(library_dir: Path, libraries: dict[str, Path]) -> None:
+    for narrow, wide in SWIFT_NARROW_NCURSES.items():
+        if narrow not in libraries and wide in libraries:
+            (library_dir / narrow).symlink_to(libraries[wide])
+
+
+def install_swift_package(version: str) -> Result:
+    """swift.org's macOS package, for a Mac whose command line tools carry a Swift older than a package it builds.
+
+    The package must be notarized and signed by swift.org's team, and each older toolchain goes once the new one answers.
+    """
     url = swift_package_url(version)
     with tempfile.TemporaryDirectory(prefix='dotfiles-swift-') as scratch:
         package = Path(scratch) / url.rsplit('/', 1)[1]
