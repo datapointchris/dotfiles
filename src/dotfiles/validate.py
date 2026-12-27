@@ -183,7 +183,7 @@ def unresolved_names(declared: catalogs.Catalog, subjects: dict[str, machines.Ma
 
 
 def unresolved_opt_ins(declared: catalogs.Catalog, subjects: dict[str, machines.Machine]) -> list[Finding]:
-    """A profile or tool set naming a `system.yml` row that no `opt_in: true` row of that section declares.
+    """A profile or tool set naming a row that no `opt_in: true` row of that section declares.
 
     A name here switches a row on, so a typo leaves the row off with nothing said.
     A box's catalog carries its overlays' rows, so an overlay's tool set is checked
@@ -197,7 +197,7 @@ def unresolved_opt_ins(declared: catalogs.Catalog, subjects: dict[str, machines.
                 row = rows.get(name)
                 if row is None:
                     found[section, f'{subject.declarer(section, name)} names {name!r}, which no {section} row declares'] = None
-                elif not (isinstance(row, catalogs.SystemConfig) and row.opt_in):
+                elif not (isinstance(row, catalogs.SystemConfig | catalogs.MasApp) and row.opt_in):
                     found[section, f'{subject.declarer(section, name)} names {name!r}, a {section} row that applies without opting in'] = (
                         None
                     )

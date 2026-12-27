@@ -103,6 +103,15 @@ The unit that runs what a desk's own sessions queued is opt-in too. A profile
 names it for one desk at a time, and only once that desk holds the service's
 client and secret.
 
+`mas_apps` is the one `packages.yml` section that takes the same mark. Every Mac
+takes every App Store app the catalog lists, so a profile names no App Store row
+to get one. Xcode is the exception. Its row is opt-in, and the
+`swift-development` tool set names it under `mas_apps`, beside the two Xcode
+steps, so only a Mac that builds iPhone apps takes it.
+
+*Rejected:* a list of names for the whole section, as `github_releases` takes.
+Every Mac's profile would then repeat each app that every Mac wants.
+
 ## A service row applies where the plan installs its program
 
 A `user_services` row keeps a command running, and that command is a program some

@@ -222,6 +222,9 @@ class Profile:
     flatpak_apps: bool | None = None
     """Install every flatpak_apps row, and the flatpak runtime they need."""
 
+    mas_apps: tuple[str, ...] = ()
+    """The opt-in mas_apps rows that this box installs, beside every row that needs no opting in."""
+
     logged_in_clis: tuple[str, ...] = ()
     """The CLIs whose login `dotfiles check` expects on this box."""
 
@@ -285,8 +288,8 @@ def written_out(platform: PlatformAxes) -> axes.Coordinates:
     )
 
 
-UNNAMED_SECTIONS = frozenset({'macos_casks', 'mas_apps'})
-"""Catalog sections in which a profile names no row, because a Mac takes every cask and App Store app the catalog lists."""
+UNNAMED_SECTIONS = frozenset({'macos_casks'})
+"""Catalog sections in which a profile names no row, because a Mac takes every cask the catalog lists."""
 
 
 def plain(value: Any) -> Any:

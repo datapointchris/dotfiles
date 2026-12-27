@@ -4,8 +4,8 @@
 of its entries the machine takes: `true` means all, an empty list means none,
 and a list means membership. It says the fourth state out loud: a section the
 profile never mentions is *undeclared*, which is not the same as
-declared-empty. No profile names `macos_casks` or `mas_apps`, and collapsing
-the two states stops macOS installing casks at all.
+declared-empty. No profile names `macos_casks`, and collapsing the two states
+stops macOS installing casks at all.
 
 **What the machine is.** The profile names the box and its platform, and every
 flag's value is derived from them. Nothing is detected, because guessing is how
@@ -21,9 +21,10 @@ declared each name, so a plan row or a finding can say which file to edit. A
 name may be declared once per box. Two files naming it is the copy tool sets
 exist to remove, so the load refuses it rather than taking the union.
 
-**What an opt-in row needs.** A `system.yml` row marked `opt_in: true` applies
-only where the profile or a tool set names it under its section's key, as
-`user_timers: [indy-index]`. `Machine.opted_in` answers that.
+**What an opt-in row needs.** A `system.yml` or `mas_apps` row marked
+`opt_in: true` applies only where the profile or a tool set names it under its
+section's key, as `user_timers: [indy-index]` or `mas_apps: [Xcode]`.
+`Machine.opted_in` answers that.
 """
 
 from __future__ import annotations
@@ -75,8 +76,9 @@ class Spelling(enum.Enum):
     """A boolean over the whole section — there is nothing to name individually."""
 
     WHOLESALE = enum.auto()
-    """Not in the profile at all: the catalog is the declaration, and the
-    coordinates decide whether this machine can have any of it."""
+    """The catalog is the declaration, and the coordinates decide whether this
+    machine can have any of it. A profile names only the section's `opt_in: true`
+    rows, where `OPT_IN_SECTIONS` lists the section."""
 
 
 SUBSCRIPTIONS: dict[str, Spelling] = {
@@ -108,8 +110,8 @@ bootstrapping itself, and deploying the trees as copies on a box whose admin
 policy refuses to create a symlink. A switch that gated rows is gone: the profile
 names the rows instead, under `OPT_IN_SECTIONS`."""
 
-OPT_IN_SECTIONS = tuple(catalog.SYSTEM_SECTIONS)
-"""The `system.yml` sections whose `opt_in: true` rows a profile or tool set names under the section's key."""
+OPT_IN_SECTIONS = (*catalog.SYSTEM_SECTIONS, 'mas_apps')
+"""The sections whose `opt_in: true` rows a profile or tool set names under the section's key: each `system.yml` section, and `mas_apps`."""
 
 COMPOSED_APART = ('overlays', 'tool_sets')
 """The list-typed profile keys that composition walks or stacks, rather than joins."""
@@ -332,7 +334,7 @@ class Machine:
     """
 
     opt_ins: Mapping[str, frozenset[str]] = dc.field(default_factory=dict)
-    """The opt-in `system.yml` rows this box names, by section."""
+    """The opt-in rows this box names, by section."""
 
     overlays: tuple[Path, ...] = ()
     """Each overlay the profile names, resolved, in the profile's order. Base is not among them."""

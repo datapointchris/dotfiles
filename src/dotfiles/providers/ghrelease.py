@@ -668,6 +668,14 @@ def place_tree(asset: ReleaseArtifact, download: Path, target: Path) -> Result:
     file_placement.make_executable(binary)
     target.unlink(missing_ok=True)
     target.symlink_to(binary)
+
+    for shared in asset.share_links:
+        link = local_dir() / 'share' / Path(shared).name
+        if link.exists() and not link.is_symlink():
+            return Result(False, f'{link} is a directory this did not link, so it was left alone', kind=Kind.WRITE_FAILED)
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.unlink(missing_ok=True)
+        link.symlink_to(local_dir() / shared)
     return Result(True, f'{target} -> {binary}', kind=Kind.APPLIED)
 
 

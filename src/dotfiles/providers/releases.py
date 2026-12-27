@@ -171,6 +171,15 @@ class ReleaseArtifact:
     is a symlink into the unpacked tree rather than a copy of one file out of it.
     """
 
+    share_links: tuple[str, ...] = ()
+    """Directories of a tree, each linked into `~/.local/share` under its own name.
+
+    xcodegen alone. It reads its setting presets from `../share/xcodegen` beside
+    the directory it was started from. Foundation may name the link's directory,
+    `~/.local/bin`, rather than the tree's `bin`, so the presets are reachable
+    from both.
+    """
+
 
 def bare(tag: str) -> str:
     """The version without its leading `v`.
@@ -479,6 +488,11 @@ def win32yank(tag: str, target: Target) -> ReleaseArtifact:
     return ReleaseArtifact('win32yank-x64.zip', Archive.ZIP, path='win32yank.exe')
 
 
+def xcodegen(tag: str, target: Target) -> ReleaseArtifact:
+    """One universal macOS zip: `bin/xcodegen` beside the setting presets it reads from `share/xcodegen`."""
+    return ReleaseArtifact('xcodegen.zip', Archive.ZIP, path='xcodegen/bin/xcodegen', tree=True, share_links=('xcodegen/share/xcodegen',))
+
+
 def yazi(tag: str, target: Target) -> ReleaseArtifact:
     """GNU triples like `just`, but a zip, and gnu rather than musl on Linux.
 
@@ -571,6 +585,7 @@ ASSETS: dict[str, Callable[[str, Target], ReleaseArtifact]] = {
     'tuidrive': go_release_cli('tuidrive'),
     'weatherboard': go_release_cli('weatherboard'),
     'win32yank': win32yank,
+    'xcodegen': xcodegen,
     'yazi': yazi,
     'yq': yq,
     'zk': zk,

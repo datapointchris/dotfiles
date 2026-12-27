@@ -700,6 +700,14 @@ class AppStoreProvider(CatalogProvider):
     see an app that renamed itself.
     """
 
+    def plan(self, machine: machines.Machine, declaration: catalogs.Catalog, planned: tuple[DesiredItem, ...]) -> tuple[DesiredItem, ...]:
+        """Every App Store row this Mac can have, less each `opt_in: true` row that nothing it composes names."""
+        return tuple(
+            item
+            for item in CatalogProvider.plan(self, machine, declaration, planned)
+            if planning.opted_into(entry_as(item.entry, catalogs.MasApp), machine)
+        )
+
     def measure(self, item: DesiredItem, installed: ev.Inventory) -> ev.Evidence:
         return ev.by_app_store(item, installed)
 
@@ -1021,6 +1029,9 @@ class ManagerProvider(Provider):
         if not ready.ok:
             return Outcome(change, OutcomeStatus.REFUSED, ready.detail, ready.kind)
         result = syspkg.upgrade(item.name, privilege)
+        # `mas upgrade` can bring a new Xcode, whose license the compilers in later stages wait on.
+        if result.ok and item.name == 'mas' and (accepted := steps.accept_pending_xcode_license(privilege)) and not accepted.ok:
+            result = Result(False, f'mas upgraded, and the new Xcode license was not accepted: {accepted.detail}', kind=accepted.kind)
         return Outcome.from_result(change, result)
 
 

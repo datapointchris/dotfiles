@@ -7,6 +7,7 @@ redirect and its checksum are real ones. A staged bundle answers the offline hal
 
 from __future__ import annotations
 
+import dataclasses as dc
 import gzip
 import io
 import plistlib
@@ -173,17 +174,20 @@ def test_an_archive_places_its_extras_and_a_running_unit_that_starts_the_placed_
 
 
 def test_a_tree_replaces_the_one_before_it_and_links_its_binary(upstreams: FakeUpstreams, home: Path, declare: Declare) -> None:
-    """neovim's runtime is locked to its binary's version, so two releases never share a directory."""
-    entry = declare(TREE)
+    """neovim's runtime is locked to its binary's version, so two releases never share a directory.
+
+    xcodegen's presets are reached through `~/.local/share` as well as from inside the tree.
+    """
+    entry = declare(dc.replace(TREE, share_links=('demo-linux/share/demo',)))
     for tag, runtime in (('v1.2.2', 'old'), (TAG, 'new')):
-        upstreams.publish_release(REPO, tag, {TREE.name: tarball(**{TREE.path: PAYLOAD, f'demo-linux/share/{runtime}': b''})})
+        upstreams.publish_release(REPO, tag, {TREE.name: tarball(**{TREE.path: PAYLOAD, f'demo-linux/share/demo/{runtime}': b''})})
         result = ghrelease.install(entry, LINUX)
         assert result.ok, result.detail
 
     link = home / '.local' / 'bin' / 'demo'
     assert link.is_symlink()
     assert link.resolve() == home / '.local' / TREE.path
-    assert [path.name for path in (home / '.local' / 'demo-linux' / 'share').iterdir()] == ['new']
+    assert [path.name for path in (home / '.local' / 'share' / 'demo').iterdir()] == ['new']
 
 
 def test_a_zip_restores_each_mode_on_the_file_it_wrote_and_changes_no_file_outside(tmp_path: Path) -> None:
