@@ -1,0 +1,10 @@
+# A Mac that builds and tests iPhone and Mac apps: Xcode as the active developer
+# directory, its iOS simulator runtime, and XcodeGen, which writes each Xcode
+# project from its spec. Xcode's App Store row and both steps are opt-in, so no
+# other Mac takes them.
+
+mas_apps: [Xcode]
+
+github_releases: [xcodegen]
+
+steps: [xcode-developer-directory, xcode-ios-platform]

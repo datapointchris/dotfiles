@@ -70,6 +70,8 @@ if TYPE_CHECKING:
 FINDER_INFO = 'com.apple.FinderInfo'
 ORBSTACK_PLUGINS = Path('/Applications/OrbStack.app/Contents/MacOS/xbin')
 COMMAND_LINE_TOOLS = '/Library/Developer/CommandLineTools'
+XCODE_DEVELOPER = Path('/Applications/Xcode.app/Contents/Developer')
+IOS_RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-'
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -149,7 +151,7 @@ def make_screenshots() -> Result:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# The Xcode license — the one read that needs root
+# Xcode: its license, the active developer directory, and the iOS platform
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -177,21 +179,76 @@ def xcodebuild_present() -> bool:
     return run(['xcodebuild', '-version'], output=Output.QUIET).returncode != 127
 
 
-def accept_xcode_license(privilege: Escalates) -> Result:
+def accept_xcode_license(privilege: Escalates, xcodebuild: str = 'xcodebuild') -> Result:
     """Accept, then run the first-launch setup the license gates.
 
     `-runFirstLaunch` is unprivileged and frequently a no-op; it fails on an
     installation that has already done it, which is not a failure of this row.
     """
     try:
-        accepted = privilege.run(['xcodebuild', '-license', 'accept'], reason='accept the Xcode license')
+        accepted = privilege.run([xcodebuild, '-license', 'accept'], reason='accept the Xcode license')
     except PrivilegeUnavailable:
         return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
     if not accepted.ok:
         return Result(False, f'xcodebuild -license accept failed: {accepted.transcript.strip()}', kind=Kind.COMMAND_FAILED)
 
-    run(['xcodebuild', '-runFirstLaunch'], output=Output.QUIET)
+    run([xcodebuild, '-runFirstLaunch'], output=Output.QUIET)
     return Result(True, 'Xcode license accepted', kind=Kind.APPLIED)
+
+
+def xcode_selected() -> State:
+    selected = run(['xcode-select', '-p'], output=Output.QUIET)
+    if selected.ok and Path(selected.stdout.strip()) == XCODE_DEVELOPER:
+        return State(Verdict.MATCHED)
+    return State(Verdict.MISSING, f'the active developer directory is {selected.stdout.strip() or "unset"}, not {XCODE_DEVELOPER}')
+
+
+def select_xcode(privilege: Escalates) -> Result:
+    """Accept Xcode's license through its own `xcodebuild`, then make it the active developer directory.
+
+    In that order, because once Xcode is active, `git` and every other shim in
+    `/usr/bin` refuse to run until its license is accepted.
+    """
+    if not XCODE_DEVELOPER.is_dir():
+        return Result(False, f'no {XCODE_DEVELOPER}: the Xcode mas_apps row installs it', kind=Kind.PREREQUISITE_MISSING, refused=True)
+    accepted = accept_xcode_license(privilege, str(XCODE_DEVELOPER / 'usr' / 'bin' / 'xcodebuild'))
+    if not accepted.ok:
+        return accepted
+    try:
+        switched = privilege.run(['xcode-select', '--switch', str(XCODE_DEVELOPER)], reason='make Xcode the active developer directory')
+    except PrivilegeUnavailable:
+        return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
+    if not switched.ok:
+        return Result(False, f'xcode-select --switch failed: {switched.transcript.strip()}', kind=Kind.COMMAND_FAILED)
+    return Result(True, f'{XCODE_DEVELOPER} is the active developer directory, with its license accepted', kind=Kind.APPLIED)
+
+
+def ios_platform() -> State:
+    listed = run(['xcrun', 'simctl', 'list', 'runtimes', '--json'], output=Output.QUIET)
+    runtimes: list[dict[str, object]] = []
+    with contextlib.suppress(ValueError, AttributeError):
+        runtimes = json.loads(listed.stdout).get('runtimes') or []
+    if any(str(runtime.get('identifier', '')).startswith(IOS_RUNTIME) and runtime.get('isAvailable') for runtime in runtimes):
+        return State(Verdict.MATCHED)
+    return State(Verdict.MISSING, 'xcrun simctl lists no available iOS simulator runtime')
+
+
+def download_ios_platform() -> Result:
+    """`xcodebuild -downloadPlatform iOS`, which needs Xcode active and its license accepted.
+
+    The `xcode-developer-directory` row sees to both, and its name sorts before
+    this one's, so the plan runs it first.
+    """
+    if xcode_selected().verdict is not Verdict.MATCHED:
+        return Result(False, f'{XCODE_DEVELOPER} is not the active developer directory yet', kind=Kind.PREREQUISITE_MISSING, refused=True)
+    downloaded = run(['xcodebuild', '-downloadPlatform', 'iOS'])
+    if not downloaded.ok:
+        return Result(
+            False,
+            f'xcodebuild -downloadPlatform iOS exited {downloaded.returncode}: {downloaded.transcript.strip()}',
+            kind=Kind.COMMAND_FAILED,
+        )
+    return Result(True, 'the iOS platform and its simulator runtime downloaded', kind=Kind.APPLIED)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1637,6 +1694,8 @@ STEPS: dict[str, tuple[Observer, Applier]] = {
     'library-visible': (anywhere(library_visible), unprivileged(show_library)),
     'screenshot-directory': (anywhere(screenshots_exist), unprivileged(make_screenshots)),
     'xcode-license': (anywhere(xcode_license), escalating(accept_xcode_license)),
+    'xcode-developer-directory': (anywhere(xcode_selected), escalating(select_xcode)),
+    'xcode-ios-platform': (anywhere(ios_platform), unprivileged(download_ios_platform)),
     'orbstack-docker-plugins': (anywhere(orbstack_plugins), unprivileged(add_orbstack_plugins)),
     'windows-fonts': (anywhere(windows_fonts), unprivileged(write_fontconfig)),
     'windows-terminal-resize-keys': (anywhere(windows_terminal_resize_keys), unprivileged(unbind_windows_terminal_resize_keys)),

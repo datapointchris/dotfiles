@@ -1027,6 +1027,13 @@ class MasApp(Entry):
 
     id: int
 
+    opt_in: bool = False
+    """The app installs only where the profile, or one of its tool sets, names it under `mas_apps`.
+
+    Every other row reaches every Mac, so a box that builds Apple-platform apps
+    takes Xcode and no other Mac does.
+    """
+
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
 class MacosCask(Entry):

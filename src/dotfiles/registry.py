@@ -700,6 +700,14 @@ class AppStoreProvider(CatalogProvider):
     see an app that renamed itself.
     """
 
+    def plan(self, machine: machines.Machine, declaration: catalogs.Catalog, planned: tuple[DesiredItem, ...]) -> tuple[DesiredItem, ...]:
+        """Every App Store row this Mac can have, less each `opt_in: true` row that nothing it composes names."""
+        return tuple(
+            item
+            for item in CatalogProvider.plan(self, machine, declaration, planned)
+            if planning.opted_into(entry_as(item.entry, catalogs.MasApp), machine)
+        )
+
     def measure(self, item: DesiredItem, installed: ev.Inventory) -> ev.Evidence:
         return ev.by_app_store(item, installed)
 

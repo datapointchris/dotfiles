@@ -957,6 +957,18 @@ steps:
     description: The Xcode license, where a full Xcode is installed
     os_family: darwin
     needs_root: true
+  # A Mac whose tool sets name these builds iPhone apps in Xcode. A stage runs its
+  # rows in name order, so the developer directory moves to Xcode, with its
+  # license accepted, before the iOS platform downloads.
+  - name: xcode-developer-directory
+    description: Xcode as the active developer directory rather than the Command Line Tools, with its license accepted
+    os_family: darwin
+    needs_root: true
+    opt_in: true
+  - name: xcode-ios-platform
+    description: The iOS platform and its simulator runtime, which Xcode downloads
+    os_family: darwin
+    opt_in: true
   - name: orbstack-docker-plugins
     description: docker's cliPluginsExtraDirs pointing at OrbStack's xbin
     os_family: darwin

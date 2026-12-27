@@ -127,6 +127,35 @@ def test_a_full_xcode_is_unknown_because_the_read_needs_root(fake_bin: Path) -> 
     assert 'needs root' in state.detail
 
 
+def test_xcode_becomes_the_developer_directory_only_after_its_license_is_accepted(
+    fake_bin: Path, tmp_path: Path, granted: Privilege, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once Xcode is active, `git` and every other shim refuse to run until its license is accepted."""
+    log = tmp_path / 'calls'
+    developer = tmp_path / 'Xcode.app' / 'Contents' / 'Developer'
+    (developer / 'usr' / 'bin').mkdir(parents=True)
+    monkeypatch.setattr(steps, 'XCODE_DEVELOPER', developer)
+    executable(developer / 'usr' / 'bin', 'xcodebuild', f'#!/bin/sh\nprintf "xcodebuild %s\\n" "$*" >> {log}\n')
+    executable(fake_bin, 'xcode-select', f'#!/bin/sh\nprintf "xcode-select %s\\n" "$*" >> {log}\n')
+
+    assert steps.apply('xcode-developer-directory', granted, ANY_RUN).ok
+    assert log.read_text().splitlines() == [
+        'xcodebuild -license accept',
+        'xcodebuild -runFirstLaunch',
+        f'xcode-select --switch {developer}',
+    ]
+
+
+def test_only_an_available_ios_runtime_counts(fake_bin: Path) -> None:
+    for runtime, verdict in (
+        ({'identifier': 'com.apple.CoreSimulator.SimRuntime.watchOS-27-0', 'isAvailable': True}, Verdict.MISSING),
+        ({'identifier': 'com.apple.CoreSimulator.SimRuntime.iOS-27-0', 'isAvailable': False}, Verdict.MISSING),
+        ({'identifier': 'com.apple.CoreSimulator.SimRuntime.iOS-27-0', 'isAvailable': True}, Verdict.MATCHED),
+    ):
+        executable(fake_bin, 'xcrun', f"#!/bin/sh\nprintf '%s' '{json.dumps({'runtimes': [runtime]})}'\n")
+        assert steps.observe('xcode-ios-platform', ANY_RUN).verdict is verdict
+
+
 def test_accepting_the_license_escalates_and_then_runs_first_launch(fake_bin: Path, tmp_path: Path, granted: Privilege) -> None:
     log = tmp_path / 'calls'
     executable(fake_bin, 'xcodebuild', f'#!/bin/sh\nprintf "%s\\n" "$*" >> {log}\nexit 0\n')
