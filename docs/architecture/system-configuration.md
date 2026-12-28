@@ -106,6 +106,15 @@ everything a machine produces, and the agent queues on disk while the collector
 is out of reach. A machine with no agent keeps the file, and `dotfiles check`
 reads each row's newest run from it.
 
+A run passes on exit 0, and on each code the row lists in `passing_exit_codes`.
+The list is for a command whose nonzero exit says it waits rather than that it
+broke, such as a send that holds its work until a server answers. Read as a
+failure, every fire during an outage would fail the unit, and `dotfiles check`
+would call the row stale with nothing for a person to fix.
+
+*Rejected:* wrapping such a command in `sh -c` to turn its code into 0. The
+line would then record 0, and a reader could no longer tell a wait from a send.
+
 A row marked `opt_in: true` applies only where a profile or a tool set names it
 under its section's key, such as `user_timers` or `systemd_units`. The header of
 `install/system.yml` lists the narrowing keys.

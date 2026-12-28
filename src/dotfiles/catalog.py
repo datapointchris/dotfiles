@@ -1379,6 +1379,13 @@ class UserTimer(SystemConfig):
     argv: tuple[str, ...]
     every: str
     at: str = ''
+    passing_exit_codes: tuple[int, ...] = ()
+    """Exit codes besides 0 that record a pass, as systemd's SuccessExitStatus does.
+
+    For a command whose nonzero exit says it waits rather than that it failed,
+    such as a send that holds its work until the server answers. The run's line
+    still records the real exit code, so a reader tells the wait from the run.
+    """
 
     @property
     def seconds(self) -> int:
@@ -1401,6 +1408,11 @@ class UserTimer(SystemConfig):
                 wrong.append(f'declares at {self.at!r}; write a quoted 24-hour HH:MM, as "07:00"')
         if self.needs_root:
             wrong.append('declares needs_root; a user timer runs as this account')
+        wrong.extend(
+            f'declares passing exit code {code}; name one from 1 to 255, because 0 always passes'
+            for code in self.passing_exit_codes
+            if not 1 <= code <= 255
+        )
         return (*wrong, *SystemConfig.problems(self))
 
 
@@ -1839,6 +1851,10 @@ def typed(key: str, annotation: Any, value: Any) -> Any:
     # pass as an id.
     if annotation is int and isinstance(value, int) and not isinstance(value, bool):
         return value
+    if annotation == tuple[int, ...]:
+        if isinstance(value, list) and all(isinstance(row, int) and not isinstance(row, bool) for row in value):
+            return tuple(value)
+        raise EntryError(f"declares '{key}' as {value!r}, which is not the list of whole numbers this section reads")
     if annotation is not bool and annotation is not int and isinstance(value, list) and all(isinstance(row, str) for row in value):
         return tuple(value)
 

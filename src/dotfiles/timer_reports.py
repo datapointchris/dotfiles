@@ -72,6 +72,10 @@ def run(entry: catalogs.UserTimer) -> dict[str, Any]:
     Secrets are masked in the argv and in both streams, because the line leaves the
     box. Each stream is masked whole, before `tail` or `last_line` cuts it, because
     the part of a token that a cut leaves matches no shape.
+
+    A run passes on exit 0 or on one of the row's `passing_exit_codes`. A pass is
+    summarized by the last line the command wrote to stderr, which is what the
+    unit's journal shows of it.
     """
     argv = [os.path.expanduser(part) for part in entry.argv]
     started = dt.datetime.now(dt.UTC)
@@ -81,7 +85,10 @@ def run(entry: catalogs.UserTimer) -> dict[str, Any]:
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=run_seconds(entry), cwd=Path.home(), check=False)
         exit_code, stdout, stderr = done.returncode, redacted(done.stdout), redacted(done.stderr)
-        summary = f'{entry.name} ran clean' if exit_code == 0 else last_line(stderr, stdout) or f'{entry.name} exited {exit_code}'
+        if exit_code == 0:
+            summary = last_line(stderr) or f'{entry.name} ran clean'
+        else:
+            summary = last_line(stderr, stdout) or f'{entry.name} exited {exit_code}'
     except FileNotFoundError:
         summary = f'{argv[0]} is not installed'
     except subprocess.TimeoutExpired as expired:
@@ -89,7 +96,7 @@ def run(entry: catalogs.UserTimer) -> dict[str, Any]:
         summary = f'{entry.name} ran past {run_seconds(entry)}s and was stopped'
     except OSError as failed:
         summary = f'{argv[0]} could not start: {failed}'
-    passed = exit_code == 0
+    passed = exit_code == 0 or exit_code in entry.passing_exit_codes
     report = report_of(stdout, stderr, passed=passed)
     if isinstance(report.get('summary'), str) and report['summary']:
         summary = report['summary']

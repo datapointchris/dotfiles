@@ -37,6 +37,11 @@ def test_a_run_records_its_outcome_summary_and_report_in_a_line_that_opens_with_
     assert (passed['outcome'], passed['timer'], passed['summary']) == ('pass', 'probe', '3 tools checked')
     assert passed['report'] == {'summary': '3 tools checked', 'failing': []}
     assert timer_reports.run(timer('sh', '-c', 'echo plain text'))['report'] == {}, 'a pass ships no stream it was not asked for'
+    assert timer_reports.run(timer('sh', '-c', 'echo "sent note n1 as note/ab" >&2'))['summary'] == 'sent note n1 as note/ab'
+
+    row = {'name': 'probe', 'argv': ['sh', '-c', 'echo "1 capture stays held" >&2; exit 4'], 'every': '1h', 'passing_exit_codes': [4]}
+    waiting = timer_reports.run(catalog.UserTimer.from_mapping(row))
+    assert (waiting['outcome'], waiting['exit_code'], waiting['summary']) == ('pass', 4, '1 capture stays held')
 
     path = timer_reports.record(passed, tmp_path)
     line = path.read_text().splitlines()[0]
