@@ -30,11 +30,6 @@ dotfiles = "dotfiles.main:app"
 # ---------- Tool Configurations ---------- #
 
 
-[tool.bandit]
-exclude_dirs = [".git", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".venv", "tests"]
-skips = ["B113", "B311"]
-
-
 [tool.codespell]
 skip = '*.css.map'
 # Each of these is a name or literal, not prose: ags and noice are tools
