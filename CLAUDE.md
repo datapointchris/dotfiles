@@ -68,6 +68,8 @@ lands once:
 
 - `processes.run` runs a command. It closes the child's stdin, reports a missing binary as exit 127
   and a timeout as exit 124, and writes each command to the run's debug stream.
+- `processes.open_editor` hands the process to the editor: `$VISUAL`, then `$EDITOR`, then `vi`,
+  skipping a blank value and split on whitespace, never through a shell.
 - `redaction` masks the secrets in the `ran` line that `processes.run` writes for each command, and
   in the line that `timer_reports.run` returns for each timer run.
 - `github_release.request`, `revalidate` and `carries` make every HTTP read. No other function calls

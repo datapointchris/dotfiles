@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import NoReturn
 
 from dotfiles import logging
 from dotfiles import tool_homes
@@ -299,3 +300,31 @@ def run(
         return missing(problem)
 
     return answered(Completed(command=argv, returncode=process.returncode, transcript=''.join(lines)))
+
+
+FALLBACK_EDITOR = 'vi'
+"""The editor opened where neither variable names one, because every Unix box has it."""
+
+
+def editor_command() -> list[str]:
+    """The person's editor as an argv: `$VISUAL`, then `$EDITOR`, then `vi`.
+
+    A blank variable is skipped, because it names no program. The value is split
+    on whitespace, so `code --wait` opens with its flag, and no shell ever reads
+    it.
+    """
+    for variable in ('VISUAL', 'EDITOR'):
+        if words := os.environ.get(variable, '').split():
+            return words
+    return [FALLBACK_EDITOR]
+
+
+def open_editor(path: Path) -> NoReturn:
+    """Hand this process to the editor on `path`.
+
+    An exec rather than a child, so the editor owns the terminal and its exit is
+    the command's exit.
+    """
+    argv = [*editor_command(), str(path)]
+    log.debug('exec', command=argv)
+    os.execvp(argv[0], argv)

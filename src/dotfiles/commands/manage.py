@@ -35,6 +35,7 @@ from dotfiles.output import success
 from dotfiles.output import warn
 from dotfiles.processes import Completed
 from dotfiles.processes import Output
+from dotfiles.processes import open_editor
 from dotfiles.processes import run
 from dotfiles.providers import uvtool
 from dotfiles.refusal import Refusal
@@ -104,10 +105,10 @@ def path() -> None:
     print(held_clone())
 
 
-@repo_app.command('edit', epilog='Examples:\n\ndotfiles repo edit — open the checkout in $EDITOR')
+@repo_app.command('edit', epilog='Examples:\n\ndotfiles repo edit — open the checkout in $VISUAL, else $EDITOR, else vi')
 def edit() -> None:
-    """Open the repository in $EDITOR."""
-    os.execvp(editor := os.environ.get('EDITOR', 'nvim'), [editor, str(held_clone())])
+    """Open the repository in $VISUAL, else $EDITOR, else vi."""
+    open_editor(held_clone())
 
 
 def update(
