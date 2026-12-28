@@ -32,8 +32,10 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import chain
@@ -456,14 +458,56 @@ is whatever the panes happened to print, including other agents' prompts, so a
 call that reads it as instruction lets the workspace direct its own regroup.
 """
 
-DENIED_TOOLS = 'Bash,Read,Write,Edit,NotebookEdit,Glob,Grep,WebFetch,WebSearch,Task'
-"""A deny list, because an allow list does not confine: measured 2026-08-12,
-`claude -p --allowed-tools "Read,Glob,Grep"` ran Bash anyway.
 
-Everything is denied here because the scan is already in the prompt -- there is
-nothing on disk or on the network this grouping needs, and the panes it reads
-are untrusted text.
-"""
+def model_argv() -> list[str]:
+    """The whole confinement, stated in argv so it is the same on every machine.
+
+    The scan is already in the prompt, so the grouping needs nothing on disk or
+    on the network, and the panes it reads are untrusted text.
+
+    - `--tools ""` gives the session no tool. `--allowed-tools` would only
+      pre-approve tools and leave the rest reachable.
+    - `--setting-sources ""` loads no settings file, so none can grant a tool
+      back. A deny list fails there, because a settings file that allows a tool
+      outranks it.
+    - `--permission-prompts none` refuses anything outside that, rather than
+      waiting on a prompt nobody sees.
+    - `--safe-mode` keeps the user's CLAUDE.md, skills, hooks and MCP servers
+      out of a call that answers only from its stdin.
+    """
+    return [
+        'claude',
+        '-p',
+        '--safe-mode',
+        '--setting-sources',
+        '',
+        '--system-prompt',
+        SYSTEM_PROMPT,
+        '--output-format',
+        'json',
+        '--permission-mode',
+        'default',
+        '--permission-prompts',
+        'none',
+        '--tools',
+        '',
+    ]
+
+
+def both_streams(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
+    """What the call printed on each stream, trimmed, for a failure to carry.
+
+    claude writes most causes on stdout, and an expired login prints nothing on
+    stderr, so a report of stderr alone often says nothing. A timed-out call
+    hands its partial streams back as bytes.
+    """
+
+    def text(stream: str | bytes | None) -> str:
+        if isinstance(stream, bytes):
+            stream = stream.decode(errors='replace')
+        return (stream or '').strip()[:400] or '(empty)'
+
+    return f'\nstdout: {text(stdout)}\nstderr: {text(stderr)}'
 
 
 def ask_model(prompt: str) -> dict:
@@ -471,34 +515,35 @@ def ask_model(prompt: str) -> dict:
 
     The prompt goes on stdin. It carries the scrollback of every pane in
     scope, and an argument list is readable from `ps` by anything on the box.
+
+    The call runs in an empty scratch directory, so the caller's project,
+    with its CLAUDE.md and memory, never loads beside the scan.
+
+    Each way the call ends names itself first: not installed, timed out,
+    killed by a signal, exited, or answered without a grouping.
     """
     if not shutil.which('claude'):
         raise Failed('claude is not installed; nothing can propose a grouping')
-    try:
-        done = subprocess.run(
-            [
-                'claude',
-                '-p',
-                '--system-prompt',
-                SYSTEM_PROMPT,
-                '--disallowed-tools',
-                DENIED_TOOLS,
-                '--output-format',
-                'json',
-            ],
-            input=prompt,
-            capture_output=True,
-            text=True,
-            timeout=MODEL_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
-        raise Failed(f'claude did not answer within {MODEL_TIMEOUT_SECONDS}s') from None
+    with tempfile.TemporaryDirectory(prefix='tmux-rearrange-') as scratch:
+        try:
+            done = subprocess.run(
+                model_argv(),
+                input=prompt,
+                capture_output=True,
+                text=True,
+                timeout=MODEL_TIMEOUT_SECONDS,
+                cwd=scratch,
+            )
+        except subprocess.TimeoutExpired as late:
+            raise Failed(f'claude timed out after {MODEL_TIMEOUT_SECONDS}s{both_streams(late.stdout, late.stderr)}') from None
+    if done.returncode < 0:
+        raise Failed(f'claude was killed by {signal.Signals(-done.returncode).name}{both_streams(done.stdout, done.stderr)}')
     if done.returncode != 0:
-        raise Failed(f'claude failed: {done.stderr.strip()[:400]}')
+        raise Failed(f'claude exited {done.returncode}{both_streams(done.stdout, done.stderr)}')
     try:
         body = model_result(json.loads(done.stdout))
     except json.JSONDecodeError as bad:
-        raise Failed(f'claude did not return JSON: {bad}') from None
+        raise Failed(f'claude answered without JSON: {bad}{both_streams(done.stdout, done.stderr)}') from None
     # A fenced block is the common way the instruction not to fence gets ignored.
     if body.startswith('```'):
         body = body.split('\n', 1)[1].rsplit('```', 1)[0]
