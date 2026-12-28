@@ -1,6 +1,16 @@
-# forge-toolchain: 79
+# forge-toolchain: 81
 fail_fast: true
 default_stages: [pre-commit]
+ci:
+  skip:
+    # Needs task and Neovim, and no stack in CI sets them up.
+    - nvim-specs
+    # Tests the deployed machine's apps, which only a workstation has.
+    - test-all-apps
+    # The python job already runs this suite in full, serially.
+    - pytest
+    # The python job already runs these tests in full, serially.
+    - pytest-trees
 repos:
 
 # generated:conventional-commits - Conventional commits

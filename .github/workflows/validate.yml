@@ -1,4 +1,4 @@
-# forge-toolchain: 79
+# forge-toolchain: 81
 name: CI
 
 # A pull request's run tests the pull request merged into its base. Its
@@ -28,7 +28,7 @@ jobs:
   # The shared workflow runs forge's CI blocks for the stacks and components
   # named here, at the release the toolchain declaration pins.
   validate:
-    uses: datapointchris/reusable-workflows/.github/workflows/validate-stacks.yml@v1.13.0
+    uses: datapointchris/reusable-workflows/.github/workflows/validate-stacks.yml@v1.15.0
     permissions:
       actions: write
       contents: read
@@ -36,7 +36,7 @@ jobs:
     with:
       stacks: '["python"]'
       components: '{"python":[{"dir":"."}]}'
-      hooks: '["check-yaml","check-toml","check-json","end-of-file-fixer","trailing-whitespace","check-executables-have-shebangs","check-shebang-scripts-are-executable","check-added-large-files","check-merge-conflict","mixed-line-ending","check-case-conflict","detect-private-key","gitleaks","check-json5","markdownlint","shellcheck","shfmt","bats","codespell","uv-lock","ruff-format","ruff-check","mypy","mypy-scripts","stylua","jactionlint"]'
+      hooks: '["check-yaml","check-toml","check-json","end-of-file-fixer","trailing-whitespace","check-executables-have-shebangs","check-shebang-scripts-are-executable","check-added-large-files","check-merge-conflict","mixed-line-ending","check-case-conflict","detect-private-key","gitleaks","check-json5","markdownlint","shellcheck","shfmt","bats","codespell","uv-lock","ruff-format","ruff-check","mypy","mypy-scripts","stylua","jactionlint","tool-sets-check","import-linter","undiscriminating-tests","mkdocs-strict","docs-duplication"]'
       uv-python: "3.13"
       runs-on: '["ubuntu-26.04"]'
 
