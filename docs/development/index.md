@@ -19,7 +19,7 @@ grammar, feature flags, error traps — are in
 
 - [VM Testing](testing.md) — the test tiers, defined by what a test may touch, and the three axes
   that place one
-- [Publishing Docs](publishing-docs.md) — the workflow that builds this site and pushes `gh-pages`,
-  and why a second publisher breaks it
+- [Publishing Docs](publishing-docs.md) — the workflow that builds this site and uploads it for
+  the docs host
 - [Docs Audit Record](docs-audit.md) — a snapshot of one documentation audit: what was found wrong,
   and the measurements to compare against next time. Add below it, never edit it

@@ -5,7 +5,7 @@
 # comment on its line saying why. Every other key is the repo's own. A change to
 # the standard is made in the canonical copy and every copy together.
 site_name: Dotfiles
-site_url: https://datapointchris.github.io/dotfiles/
+site_url: https://docs.ichrisbirch.com/dotfiles/
 repo_name: datapointchris/dotfiles
 repo_url: https://github.com/datapointchris/dotfiles
 

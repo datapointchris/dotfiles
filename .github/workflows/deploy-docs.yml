@@ -1,5 +1,10 @@
 name: Deploy Docs
 
+# Builds the MkDocs site and uploads it as the `site` artifact, which the docs
+# host pulls from the run. Nothing publishes to GitHub Pages. The host finds the
+# run by this file's path, so renaming or moving it stops publishing without
+# failing anything.
+
 on:
   push:
     branches: [main]
@@ -11,16 +16,8 @@ on:
 permissions:
   contents: read
 
-# Serialize gh-pages force-pushes: a second docs push waits for the first to
-# finish instead of racing it and losing the ref-lock compare-and-swap.
-concurrency:
-  group: deploy-docs
-  cancel-in-progress: false
-
 jobs:
   docs:
     uses: datapointchris/reusable-workflows/.github/workflows/docs-deploy.yml@v1
-    permissions:
-      contents: write # gh-deploy pushes to the gh-pages branch
     with:
-      deploy-target: gh-pages
+      deploy-target: artifact

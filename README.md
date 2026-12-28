@@ -45,7 +45,7 @@ A blocked download does not stop the run — the common case behind a corporate
 firewall. `apply` names what failed when it ends, and `dotfiles report latest`
 re-reads that run afterwards.
 
-See the [full documentation](https://datapointchris.github.io/dotfiles/) for details.
+See the [full documentation](docs/index.md) for details.
 
 ## Structure
 
@@ -170,13 +170,13 @@ The generated config for each app lands under that theme's own id, with a stable
 
 ## Documentation
 
-Full docs are available at [datapointchris.github.io/dotfiles](https://datapointchris.github.io/dotfiles):
+The full docs live in [`docs/`](docs/index.md):
 
-- [Architecture](https://datapointchris.github.io/dotfiles/architecture/) - How everything fits together
-- [Reference](https://datapointchris.github.io/dotfiles/reference/) - Platforms, tools, fonts
-- [Troubleshooting](https://datapointchris.github.io/dotfiles/reference/support/troubleshooting/) - When things break
+- [Architecture](docs/architecture/index.md) - How everything fits together
+- [Reference](docs/reference/index.md) - Platforms, tools, fonts
+- [Troubleshooting](docs/reference/support/troubleshooting.md) - When things break
 
-There's also a [learnings](https://datapointchris.github.io/dotfiles/learnings/) section with extracted wisdom from bugs I've fixed and things I've figured out.
+There's also a [learnings](docs/learnings/index.md) section with extracted wisdom from bugs I've fixed and things I've figured out.
 
 ## Some Highlights
 

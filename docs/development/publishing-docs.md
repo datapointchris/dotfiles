@@ -1,24 +1,17 @@
-# GitHub Pages Deployment
+# Publishing the Docs
 
-`.github/workflows/deploy-docs.yml` runs on pushes to `main` touching `docs/**`
+`.github/workflows/deploy-docs.yml` runs on pushes to `main` that touch `docs/**`
 or `mkdocs.yml`. It calls reusable-workflows' `docs-deploy.yml` with
-`deploy-target: gh-pages`. That builds with `uv run --frozen mkdocs build
---strict`, so a broken internal link or a nav entry pointing at a deleted file
-fails the deploy rather than publishing a hole. It then force-pushes the built
-site to `gh-pages` with `mkdocs gh-deploy --force`, unless `gh-pages` already
-holds a newer commit's site. `workflow_dispatch` republishes without a docs
-change. Nothing publishes from a desk, because a local `gh-deploy` is a second
-publisher outside the workflow's `concurrency` group.
+`deploy-target: artifact`. That builds with `uv run --frozen mkdocs build
+--strict`. So when an internal link breaks, or a nav entry names a deleted file,
+the build fails rather than publishing a hole. The workflow then uploads the
+built site as the `site` artifact. `workflow_dispatch` rebuilds without a docs
+change.
 
-**Never add a second workflow that pushes `gh-pages`.** The existing one holds a
-`concurrency` group precisely so two docs pushes queue instead of racing; a
-second publisher sits outside that group, and the loser of the race dies with
-`cannot lock ref 'refs/heads/gh-pages'`. If something else needs to publish,
-extend this workflow rather than adding one.
+The docs host pulls that artifact from the run, so nothing publishes to GitHub
+Pages and nothing publishes from a desk. The host finds the run by the
+workflow's path. Renaming or moving the file stops publishing without failing
+anything.
 
-Pages must be configured to deploy from the `gh-pages` branch, not from `main`
-with a `/docs` folder. The symptom of the wrong setting is a Jekyll error —
-`No such file or directory @ dir_chdir0 - /github/workspace/docs` — which is
-Jekyll looking for a source tree that does not exist because this site is
-mkdocs. mkdocs writes `.nojekyll` into `gh-pages` to keep Jekyll out of the
-built output.
+`site_url` in `mkdocs.yml` is the host's address for this site. The sitemap and
+each page's canonical link are built from it.
