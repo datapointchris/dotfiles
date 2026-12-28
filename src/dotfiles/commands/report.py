@@ -33,6 +33,7 @@ from dotfiles.output import Phrase
 from dotfiles.output import console
 from dotfiles.output import emit_json
 from dotfiles.output import error
+from dotfiles.output import hint
 from dotfiles.output import warn
 from dotfiles.resources import APPLY_FAILED
 from dotfiles.resources import OutcomeStatus
@@ -382,6 +383,13 @@ def list_runs(
         emit_json([listed(path) for path in found])
         return
     if not found:
+        # An empty listing is an answer, so it exits 0. It says so on stderr, and
+        # names what would fill it, because an empty stdout alone reads the same
+        # as a command that never ran.
+        if verb:
+            hint(f'no {verb} runs recorded yet — dotfiles report list shows the runs of every verb')
+        else:
+            hint('no runs recorded yet — dotfiles plan, dotfiles check or dotfiles apply records one')
         return
     # Names alone made this a directory listing with a filter: finding which run
     # failed meant opening each record in turn, and "which one went wrong" is the
