@@ -510,6 +510,25 @@ def both_streams(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
     return f'\nstdout: {text(stdout)}\nstderr: {text(stderr)}'
 
 
+def reported_cause(stdout: str) -> str:
+    """The cause a failed call's JSON result frame carries, or '' where stdout holds none.
+
+    Under `--output-format json` a refused call exits 1 and puts its sentence in
+    the result frame's `result`, such as `Not logged in · Please run /login`,
+    after several hundred characters of usage counters. A stream cut to a few
+    hundred characters loses it, so the frame is read for it.
+    """
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError:
+        return ''
+    frames = payload if isinstance(payload, list) else [payload]
+    for frame in frames:
+        if isinstance(frame, dict) and (frame.get('type') == 'result' or 'result' in frame):
+            return str(frame.get('result') or frame.get('errors') or '').strip()
+    return ''
+
+
 def ask_model(prompt: str) -> dict:
     """Call claude -p and return the parsed grouping.
 
@@ -539,7 +558,8 @@ def ask_model(prompt: str) -> dict:
     if done.returncode < 0:
         raise Failed(f'claude was killed by {signal.Signals(-done.returncode).name}{both_streams(done.stdout, done.stderr)}')
     if done.returncode != 0:
-        raise Failed(f'claude exited {done.returncode}{both_streams(done.stdout, done.stderr)}')
+        cause = reported_cause(done.stdout)
+        raise Failed(f'claude exited {done.returncode}{f": {cause}" if cause else ""}{both_streams(done.stdout, done.stderr)}')
     try:
         body = model_result(json.loads(done.stdout))
     except json.JSONDecodeError as bad:
