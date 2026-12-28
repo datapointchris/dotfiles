@@ -37,6 +37,7 @@ from dotfiles import paths
 from dotfiles import reconcile
 from dotfiles import registry
 from dotfiles import status
+from dotfiles.commands import OwnerOption
 from dotfiles.commands import ProfileOption
 from dotfiles.commands import QuietOption
 from dotfiles.commands import VerboseOption
@@ -294,7 +295,6 @@ OfflineMeasureOption = typer.Option(
     help='Measure what the config blocks against the staged bundle and contact no remote; with nothing blocked, reach no network',
 )
 """`--offline` on a verb that reads, which stages and installs nothing. `main` shares it, so the wording is declared once."""
-OwnerOption = typer.Option(None, '--owner', help='Only entries traceable to this GitHub owner')
 EntryOption = typer.Option(
     None,
     '--entry',

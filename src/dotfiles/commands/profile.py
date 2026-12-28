@@ -27,6 +27,7 @@ from dotfiles import profile
 from dotfiles import profile_from_manifest
 from dotfiles import settings
 from dotfiles import validate
+from dotfiles.commands import OwnerOption
 from dotfiles.commands import ProfileOption
 from dotfiles.commands import QuietOption
 from dotfiles.commands import VerboseOption
@@ -80,7 +81,7 @@ def precondition_note(precondition: planning.Precondition) -> str:
 )
 def show_profile(
     profile_path: Path = ProfileOption,
-    owner: str = typer.Option(None, '--owner', help='Only what this GitHub owner publishes'),
+    owner: str = OwnerOption,
     raw: bool = typer.Option(False, '--raw', help='Print the profile as written, resolving nothing'),
     as_json: bool = typer.Option(False, '--json', help='Emit the resolved plan as JSON'),
 ) -> None:

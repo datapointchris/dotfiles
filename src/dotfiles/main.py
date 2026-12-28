@@ -137,7 +137,7 @@ RequestBundleOption = typer.Option(
 )
 OfflineMeasureOption = resources.OfflineMeasureOption
 JsonOption = typer.Option(False, '--json', help='Emit machine-readable output on stdout')
-OwnerOption = typer.Option(None, '--owner', help='Only entries traceable to this GitHub owner')
+OwnerOption = commands.OwnerOption
 EntryOption = resources.EntryOption
 """Shared with the resource leaves, so its help text and its completion callback are the same everywhere."""
 
