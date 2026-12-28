@@ -72,6 +72,12 @@ ARCHIVE_START_TIME=""
 ARCHIVE_SPINNER_PID=""
 PROGRESS_FILE=""
 
+# What the archive pipeline reported. TAR_WARNED is true when tar exited 1, its
+# code for a warning over an archive it still finished. ARCHIVE_FAILURE names
+# the statuses of a pipeline that failed.
+TAR_WARNED=false
+ARCHIVE_FAILURE=""
+
 # ============================================================================
 # Usage and Help
 # ============================================================================
@@ -134,7 +140,7 @@ cleanup() {
 
   # Remove temporary IPC files
   if [[ -n "${PROGRESS_FILE:-}" ]]; then
-    rm -f "$PROGRESS_FILE" "$PROGRESS_FILE.staging"
+    rm -f "$PROGRESS_FILE" "$PROGRESS_FILE.staging" "$PROGRESS_FILE.status"
   fi
 
   # Clear progress line (cosmetic, can't fail)
@@ -413,16 +419,18 @@ create_archive() {
   #   Grouping { commands; } lets us redirect stderr of the ENTIRE pipeline.
   #   Without grouping, `tar | zstd 2>&1` would mix tar's verbose with zstd's output.
   #
-  # Why `set +o pipefail`?
-  #   tar returns exit code 1 for warnings (e.g., "file changed while reading")
-  #   even when archive is successfully created. With pipefail, this would fail
-  #   the entire script. We check archive validity after creation instead.
-
-  set +o pipefail # Disable pipefail: tar warnings shouldn't fail the script
+  # How the archive's outcome leaves the group:
+  #   The group is one side of a pipeline, so it runs in a subshell and no
+  #   variable set in it reaches this function. It writes tar's and zstd's
+  #   statuses to a file instead, and exits 0 itself, so the outer pipeline
+  #   succeeds under pipefail whatever the archive did. `set +e` keeps a failed
+  #   tar or zstd from ending the subshell before the statuses are written.
 
   {
+    set +e
     tar -cv "${exclude_args[@]}" "${tar_paths[@]}" \
       | zstd -T0 -3 >"$backup_dest"
+    echo "${PIPESTATUS[0]} ${PIPESTATUS[1]}" >"$PROGRESS_FILE.status"
   } 2>&1 \
     | {
       # Count loop: Read tar's verbose output (filenames) and update progress file
@@ -442,9 +450,6 @@ create_archive() {
       write_progress_count "$processed" "$PROGRESS_FILE"
     }
 
-  # Re-enable pipefail now that archiving is complete
-  set -o pipefail
-
   # ==========================================================================
   # Post-Archive Cleanup and Validation
   # ==========================================================================
@@ -461,14 +466,25 @@ create_archive() {
 
   printf "\r\033[K"
 
-  # tar's exit code cannot say whether this worked: it returns 1 for non-fatal
-  # warnings like "file changed while reading" over a valid, complete archive.
-  # Existence and non-zero size are the only reliable signal.
-  if [[ ! -f "$backup_dest" ]] || [[ ! -s "$backup_dest" ]]; then
-    return 1 # Archive creation failed
+  # tar exits 1 for a warning, such as "file changed as we read it", over an
+  # archive it still finished, and 2 for a fatal error. Any zstd failure leaves
+  # a truncated stream. A status the group never wrote reads as a failure.
+  local tar_status="" zstd_status=""
+  read -r tar_status zstd_status <"$PROGRESS_FILE.status" 2>/dev/null || true
+  rm -f "$PROGRESS_FILE.status"
+  tar_status="${tar_status:-unknown}"
+  zstd_status="${zstd_status:-unknown}"
+
+  if [[ "$tar_status" != [01] ]] || [[ "$zstd_status" != 0 ]] || [[ ! -s "$backup_dest" ]]; then
+    ARCHIVE_FAILURE="tar exited $tar_status and zstd exited $zstd_status"
+    rm -f "$backup_dest"
+    return 1
   fi
 
-  return 0 # Success!
+  if [[ "$tar_status" == 1 ]]; then
+    TAR_WARNED=true
+  fi
+  return 0
 }
 
 # ============================================================================
@@ -518,9 +534,15 @@ display_statistics() {
   echo "  $(color_cyan "•") Backup saved to: $(color_bright_blue "$DEST_DIR")"
   echo ""
 
-  # Success message
+  # The verdict. A warning from tar is its own line, never the clean one, so a
+  # reader can tell an archive that may be missing a changed file from one tar
+  # read whole.
   echo ""
-  echo -e "  \033[92m✓ Backup completed successfully!\033[0m"
+  if [[ "$TAR_WARNED" == true ]]; then
+    echo -e "  \033[93m! Backup completed with tar warnings (tar exited 1)\033[0m"
+  else
+    echo -e "  \033[92m✓ Backup completed successfully!\033[0m"
+  fi
   echo ""
 }
 
@@ -551,7 +573,7 @@ main() {
     exit 0
   else
     echo ""
-    color_red "✗ Backup failed"
+    color_red "✗ Backup failed${ARCHIVE_FAILURE:+: $ARCHIVE_FAILURE}"
     exit 1
   fi
 }
