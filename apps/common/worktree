@@ -3789,7 +3789,8 @@ def cmd_forest_land(names: Sequence[str], as_json: bool) -> int:
         run.acting_on = None
 
         standing = [member.name for member in footprint.members if member.name not in done]
-        waiting = [name for name in standing if work_landed(root / name) is not True]
+        # A landed member still holding uncommitted edits has work to come, so its tree stays.
+        waiting = [name for name in standing if work_landed(root / name) is not True or git(root / name, 'status', '--porcelain')]
         unstarted = [name for name in standing if names and name not in waiting and holds_no_work(root / name)]
         run.fields.update(waiting=waiting, unstarted=unstarted)
         if waiting or unstarted:

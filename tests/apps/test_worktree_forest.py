@@ -479,6 +479,20 @@ def test_land_of_a_named_member_keeps_the_forest_while_another_member_holds_no_w
     assert not rig.forests.exists()
 
 
+def test_land_of_a_named_member_keeps_every_tree_while_a_landed_member_holds_uncommitted_edits(rig):
+    api, web = rig.repo('api', {'README.md': 'api\n'}), rig.repo('web', {'README.md': 'web\n'})
+    root = rig.new(api, web)
+    rig.commit(root / 'web', {'web.txt': 'web work\n'}, 'feat: web work')
+    rig.ok(root, 'forest', 'land', 'web')
+    (root / 'web' / 'later.txt').write_text('edits not committed yet\n')
+    rig.commit(root / 'api', {'api.txt': 'api work\n'}, 'feat: api work')
+
+    kept = rig.record(root, 'land', 'api')
+    assert (kept['waiting'], kept['removed']) == (['web'], False)
+    assert (root / 'api').is_dir()
+    assert (root / 'web' / 'later.txt').is_file()
+
+
 def test_sweep_keeps_every_member_while_a_session_stands_at_the_root_or_a_sibling_holds_unlanded_work(rig):
     app, lib = rig.go_repos()
     root = rig.new(app, lib)
