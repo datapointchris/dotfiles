@@ -72,10 +72,11 @@ ARCHIVE_START_TIME=""
 ARCHIVE_SPINNER_PID=""
 PROGRESS_FILE=""
 
-# What the archive pipeline reported. TAR_WARNED is true when tar exited 1, its
-# code for a warning over an archive it still finished. ARCHIVE_FAILURE names
-# the statuses of a pipeline that failed.
-TAR_WARNED=false
+# What the archive pipeline reported. TAR_STATUS is tar's exit status: 0 read
+# every file, 1 warned over an archive it finished, 2 left out files it could
+# not read. ARCHIVE_FAILURE names the statuses of a pipeline that left no
+# usable archive.
+TAR_STATUS=""
 ARCHIVE_FAILURE=""
 
 # ============================================================================
@@ -438,6 +439,12 @@ create_archive() {
       local last_update
       last_update=$(date +%s%N)
       while IFS= read -r _line; do
+        # tar's own messages name a file it could not read, or why it exits
+        # non-zero. They are shown rather than counted as entries.
+        if [[ "$_line" == "tar: "* ]]; then
+          printf '\r\033[K  %s\n' "$_line" >&2
+          continue
+        fi
         processed=$((processed + 1))
         # Throttle updates to UPDATE_INTERVAL_NS (90ms) to avoid thrashing
         local now
@@ -466,23 +473,22 @@ create_archive() {
 
   printf "\r\033[K"
 
-  # tar exits 1 for a warning, such as "file changed as we read it", over an
-  # archive it still finished, and 2 for a fatal error. Any zstd failure leaves
-  # a truncated stream. A status the group never wrote reads as a failure.
-  local tar_status="" zstd_status=""
-  read -r tar_status zstd_status <"$PROGRESS_FILE.status" 2>/dev/null || true
+  # A zstd failure leaves a truncated stream that will not decompress, so that
+  # archive is removed. tar's own status is kept for the verdict: 1 is a warning
+  # over an archive it finished, and 2 means files it could not read are
+  # missing. That archive still holds everything else, so it is kept and
+  # reported as incomplete rather than deleted. A status the group never wrote
+  # reads as a failure.
+  local zstd_status=""
+  read -r TAR_STATUS zstd_status <"$PROGRESS_FILE.status" 2>/dev/null || true
   rm -f "$PROGRESS_FILE.status"
-  tar_status="${tar_status:-unknown}"
+  TAR_STATUS="${TAR_STATUS:-unknown}"
   zstd_status="${zstd_status:-unknown}"
 
-  if [[ "$tar_status" != [01] ]] || [[ "$zstd_status" != 0 ]] || [[ ! -s "$backup_dest" ]]; then
-    ARCHIVE_FAILURE="tar exited $tar_status and zstd exited $zstd_status"
+  if [[ "$zstd_status" != 0 ]] || [[ "$TAR_STATUS" == unknown ]] || [[ ! -s "$backup_dest" ]]; then
+    ARCHIVE_FAILURE="tar exited $TAR_STATUS and zstd exited $zstd_status"
     rm -f "$backup_dest"
     return 1
-  fi
-
-  if [[ "$tar_status" == 1 ]]; then
-    TAR_WARNED=true
   fi
   return 0
 }
@@ -534,15 +540,15 @@ display_statistics() {
   echo "  $(color_cyan "•") Backup saved to: $(color_bright_blue "$DEST_DIR")"
   echo ""
 
-  # The verdict. A warning from tar is its own line, never the clean one, so a
-  # reader can tell an archive that may be missing a changed file from one tar
-  # read whole.
+  # The verdict. Each tar status has its own line, never the clean one, so a
+  # reader can tell an archive tar read whole from one that may hold a file
+  # that changed while it was read, or lacks files tar could not read.
   echo ""
-  if [[ "$TAR_WARNED" == true ]]; then
-    echo -e "  \033[93m! Backup completed with tar warnings (tar exited 1)\033[0m"
-  else
-    echo -e "  \033[92m✓ Backup completed successfully!\033[0m"
-  fi
+  case "$TAR_STATUS" in
+    0) echo -e "  \033[92m✓ Backup completed successfully!\033[0m" ;;
+    1) echo -e "  \033[93m! Backup completed with tar warnings (tar exited 1)\033[0m" ;;
+    *) echo -e "  \033[91m✗ Backup incomplete: tar exited $TAR_STATUS, so the files it named above are missing\033[0m" ;;
+  esac
   echo ""
 }
 
@@ -570,7 +576,11 @@ main() {
   if create_archive "$backup_dest" "${EXISTING_PATHS[@]}"; then
     # Display final statistics
     display_statistics "$backup_dest" "${#EXISTING_PATHS[@]}" "${#MISSING_PATHS[@]}"
-    exit 0
+    # An incomplete archive is kept, and the exit still says it is not whole.
+    if [[ "$TAR_STATUS" == [01] ]]; then
+      exit 0
+    fi
+    exit 1
   else
     echo ""
     color_red "✗ Backup failed${ARCHIVE_FAILURE:+: $ARCHIVE_FAILURE}"
