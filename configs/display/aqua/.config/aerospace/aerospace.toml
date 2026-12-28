@@ -82,9 +82,9 @@ cmd-m = []     # disable minimize window
 # Terminal
 alt-enter = 'exec-and-forget open -na Ghostty'
 
-# Capture a note to the fleet inbox. zsh -c loads .zshenv, which puts ~/.local/bin
-# on the PATH that AeroSpace's launchd environment lacks.
-alt-c = 'exec-and-forget zsh -c fleet-capture-window'
+# Open the capture window. zsh -c loads .zshenv, which puts ~/.local/bin on the
+# PATH that AeroSpace's launchd environment lacks.
+alt-c = 'exec-and-forget zsh -c ingestion-capture-window'
 
 # The desk panel. A second press raises the open window, which closes on Esc or blur.
 alt-shift-n = "exec-and-forget zsh -c 'doit desk-nudge panel open'"
@@ -193,11 +193,12 @@ if.app-id = 'com.mitchellh.ghostty'
 if.window-title-regex-substring = 'THEME PREVIEW:'
 run = 'layout floating'
 
-# The note alt-c opens. Ghostty on macOS ignores --class, so the rule matches the
-# title that fleet-capture-window sets, and Ghostty's own flags size and place it.
+# The capture window that alt-c and the capture pill open. Ghostty on macOS ignores
+# --class, so the rule matches the title that ingestion-capture-window sets, and
+# Ghostty's own flags size and place it.
 [[on-window-detected]]
 if.app-id = 'com.mitchellh.ghostty'
-if.window-title-regex-substring = 'fleet\.inbox\.capture'
+if.window-title-regex-substring = 'ingestion\.capture'
 run = 'layout floating'
 
 # The task panel that alt-shift-n opens in webviewrs. webviewrs is a bare binary with no bundle

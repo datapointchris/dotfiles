@@ -4,7 +4,7 @@
     "height": 40,
     "spacing": 4,
 
-    "modules-left": ["hyprland/workspaces", "custom/fleet-budget", "custom/fleet-notifications", "custom/doit-desk-nudge", "hyprland/submap", "mpris"],
+    "modules-left": ["hyprland/workspaces", "custom/fleet-budget", "custom/fleet-notifications", "custom/doit-desk-nudge", "custom/ingestion-capture", "custom/ingestion-recording", "hyprland/submap", "mpris"],
     "modules-center": [],
     "modules-right": ["tray", "pulseaudio", "temperature", "cpu", "memory", "network", "custom/weather", "clock", "privacy", "custom/spacer"],
 
@@ -115,6 +115,24 @@
         "interval": 15,
         "tooltip": false,
         "on-click": "~/.config/waybar/doit-panel-window.sh"
+    },
+
+    // The capture pill opens the capture window, as SUPER+C does.
+    "custom/ingestion-capture": {
+        "exec": "~/.config/waybar/ingestion-capture.sh",
+        "exec-if": "command -v ingestion",
+        "return-type": "json",
+        "interval": 30,
+        "on-click": "ingestion-capture-window"
+    },
+
+    // The recording pill follows a take each second. A click stops the take, or hides what went wrong.
+    "custom/ingestion-recording": {
+        "exec": "~/.config/waybar/ingestion-recording.sh",
+        "exec-if": "command -v ingestion",
+        "return-type": "json",
+        "interval": 1,
+        "on-click": "~/.config/waybar/ingestion-recording.sh click"
     },
 
     // Hidden until ~/.config/weatherboard/config.toml names a latitude and a longitude.

@@ -65,9 +65,10 @@ jq -r '.tooltip // ""' <<<"$json" \
 # style.css's color for each class any module prints, and fg for the rest
 case "$class" in
   none | paused | no_desk | stopped | stale | unreached) color="$FG_DARK" ;;
-  default | firing | clear | ready) color="$YELLOW" ;;
-  high | storm) color="$RED" ;;
+  default | firing | clear | ready | silent | holding) color="$YELLOW" ;;
+  high | storm | recording | held | refused | failed) color="$RED" ;;
   rain) color="$CYAN" ;;
+  saved) color="$GREEN" ;;
   *) color="$FG" ;;
 esac
 

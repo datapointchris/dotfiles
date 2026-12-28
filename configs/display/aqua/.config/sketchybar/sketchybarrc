@@ -86,6 +86,14 @@ command -v doit >/dev/null \
   && waybar_module doit_desk_nudge left 15 "zsh -c 'doit desk-nudge panel open'" \
     "$HOME/.config/waybar/doit-desk-nudge.sh"
 
+# The capture pill opens the capture window, as alt-c does. The recording pill follows
+# a take each second, and a click stops the take or hides what went wrong.
+command -v ingestion >/dev/null \
+  && waybar_module ingestion_capture left 30 "zsh -c ingestion-capture-window" \
+    "$HOME/.config/waybar/ingestion-capture.sh" \
+  && waybar_module ingestion_recording left 1 "$HOME/.config/waybar/ingestion-recording.sh click" \
+    "$HOME/.config/waybar/ingestion-recording.sh"
+
 # hyprland/submap: the AeroSpace mode while it is not main.
 sketchybar --add item aerospace_mode left \
   --set aerospace_mode drawing=off label.color="$BG" background.color="$MAGENTA" \

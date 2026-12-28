@@ -52,12 +52,12 @@ hl.window_rule({
   center = true,
 })
 
--- The note SUPER+C opens, raised off the desktop: a wide border running light to
--- dark reads as a bevel. A rule cannot size a window's shadow, so dimming what is
--- behind it carries the depth.
+-- The capture window that SUPER+C and the capture pill open, raised off the desktop:
+-- a wide border running light to dark reads as a bevel. A rule cannot size a
+-- window's shadow, so dimming what is behind it carries the depth.
 hl.window_rule({
-  name = 'fleet-capture-window',
-  match = { class = '^(fleet\\.inbox\\.capture)$' },
+  name = 'ingestion-capture-window',
+  match = { class = '^(ingestion\\.capture)$' },
   float = true,
   center = true,
   size = 'monitor_w*0.33 monitor_h*0.33',
@@ -75,7 +75,7 @@ hl.window_rule({
   size = 'monitor_w*0.45 monitor_h*0.7',
 })
 
--- doit's panel, which the desk nudge pill and SUPER+N open, raised the same way as the capture note.
+-- doit's panel, which the desk nudge pill and SUPER+N open, raised the same way as the capture window.
 -- Nine tenths of the height holds the whole panel at half the width, so it opens without a scrollbar.
 hl.window_rule({
   name = 'doit-panel-window',

@@ -152,6 +152,48 @@ tooltip label {
     color: @fg-dark;
 }
 
+/* Capture. The class is holding while the desk holds captures that ingestion has not answered. */
+#custom-ingestion-capture {
+    padding: 0 10px;
+    margin: 6px 2px;
+    background: @bg-highlight;
+    border-radius: 4px;
+    color: @fg;
+}
+
+#custom-ingestion-capture.holding {
+    color: @yellow;
+}
+
+/* Recording. The class is the take's phase: red while it records and when its push failed,
+   yellow while the input stays silent, green once ingestion holds it. */
+#custom-ingestion-recording {
+    padding: 0 10px;
+    margin: 6px 2px;
+    background: @bg-highlight;
+    border-radius: 4px;
+    color: @fg;
+}
+
+#custom-ingestion-recording.recording,
+#custom-ingestion-recording.held,
+#custom-ingestion-recording.refused,
+#custom-ingestion-recording.failed {
+    color: @red;
+}
+
+#custom-ingestion-recording.silent {
+    color: @yellow;
+}
+
+#custom-ingestion-recording.saved {
+    color: @green;
+}
+
+#custom-ingestion-recording.stopped {
+    color: @fg-dark;
+}
+
 /* Weather. The class is the condition, plus stale while the last request failed. */
 #custom-weather {
     padding: 0 10px;
