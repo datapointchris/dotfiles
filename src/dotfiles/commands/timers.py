@@ -141,5 +141,5 @@ def run(name: str = NameArgument, as_json: bool = JsonOption) -> None:
     if as_json:
         emit_json(line)
     else:
-        err_console.print(f'{name}: {line["outcome"]} — {line["summary"]} (recorded in {path})')
+        err_console.print(f'{name}: {line["outcome"]} — {line["summary"]} (recorded in {path})', soft_wrap=True, markup=False)
     raise typer.Exit(ExitCode.CONVERGED if line['outcome'] == 'pass' else ExitCode.ISSUE)
