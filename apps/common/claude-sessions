@@ -98,6 +98,34 @@ show_help() {
   help_end
 }
 
+# Whether the process holding a registry file's pid is still the session that
+# wrote the file. $1 is the pid and $2 the file's procStart, empty where it has
+# none. A file outlives a session killed without a clean exit, and the kernel
+# later hands its pid to another process, so `kill -0` alone says only that
+# something holds the number.
+#
+# procStart pins the process wherever /proc answers. It is the start time that
+# /proc/<pid>/stat carries as field 22, counted after the `(comm)` field, whose
+# name may hold spaces. Where either side has no answer, the process has to be
+# named claude. ucomm is the kernel's name for the process, which is what macOS
+# answers too, because its comm is argv[0].
+session_holds_pid() {
+  local pid=$1 recorded=$2 stat start='' name
+  local -a fields
+  kill -0 "$pid" 2>/dev/null || return 1
+  stat=$(cat "/proc/$pid/stat" 2>/dev/null) || stat=''
+  if [[ $stat == *') '* ]]; then
+    read -r -a fields <<<"${stat##*) }"
+    start=${fields[19]:-}
+  fi
+  if [[ -n $start && -n $recorded ]]; then
+    [[ $start == "$recorded" ]]
+    return
+  fi
+  name=$(ps -o ucomm= -p "$pid" 2>/dev/null | tr -d '[:space:]') || return 1
+  [[ ${name##*/} == claude ]]
+}
+
 # One compact descriptor per *live* session. The registry keeps one file per
 # process, written at startup and removed on a clean exit, so a killed session
 # leaves a file behind with a stale `status`. Trusting that field would report
@@ -107,14 +135,19 @@ show_help() {
 # Each file is parsed alone. jq reads several files as one stream, so a file
 # caught half-written would run its unterminated string into the next one and
 # hide every session after it. A file that will not parse, or that vanished
-# with its session, is skipped.
+# with its session, is skipped. A missing procStart travels as `-`, so the
+# three fields of each line stay apart.
 live_descriptors() {
-  local file line
+  local file line pid rest recorded
   for file in "$REGISTRY_DIR"/*.json; do
     [[ -f $file ]] || continue
-    line=$(jq -R -s -r 'fromjson? | "\(.pid) \(tojson)"' "$file" 2>/dev/null) || continue
+    line=$(jq -R -s -r 'fromjson? | "\(.pid) \(.procStart // "-") \(tojson)"' "$file" 2>/dev/null) || continue
     [[ -n $line ]] || continue
-    kill -0 "${line%% *}" 2>/dev/null && printf '%s\n' "${line#* }"
+    pid=${line%% *}
+    rest=${line#* }
+    recorded=${rest%% *}
+    [[ $recorded == - ]] && recorded=''
+    session_holds_pid "$pid" "$recorded" && printf '%s\n' "${rest#* }"
   done
   return 0
 }
@@ -124,17 +157,15 @@ live_descriptors() {
 # registry is keyed by pid, /list-agents omits the caller by construction, and
 # nothing in the environment carries the name.
 #
-# procStart pins the identity wherever /proc answers. A descriptor outlives a
-# session killed without a clean exit, so a recycled pid could otherwise put a
-# dead session's name on a live one, and a wrong address is the whole fault this
-# lookup exists to prevent. An answer missing from either side is not a mismatch.
+# session_holds_pid pins the identity. A recycled pid could otherwise put a dead
+# session's name on a live one, and a wrong address is the whole fault this
+# lookup exists to prevent.
 owning_descriptor() {
-  local pid=$$ start recorded
+  local pid=$$ recorded
   while [[ -n $pid && $pid -gt 1 ]]; do
     if [[ -f $REGISTRY_DIR/$pid.json ]]; then
-      start=$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null || true)
       recorded=$(jq -r '.procStart // empty' "$REGISTRY_DIR/$pid.json")
-      if [[ -z $start || -z $recorded || $start == "$recorded" ]]; then
+      if session_holds_pid "$pid" "$recorded"; then
         jq -c . "$REGISTRY_DIR/$pid.json"
         return 0
       fi

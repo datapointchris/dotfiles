@@ -20,9 +20,16 @@ REPO = Path(__file__).resolve().parents[2]
 CLAUDE_SESSIONS = REPO / 'apps' / 'common' / 'claude-sessions'
 
 
+def proc_start(pid: int) -> str:
+    """The start time /proc/<pid>/stat carries as field 22, counted after the `(comm)` field."""
+    stat = Path(f'/proc/{pid}/stat').read_text()
+    return stat.rsplit(') ', 1)[1].split()[19]
+
+
 def registry_row(**fields: Any) -> dict[str, Any]:
     return {
         'pid': os.getpid(),
+        'procStart': proc_start(os.getpid()),
         'name': 'alpha-1',
         'sessionId': 'abc',
         'cwd': '/w/alpha',
@@ -118,11 +125,17 @@ def test_a_rename_outranks_the_generated_title_and_the_newest_of_each_wins(tmp_p
     }
 
 
-def test_a_dead_session_listed_last_does_not_fail_the_listing(tmp_path):
+# A live pid is the session only where its start time matches the file's, or,
+# with no start time to compare, where the process is named claude. This test
+# process is named for python.
+def test_a_dead_or_recycled_session_is_left_out_and_does_not_fail_the_listing(tmp_path):
+    unpinned = {key: value for key, value in registry_row(name='unpinned-5').items() if key != 'procStart'}
     result = listing(
         tmp_path,
         {
             '1.json': json.dumps(registry_row(name='alpha-1')),
+            '3.json': json.dumps(registry_row(name='recycled-3', procStart='1')),
+            '5.json': json.dumps(unpinned),
             '9.json': json.dumps(registry_row(name='gone-9', pid=2**22 + 1)),
         },
     )
