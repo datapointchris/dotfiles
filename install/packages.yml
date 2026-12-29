@@ -1362,6 +1362,14 @@ github_releases:
     description: Work tracker built for coding agents
     tags: [cli, personal]
 
+  # claude releases claude-profile under bare vX.Y.Z tags, so start-claude has a prefix of its own.
+  - name: start-claude
+    repo: datapointchris/claude
+    release_tag_prefix: "start-claude/"
+    requires_github_auth: true
+    description: A menu of every way to start a Claude Code session, run before any model call
+    tags: [cli, personal]
+
   # `supersedes` removes the doit uv tool, whose one script is `doit-python`, and
   # `~/.local/share/go/bin/doit-tui`. This binary runs every verb, `tui` included, so nothing
   # calls either.
