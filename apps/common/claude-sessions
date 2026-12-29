@@ -113,7 +113,8 @@ session_holds_pid() {
   local pid=$1 recorded=$2 stat start='' name
   local -a fields
   kill -0 "$pid" 2>/dev/null || return 1
-  stat=$(cat "/proc/$pid/stat" 2>/dev/null) || stat=''
+  # The builtin read starts no process, and the listing pays this once per session.
+  read -r stat 2>/dev/null <"/proc/$pid/stat" || stat=''
   if [[ $stat == *') '* ]]; then
     read -r -a fields <<<"${stat##*) }"
     start=${fields[19]:-}
