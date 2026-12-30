@@ -243,6 +243,7 @@ class Refusal(StrEnum):
     PANE_DEAD = 'pane_dead'
     NOTHING_TO_PASTE = 'nothing_to_paste'
     NO_BRACKETED_PASTE = 'no_bracketed_paste'
+    PANE_IN_MODE = 'pane_in_mode'
 
 
 REFUSALS: dict[Refusal, str] = {
@@ -267,6 +268,7 @@ REFUSALS: dict[Refusal, str] = {
     Refusal.PANE_DEAD: '{pane} has exited, so nothing would read what is pasted into it',
     Refusal.NOTHING_TO_PASTE: 'stdin held no text, and pressing Enter on nothing is not a paste',
     Refusal.NO_BRACKETED_PASTE: '{pane} has not turned on bracketed paste, so each line pasted would be read as a line typed and Enter',
+    Refusal.PANE_IN_MODE: '{pane} is in {mode}, so Enter would leave that mode rather than submit the paste',
 }
 
 
@@ -1790,6 +1792,12 @@ def cmd_paste(address: str, text: str, as_json: bool) -> int:
     refused rather than fed line by line. tmux before 3.7 prints the flag empty,
     so a pane there is pasted into unchecked.
 
+    A pane in a mode, such as one scrolled back in copy mode, is refused before
+    anything is typed. tmux writes the paste past the mode to the program, but
+    the Enter goes to the mode's key table and only leaves it, so the text would
+    sit unsent. Cancelling the mode first would move the reader's scroll
+    position without asking, so the caller decides when to paste again.
+
     tmux 3.7 and later sanitize control characters in a paste, so an escape in
     the text arrives as a literal `^[` and cannot close the paste early. Each
     line feed arrives as a carriage return. Trailing newlines are dropped,
@@ -1804,6 +1812,10 @@ def cmd_paste(address: str, text: str, as_json: bool) -> int:
         raise Usage(Refusal.NO_SUCH_PANE, pane=address)
     if state is PaneState.DEAD:
         raise Usage(Refusal.PANE_DEAD, pane=address)
+    modes = tmux_read('display-message', '-p', '-t', pane_id, '#{pane_in_mode} #{pane_mode}') or ''
+    in_mode, _, mode = modes.strip().partition(' ')
+    if in_mode == '1':
+        raise Usage(Refusal.PANE_IN_MODE, pane=address, mode=mode or 'a mode')
     if (tmux_read('display-message', '-p', '-t', pane_id, '#{bracket_paste_flag}') or '').strip() == '0':
         raise Usage(Refusal.NO_BRACKETED_PASTE, pane=address)
 
@@ -2004,7 +2016,8 @@ def add_pane_verbs(pane: argparse.ArgumentParser) -> None:
         (
             'Read text on stdin and paste it into a pane as one bracketed paste, so a newline in it does not submit '
             'the first line on its own. Then wait half a second and press Enter. Trailing newlines are dropped. A '
-            'pane that is gone, has exited, or has not turned on bracketed paste is refused with exit 2.'
+            'pane that is gone, has exited, is in a mode such as copy mode, or has not turned on bracketed paste is '
+            'refused with exit 2, and nothing is typed.'
         ),
     )
     pasting.add_argument('address', metavar='ADDRESS', help=ADDRESS)

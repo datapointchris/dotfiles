@@ -82,18 +82,6 @@ command -v fleet >/dev/null \
   && waybar_module fleet_notifications left 30 "open -na Ghostty --args -e fleet tui --view notifications" \
     "$HOME/.config/waybar/fleet-notifications.sh"
 
-command -v doit >/dev/null \
-  && waybar_module doit_desk_nudge left 15 "zsh -c 'doit desk-nudge panel open'" \
-    "$HOME/.config/waybar/doit-desk-nudge.sh"
-
-# The capture pill opens the capture window, as alt-c does. The recording pill follows
-# a take each second, and a click stops the take or hides what went wrong.
-command -v ingestion >/dev/null \
-  && waybar_module ingestion_capture left 30 "zsh -c ingestion-capture-window" \
-    "$HOME/.config/waybar/ingestion-capture.sh" \
-  && waybar_module ingestion_recording left 1 "$HOME/.config/waybar/ingestion-recording.sh click" \
-    "$HOME/.config/waybar/ingestion-recording.sh"
-
 # hyprland/submap: the AeroSpace mode while it is not main.
 sketchybar --add item aerospace_mode left \
   --set aerospace_mode drawing=off label.color="$BG" background.color="$MAGENTA" \
@@ -130,5 +118,18 @@ sketchybar --add item volume right \
   --set volume update_freq=30 label.color="$YELLOW" label.max_chars=35 "${tooltip[@]}" \
   script="$PLUGIN_DIR/volume.sh" click_script="$PLUGIN_DIR/volume.sh" \
   --subscribe volume volume_change system_woke mouse.exited.global
+
+command -v doit >/dev/null \
+  && waybar_module doit_desk_nudge right 15 "zsh -c 'doit desk-nudge panel open'" \
+    "$HOME/.config/waybar/doit-desk-nudge.sh"
+
+# The capture pill opens the capture window, as alt-c does. The recording pill follows
+# a take each second, and a click stops the take or hides what went wrong. It sits
+# innermost, so its appearing moves no other pill.
+command -v ingestion >/dev/null \
+  && waybar_module ingestion_capture right 30 "zsh -c ingestion-capture-window" \
+    "$HOME/.config/waybar/ingestion-capture.sh" \
+  && waybar_module ingestion_recording right 1 "$HOME/.config/waybar/ingestion-recording.sh click" \
+    "$HOME/.config/waybar/ingestion-recording.sh"
 
 sketchybar --update

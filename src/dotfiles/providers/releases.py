@@ -574,6 +574,7 @@ ASSETS: dict[str, Callable[[str, Target], ReleaseArtifact]] = {
     'psyche': go_release_cli('psyche'),
     'shellcheck': shellcheck,
     'slate': go_release_cli('slate'),
+    'start-claude': go_release_cli('start-claude'),
     'syncthing': syncthing,
     'taplo': taplo,
     'tenv': tenv,

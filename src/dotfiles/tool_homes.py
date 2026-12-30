@@ -40,16 +40,19 @@ import shutil
 import time
 from pathlib import Path
 
+GO_CACHE = Path('.cache/go-build')
+"""Go's build cache. The Go env file names it rather than an export, so a run that exports a scratch GOCACHE keeps it."""
+
 
 @dc.dataclass(frozen=True, slots=True)
 class ToolHome:
     """One tool's home: the variable naming it, where it goes, and where it used to sit."""
 
     variable: str | None
-    """The variable the tool reads, or None where only one shell's rc file sets it.
+    """The variable the tool reads, or None where nothing exports it from this table.
 
-    Bash's `HISTFILE` is that case. zsh reads the same name for its own history, so it
-    is never exported.
+    Bash's `HISTFILE` is one case. zsh reads the same name for its own history, so only
+    bash's rc file sets it. Go's build cache is the other, set in the Go env file.
     """
 
     place: Path
@@ -94,6 +97,9 @@ HOMES: tuple[ToolHome, ...] = (
     # default there, so the deployed `~/.config/atuin/config.toml` went unread.
     ToolHome('ATUIN_CONFIG_DIR', Path('.config/atuin'), Path('.atuin'), written_again=('config.toml',)),
     ToolHome(None, Path('.local/state/bash/history'), Path('.bash_history')),
+    # Go's default build cache on macOS and on Windows.
+    ToolHome(None, GO_CACHE, Path('Library/Caches/go-build'), written_again=('*',)),
+    ToolHome(None, GO_CACHE, Path('AppData/Local/go-build'), written_again=('*',)),
 )
 
 

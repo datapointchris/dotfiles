@@ -58,6 +58,16 @@ SECRET_SHAPES = (
         r'(?:-----END [A-Z ]*PRIVATE KEY-----)?',
     ),
     SecretShape('github-token', r'(\\(?:[nrt]|u[0-9a-fA-F]{4})|\b)(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{16,}', keep_before=(1,)),
+    SecretShape(
+        'github-token-base64',
+        r'(\\(?:[nrt]|u[0-9a-fA-F]{4})|\b)(?:Z2h[wv1zy]X|Z2l0aHViX3BhdF)[A-Za-z0-9+/]{20,}={0,2}',
+        keep_before=(1,),
+    ),
+    SecretShape(
+        'github-git-auth-header-base64',
+        r'(\\(?:[nrt]|u[0-9a-fA-F]{4})|\b)(eC1hY2Nlc3MtdG9rZW46)[A-Za-z0-9+/]{20,}={0,2}',
+        keep_before=(1, 2),
+    ),
     SecretShape('aws-access-key-id', r'(\\(?:[nrt]|u[0-9a-fA-F]{4})|\b)(?:AKIA|ASIA)[0-9A-Z]{16}\b', keep_before=(1,)),
     SecretShape(
         'aws-secret-access-key',

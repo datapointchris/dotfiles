@@ -50,7 +50,8 @@ if [[ -z "${HOMEBREW_PREFIX:-}" ]]; then
 fi
 
 # Absolute, so a command run with HOME pointed at a scratch directory still shares
-# this cache instead of compiling everything again. tool-homes.conf names the module
+# this cache instead of compiling everything again. An apply names the same cache in
+# Go's env file, for a go that no shell started. tool-homes.conf names the module
 # cache, with GOPATH. -modcacherw keeps a module cache deletable, because Go
 # otherwise leaves it read-only and nothing cleaning a temporary directory can
 # remove it. -trimpath keeps a package's directory out of its build cache key, so
@@ -58,6 +59,11 @@ fi
 # traces then name files by module path rather than absolute path.
 export GOCACHE="${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}"
 export GOFLAGS="${GOFLAGS:--modcacherw -trimpath}"
+
+# A desktop session starts from a login shell that reads this file and not .zshrc.
+# So does AeroSpace's zsh -c. Each program they start, such as a terminal run with
+# -e, finds the editor here.
+export EDITOR="nvim"
 
 # SSH sessions inherit no locale (no SendEnv/AcceptEnv), leaving LC_CTYPE=C,
 # where zsh's $'\uXXXX' escapes fail with "character not in range".
