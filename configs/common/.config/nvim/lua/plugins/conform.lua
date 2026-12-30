@@ -39,7 +39,7 @@ return {
         },
         keymap_align = {
           command = 'keymap-align',
-          args = { '-k', '$FILENAME' },
+          args = { 'format', '-k', '$FILENAME' },
           stdin = false,
         },
       },
