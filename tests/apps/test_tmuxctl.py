@@ -26,11 +26,13 @@ Run with: pytest tests/apps/test_tmuxctl.py
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 import sys
 import time
 from itertools import chain
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -1660,6 +1662,38 @@ def test_a_paste_arrives_inside_one_bracket_and_one_enter_follows_it(tmuxctl, se
     assert tmuxctl.cmd_paste(pane, 'first line\nsecond line\n', False) == 0
 
     expected = b'\x1b[200~first line\rsecond line\x1b[201~\r'
+    assert until(lambda: received.exists() and received.read_bytes() == expected), received.read_bytes()
+
+
+@needs_tmux
+def test_a_pane_scrolled_back_in_copy_mode_is_refused_and_sent_nothing(tmuxctl, server, tmp_path):
+    # tmux writes a paste past copy mode, but the Enter after it only leaves the
+    # mode, so the text would sit in the program's prompt unsent. Driven through
+    # muxctl, as every caller drives it, so the exit code and the refusal key are
+    # the ones a caller reads.
+    recorder, received = tmp_path / 'recorder.py', tmp_path / 'received'
+    recorder.write_text(RECORDER)
+    command = shlex.join([sys.executable, str(recorder), str(received)])
+    pane = server.run('new-window', '-d', '-P', '-F', '#{pane_id}', command)
+    assert until(lambda: 'ready' in server.run('capture-pane', '-p', '-t', pane)), 'the recorder never started'
+    adapter = Path(tmuxctl.__file__)
+    environment = {**os.environ, 'MUXCTL_ADAPTER': str(adapter)}
+
+    def paste() -> subprocess.CompletedProcess[str]:
+        argv = [str(adapter.with_name('muxctl')), 'pane', 'paste', pane]
+        return subprocess.run(argv, input='hello', capture_output=True, text=True, env=environment, timeout=60)
+
+    server.run('copy-mode', '-t', pane)
+    refused = paste()
+    assert refused.returncode == tmuxctl.USAGE_ERROR, refused.stderr
+    assert json.loads(refused.stderr.splitlines()[-1])['refusal'] == tmuxctl.Refusal.PANE_IN_MODE
+    assert server.run('display-message', '-p', '-t', pane, '#{pane_in_mode}') == '1'
+    assert not received.exists() or received.read_bytes() == b''
+
+    server.run('send-keys', '-t', pane, '-X', 'cancel')
+    pasted = paste()
+    assert pasted.returncode == 0, pasted.stderr
+    expected = b'\x1b[200~hello\x1b[201~\r'
     assert until(lambda: received.exists() and received.read_bytes() == expected), received.read_bytes()
 
 
