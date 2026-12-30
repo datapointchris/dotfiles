@@ -9,9 +9,12 @@ without a docs change.
 
 The release indexes the built site with Pagefind and packs it into a Caddy image
 that serves it under `/dotfiles/`. It pushes the image and the manifests that
-deploy it to `ghcr.io/datapointchris/dotfiles/docs`, and signs the manifests
-keylessly. The docs host follows those manifests by version. Nothing publishes to
-GitHub Pages, and nothing publishes from a desk.
+deploy it to `ghcr.io/datapointchris/dotfiles/docs`. The workflow's `sign` job
+then signs the manifests keylessly as `deploy-docs.yml` on `main`. The docs host
+follows those manifests by version, and applies only a version that this
+signature covers. The shared workflow signs too, but as the shared file, which a
+run on any branch of any caller can claim. Nothing publishes to GitHub Pages,
+and nothing publishes from a desk.
 
 Each release's version is `1.<first-parent commits on main>.0`, and the release
 tags its commit `docs/v<version>`. The `docs/` prefix keeps those tags apart from
