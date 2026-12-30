@@ -131,7 +131,6 @@ log "Setup" "History & Command Editing"
 # ------------------------------------------------------------------ #
 # GENERAL SETTINGS
 # ------------------------------------------------------------------ #
-export EDITOR="nvim"
 export PAGER="bat"
 # col -bx strips the backspace overstrike man page formatters still emit for
 # bold (`N^HNA^HAM^HME^HE`); bat prints those bytes literally and only less

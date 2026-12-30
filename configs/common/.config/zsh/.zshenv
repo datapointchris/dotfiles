@@ -59,6 +59,11 @@ fi
 export GOCACHE="${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}"
 export GOFLAGS="${GOFLAGS:--modcacherw -trimpath}"
 
+# A desktop session starts from a login shell that reads this file and not .zshrc.
+# So does AeroSpace's zsh -c. Each program they start, such as a terminal run with
+# -e, finds the editor here.
+export EDITOR="nvim"
+
 # SSH sessions inherit no locale (no SendEnv/AcceptEnv), leaving LC_CTYPE=C,
 # where zsh's $'\uXXXX' escapes fail with "character not in range".
 export LANG="${LANG:-en_US.UTF-8}"

@@ -4,9 +4,9 @@
     "height": 40,
     "spacing": 4,
 
-    "modules-left": ["hyprland/workspaces", "custom/fleet-budget","custom/ingestion-capture", "custom/ingestion-recording", "hyprland/submap", "mpris"],
+    "modules-left": ["hyprland/workspaces", "custom/fleet-budget", "hyprland/submap", "mpris"],
     "modules-center": [],
-    "modules-right": ["custom/doit-desk-nudge", "tray", "pulseaudio", "temperature", "cpu", "memory", "network", "custom/weather", "clock", "privacy", "custom/spacer"],
+    "modules-right": ["custom/ingestion-recording", "custom/ingestion-capture", "custom/doit-desk-nudge", "tray", "pulseaudio", "temperature", "cpu", "memory", "network", "custom/weather", "clock", "privacy", "custom/spacer"],
 
     "hyprland/workspaces": {
         "format": "{name}",
