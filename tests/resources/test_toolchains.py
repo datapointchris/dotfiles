@@ -142,8 +142,11 @@ def stub(directory: Path, name: str, prints: str | None = None, *, go_env: str =
     """
     target = directory / name
     answer = prints if prints is not None else VERSIONS[name]
-    gopath = '[ "$1" = env ] && [ "$2" = GOPATH ] && { printf "%s\\n" "$HOME/.local/share/go"; exit 0; }\n'
-    target.write_text(f'#!/bin/sh\n{gopath}[ "$1" = env ] && {{ printf "%s\\n" "{go_env}"; exit 0; }}\nprintf "%s\\n" "{answer}"\n')
+    homes = ''.join(
+        f'[ "$1" = env ] && [ "$2" = {name} ] && {{ printf "%s\\n" "$HOME/{place}"; exit 0; }}\n'
+        for name, place in (('GOPATH', '.local/share/go'), ('GOCACHE', '.cache/go-build'))
+    )
+    target.write_text(f'#!/bin/sh\n{homes}[ "$1" = env ] && {{ printf "%s\\n" "{go_env}"; exit 0; }}\nprintf "%s\\n" "{answer}"\n')
     target.chmod(target.stat().st_mode | stat.S_IEXEC)
     return target
 

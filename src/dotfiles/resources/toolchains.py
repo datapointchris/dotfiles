@@ -18,13 +18,13 @@ hook's rev in the repo's own `.pre-commit-config.yaml`.
 from __future__ import annotations
 
 import dataclasses as dc
+from collections.abc import Iterator
 from pathlib import Path
 
 from dotfiles import catalog
 from dotfiles import evidence as ev
 from dotfiles import paths
 from dotfiles import registry
-from dotfiles import tool_homes
 from dotfiles import versions
 from dotfiles.plan import DesiredItem
 from dotfiles.plan import Plan
@@ -55,8 +55,13 @@ that is both unmeasurable and shadowed. What is different here is that only one
 of the two is repaired by installing something, so they cannot share an address.
 """
 
-GOPATH_ITEM = 'go-toolchain/gopath'
-"""The GOPATH in the Go env file, addressed apart from `go-toolchain/go` for `GO_ENV_ITEM`'s reason."""
+GO_HOME_ITEMS = {'GOPATH': 'go-toolchain/gopath', 'GOCACHE': 'go-toolchain/gocache'}
+"""Each home in the Go env file, addressed apart from `go-toolchain/go` for `GO_ENV_ITEM`'s reason."""
+
+GO_HOME_MISPLACED = {
+    'GOPATH': 'so a go that no shell started installs there',
+    'GOCACHE': 'so a go that no shell started fills a second cache there',
+}
 
 UV_PYTHON_ITEM = 'uv-toolchain/python-pin'
 """uv's global Python pin, addressed apart from uv for `GO_ENV_ITEM`'s reason."""
@@ -112,14 +117,12 @@ class Observed:
     module_env_wanted: str = ''
     """What `GONOSUMDB` should be: `toolchain.gonosumdb` over the catalog's Go rows."""
 
-    gopath: str | None = None
-    """The GOPATH the Go env file names, Go's default where it names none, or None where there is no Go to ask.
+    go_homes: dict[str, str | None] = dc.field(default_factory=dict)
+    """Variable → the home the Go env file names, Go's default where it names none, or None where `go` did not answer.
 
     Measured for `module_env`'s reason, and read from the file because the file is what
-    reaches a `go` that no shell started.
+    reaches a `go` that no shell started. Empty where there is no Go to ask.
     """
-
-    gopath_wanted: str = ''
 
     left_behind: dict[str, str] = dc.field(default_factory=dict)
     """Address → the paths a toolchain the box does not ask for left in this repo's tool homes."""
@@ -154,6 +157,32 @@ class Observed:
         anybody reads this row for — which Go this machine is actually on.
         """
         return self.examined
+
+
+def misplaced_go_homes(observed: Observed) -> Iterator[Change]:
+    """A change for each home the Go env file puts somewhere other than `tool_homes` does."""
+    wanted = toolchain.go_env_homes()
+    for name, found in observed.go_homes.items():
+        if found is None:
+            yield Change(
+                NAME,
+                Stage.TOOLCHAIN,
+                GO_HOME_ITEMS[name],
+                Verdict.UNKNOWN,
+                repair=Repair.NONE,
+                detail=f'`go env {name}` did not answer, so the {name} in the Go env file is unchecked',
+            )
+        elif found != wanted[name]:
+            yield Change(
+                NAME,
+                Stage.TOOLCHAIN,
+                GO_HOME_ITEMS[name],
+                Verdict.STALE,
+                repair=Repair.AUTOMATIC,
+                detail=f'the Go env file puts {name} at {found}, {GO_HOME_MISPLACED[name]}',
+                advice=f'`go env -w {name}={wanted[name]}`, which an apply does for you',
+                observed=found,
+            )
 
 
 class ToolchainsResource:
@@ -202,7 +231,7 @@ class ToolchainsResource:
         # to the toolchain measured. Resolving a second one here is how the two
         # answers come from two different Go installs on a box carrying both.
         module_env = toolchain.go_env_setting(go_probe, GONOSUMDB_VAR) if go_probe else None
-        gopath = toolchain.go_env_file_setting(go_probe, 'GOPATH') if go_probe else None
+        go_homes = {name: toolchain.go_env_file_setting(go_probe, name) for name in GO_HOME_ITEMS} if go_probe else {}
 
         try:
             uv_pin, uv_unpinned = toolchain.pinned_uv(session.repo / paths.pre_commit_config().name), ''
@@ -221,8 +250,7 @@ class ToolchainsResource:
             python_pin=toolchain.pinned_python() if UV_RUNTIME in reported else None,
             module_env=module_env,
             module_env_wanted=toolchain.gonosumdb(session.catalog),
-            gopath=gopath,
-            gopath_wanted=str(tool_homes.place('GOPATH')),
+            go_homes=go_homes,
             left_behind=left_behind,
             examined=tuple(examined),
         )
@@ -315,30 +343,7 @@ class ToolchainsResource:
                     observed=observed.module_env,
                 )
             )
-        if observed.gopath is None and GO_RUNTIME in observed.reported:
-            changes.append(
-                Change(
-                    NAME,
-                    Stage.TOOLCHAIN,
-                    GOPATH_ITEM,
-                    Verdict.UNKNOWN,
-                    repair=Repair.NONE,
-                    detail='`go env GOPATH` did not answer, so the GOPATH in the Go env file is unchecked',
-                )
-            )
-        elif observed.gopath is not None and observed.gopath != observed.gopath_wanted:
-            changes.append(
-                Change(
-                    NAME,
-                    Stage.TOOLCHAIN,
-                    GOPATH_ITEM,
-                    Verdict.STALE,
-                    repair=Repair.AUTOMATIC,
-                    detail=f'the Go env file puts GOPATH at {observed.gopath}, so a go that no shell started installs there',
-                    advice=f'`go env -w GOPATH={observed.gopath_wanted}`, which an apply does for you',
-                    observed=observed.gopath,
-                )
-            )
+        changes.extend(misplaced_go_homes(observed))
         if observed.python_pin is not None and observed.python_pin != toolchain.DEFAULT_PYTHON:
             changes.append(
                 Change(
@@ -362,8 +367,9 @@ class ToolchainsResource:
         """
         if change.item == GO_ENV_ITEM:
             return Outcome.from_result(change, toolchain.set_go_env({GONOSUMDB_VAR: toolchain.gonosumdb(session.catalog)}))
-        if change.item == GOPATH_ITEM:
-            return Outcome.from_result(change, toolchain.set_go_env({'GOPATH': str(tool_homes.place('GOPATH'))}))
+        for name, item in GO_HOME_ITEMS.items():
+            if change.item == item:
+                return Outcome.from_result(change, toolchain.set_go_env({name: toolchain.go_env_homes()[name]}))
         if change.item == UV_PYTHON_ITEM:
             return Outcome.from_result(change, toolchain.pin_default_python())
         return registry.install(session, change, privilege)

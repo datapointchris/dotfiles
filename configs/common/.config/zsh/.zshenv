@@ -50,7 +50,8 @@ if [[ -z "${HOMEBREW_PREFIX:-}" ]]; then
 fi
 
 # Absolute, so a command run with HOME pointed at a scratch directory still shares
-# this cache instead of compiling everything again. tool-homes.conf names the module
+# this cache instead of compiling everything again. An apply names the same cache in
+# Go's env file, for a go that no shell started. tool-homes.conf names the module
 # cache, with GOPATH. -modcacherw keeps a module cache deletable, because Go
 # otherwise leaves it read-only and nothing cleaning a temporary directory can
 # remove it. -trimpath keeps a package's directory out of its build cache key, so
