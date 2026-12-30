@@ -94,28 +94,6 @@ tooltip label {
     color: @fg-dark;
 }
 
-/* Unread notifications. The class is the loudest unread level: red for high, yellow for
-   default, plain for low and passive, and dim with none unread. */
-#custom-fleet-notifications {
-    padding: 0 10px;
-    margin: 6px 2px;
-    background: @bg-highlight;
-    border-radius: 4px;
-    color: @fg;
-}
-
-#custom-fleet-notifications.none {
-    color: @fg-dark;
-}
-
-#custom-fleet-notifications.default {
-    color: @yellow;
-}
-
-#custom-fleet-notifications.high {
-    color: @red;
-}
-
 /* Desk nudge. The class is the watch's phase, or stopped where no watch has ticked lately.
    A ready nudge flashes, because the pill and a chime are all a firing shows. A clock that is
    not counting is dim. */
