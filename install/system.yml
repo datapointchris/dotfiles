@@ -1100,7 +1100,7 @@ user_timers:
   # builds still reached 112 GB there on 2026-12-24, measured by this timer's run
   # reports, so the cap follows the day-old pass.
   - name: go-build-cache-trim
-    description: Delete the Go build cache entries that no build has used for a day, then the least recently used past 50 GiB
+    description: Delete the Go build cache entries that no build has used for a day, then the least recently used past 50 GiB or while the disk has under 30 GiB free
     argv: [go-build-cache-trim]
     every: 1h
     excludes_os_family: windows

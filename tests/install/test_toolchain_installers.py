@@ -132,7 +132,10 @@ def test_go_replaces_the_whole_tree_and_is_ready_for_the_tools_built_with_it(
     assert (result.kind, result.detail) == (Kind.APPLIED, f'go version {RELEASE}')
     assert [path.relative_to(goroot) for path in goroot.rglob('*') if path.is_file()] == [Path('bin/go')]
     assert [path.name for path in goroot.parent.iterdir()] == [goroot.name]
-    assert recorded(argv) == [['version'], ['env', '-w', f'GONOSUMDB={MODULE_ENV}', f'GOPATH={home}/.local/share/go']]
+    assert recorded(argv) == [
+        ['version'],
+        ['env', '-w', f'GONOSUMDB={MODULE_ENV}', f'GOPATH={home}/.local/share/go', f'GOCACHE={home}/.cache/go-build'],
+    ]
     assert os.environ['PATH'].split(os.pathsep)[0] == str(goroot / 'bin')
 
 

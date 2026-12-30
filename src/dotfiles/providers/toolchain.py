@@ -664,12 +664,17 @@ def go_env_file_setting(go: str | Path, name: str) -> str | None:
 
 
 def go_env_wanted(module_env: str) -> dict[str, str]:
-    """What the Go env file should hold: the module setting, and the GOPATH `tool_homes` declares.
+    """What the Go env file should hold: the module setting, and each home `go_env_homes` names.
 
-    The file reaches every `go`, whatever started it. An exported GOPATH reaches only
-    the processes that inherit it, and a launchd job inherits none.
+    The file reaches every `go`, whatever started it. An export reaches only the
+    processes that inherit it, and a launchd job inherits none.
     """
-    return {'GONOSUMDB': module_env, 'GOPATH': str(tool_homes.place('GOPATH'))}
+    return {'GONOSUMDB': module_env, **go_env_homes()}
+
+
+def go_env_homes() -> dict[str, str]:
+    """The GOPATH and the build cache `tool_homes` declares."""
+    return {'GOPATH': str(tool_homes.place('GOPATH')), 'GOCACHE': str(Path.home() / tool_homes.GO_CACHE)}
 
 
 def set_go_env(settings: dict[str, str], go: str | Path | None = None) -> Result:
