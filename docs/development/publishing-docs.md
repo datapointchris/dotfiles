@@ -1,17 +1,21 @@
 # Publishing the Docs
 
-`.github/workflows/deploy-docs.yml` runs on pushes to `main` that touch `docs/**`
-or `mkdocs.yml`. It calls reusable-workflows' `docs-deploy.yml` with
-`deploy-target: artifact`. That builds with `uv run --frozen mkdocs build
+`.github/workflows/deploy-docs.yml` runs on pushes to `main` that touch `docs/**`,
+`mkdocs.yml` or the workflow itself. It calls reusable-workflows'
+`static-site-release.yml`, which builds with `uv run --frozen mkdocs build
 --strict`. So when an internal link breaks, or a nav entry names a deleted file,
-the build fails rather than publishing a hole. The workflow then uploads the
-built site as the `site` artifact. `workflow_dispatch` rebuilds without a docs
-change.
+the build fails rather than publishing a hole. `workflow_dispatch` releases
+without a docs change.
 
-The docs host pulls that artifact from the run, so nothing publishes to GitHub
-Pages and nothing publishes from a desk. The host finds the run by the
-workflow's path. Renaming or moving the file stops publishing without failing
-anything.
+The release indexes the built site with Pagefind and packs it into a Caddy image
+that serves it under `/dotfiles/`. It pushes the image and the manifests that
+deploy it to `ghcr.io/datapointchris/dotfiles/docs`, and signs the manifests
+keylessly. The docs host follows those manifests by version. Nothing publishes to
+GitHub Pages, and nothing publishes from a desk.
+
+Each release's version is `1.<first-parent commits on main>.0`, and the release
+tags its commit `docs/v<version>`. The `docs/` prefix keeps those tags apart from
+the `v` tags that this repo's own release cuts.
 
 `site_url` in `mkdocs.yml` is the host's address for this site. The sitemap and
 each page's canonical link are built from it.

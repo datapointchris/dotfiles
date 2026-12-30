@@ -1,9 +1,9 @@
 name: Deploy Docs
 
-# Builds the MkDocs site and uploads it as the `site` artifact, which the docs
-# host pulls from the run. Nothing publishes to GitHub Pages. The host finds the
-# run by this file's path, so renaming or moving it stops publishing without
-# failing anything.
+# Releases the MkDocs site as an image that serves it under /dotfiles/ on the
+# docs host, and as the manifests that deploy it. The release tags each commit
+# it releases docs/v1.<n>.0, apart from this repo's own v tags. Nothing
+# publishes to GitHub Pages.
 
 on:
   push:
@@ -11,13 +11,27 @@ on:
     paths:
       - "docs/**"
       - "mkdocs.yml"
+      - ".github/workflows/deploy-docs.yml"
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
+
+# A release that is canceled can stop between its push and its tag, so a newer
+# push waits for the running one.
+concurrency:
+  group: deploy-docs
+  cancel-in-progress: false
 
 jobs:
-  docs:
-    uses: datapointchris/reusable-workflows/.github/workflows/docs-deploy.yml@v1
+  release:
+    uses: datapointchris/reusable-workflows/.github/workflows/static-site-release.yml@v1
+    permissions:
+      contents: write # the docs/v tag on the released commit
+      id-token: write # the keyless signature on the manifests
+      packages: write # the image and the manifests on ghcr.io
     with:
-      deploy-target: artifact
+      registry-path: ghcr.io/datapointchris/dotfiles/docs
+      prefix: /dotfiles/
+      tag-prefix: docs/
+      # The account the docs host runs every docs site as.
+      run-as-user: 10056
