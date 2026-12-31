@@ -1027,13 +1027,15 @@ steps:
     excludes_os_family: windows
     needs_root: true
 
-  # machine-cleanup prunes Docker as this account, so it needs no root and runs
-  # wherever the user timers do. Root's daily prune is a unit file under /etc, so
-  # only a run holding root removes it.
+  # machine-cleanup prunes Docker as this account. The machine-cleanup tool set
+  # names this step beside its timer, so root's prune goes only where the user
+  # timer replaces it. Root's daily prune is a unit file under /etc, so only a run
+  # holding root removes it.
   - name: docker-prune-units-removed
     description: No root docker-prune timer left beside machine-cleanup's Docker cleaners
     requires_package: docker
     needs_root: true
+    opt_in: true
   - name: windows-fonts
     description: fontconfig pointing at the Windows user font directory
     virtualization: wsl
@@ -1059,9 +1061,9 @@ user_timers:
     excludes_os_family: windows
     opt_in: true
 
-  # Each cache grows until its disk fills, and Go, uv, pre-commit and Docker trim
-  # none of theirs to a size. ~/.config/machine-cleanup/policy.toml declares each
-  # cache's cap, and the disk marks under which it clears past them.
+  # Go, uv, pre-commit, and Docker's images and volumes have no size cap of their
+  # own, so each grows until its disk fills. ~/.config/machine-cleanup/policy.toml
+  # declares each cache's cap, and the disk marks under which it clears past them.
   - name: machine-cleanup
     description: Hold every declared cache under its cap, and clear past the caps, cheapest to rebuild first, while a disk is short of free space
     argv: [machine-cleanup]

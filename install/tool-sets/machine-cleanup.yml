@@ -2,7 +2,11 @@
 # that a build, a hook or Docker leaves, and the timer holds each under it. A set
 # of its own, because the boxes that fill caches take it through different sets:
 # a development box through software-development-without-logins, and a desk
-# where only agents work through an overlay's set.
+# where only agents work through an overlay's set. The step removes root's
+# Docker prune, which the timer's Docker cleaners replace.
 
 user_timers:
   - machine-cleanup
+
+steps:
+  - docker-prune-units-removed
