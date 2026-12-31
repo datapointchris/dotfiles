@@ -6,7 +6,7 @@
 
     "modules-left": ["hyprland/workspaces", "custom/fleet-budget", "hyprland/submap", "mpris"],
     "modules-center": [],
-    "modules-right": ["custom/ingestion-recording", "custom/ingestion-capture", "custom/doit-desk-nudge", "tray", "pulseaudio", "temperature", "cpu", "memory", "network", "custom/weather", "clock", "privacy", "custom/spacer"],
+    "modules-right": ["custom/ingestion-recording", "custom/ingestion-capture", "custom/doit-desk-nudge", "tray", "pulseaudio", "temperature", "cpu", "memory", "network", "custom/weather", "custom/calendar", "privacy", "custom/spacer"],
 
     "hyprland/workspaces": {
         "format": "{name}",
@@ -31,12 +31,6 @@
         },
         "max-length": 80,
         "tooltip-format": "{title} - {artist}"
-    },
-
-    "clock": {
-        "format": "{:%I:%M %p · %Y-%m-%d}",
-        "format-alt": "{:%Y-%m-%d %I:%M %p}",
-        "tooltip-format": "<big>{:%Y %B}</big>\n<tt><small>{calendar}</small></tt>"
     },
 
     "cpu": {
@@ -133,6 +127,18 @@
         "return-type": "json",
         "interval": 900,
         "on-click": "weatherboard open"
+    },
+
+    // The card on hover shows one month or two. A tooltip takes no input, so a scroll on the
+    // pill moves the card, a right click switches its width, and a middle click returns it.
+    "custom/calendar": {
+        "exec": "calendarboard bar --follow",
+        "return-type": "json",
+        "on-scroll-up": "calendarboard card earlier",
+        "on-scroll-down": "calendarboard card later",
+        "on-click-right": "calendarboard card months",
+        "on-click-middle": "calendarboard card today",
+        "on-click": "calendarboard open"
     },
 
     "custom/spacer": {

@@ -1395,6 +1395,14 @@ github_releases:
     tags: [cli, gui]
     supersedes: ['go:weatherboard']
 
+  # The waybar clock pill runs it. The release, never `go install`: the release
+  # embeds the calendar page that npm builds, and a source build carries only a
+  # placeholder.
+  - name: calendarboard
+    repo: datapointchris/calendarboard
+    description: The time and date as a waybar pill with a month card that scrolls, and a calendar in a native window
+    tags: [cli, gui]
+
   # dectl releases its board on a `tui/vX.Y.Z` stream beside its own, and bare
   # `dectl` opens the board on a terminal.
   - name: dectl-tui

@@ -97,6 +97,15 @@ hl.window_rule({
   size = 'monitor_w*0.42 monitor_h*0.68',
 })
 
+-- The calendar page that a click on the clock pill opens.
+hl.window_rule({
+  name = 'calendarboard',
+  match = { title = '^(calendarboard)$' },
+  float = true,
+  center = true,
+  size = 'monitor_w*0.45 monitor_h*0.62',
+})
+
 -- Rofi already floats; this keeps keyboard focus on it
 hl.window_rule({
   name = 'rofi',

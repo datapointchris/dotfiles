@@ -198,7 +198,7 @@ tooltip label {
 }
 
 /* Right side modules */
-#clock,
+#custom-calendar,
 #cpu,
 #memory,
 #network,
@@ -213,8 +213,13 @@ tooltip label {
 }
 
 
-#clock {
+/* Clock and calendar. The class is moved while the card shows months other than this one. */
+#custom-calendar {
     color: @blue;
+}
+
+#custom-calendar.moved {
+    color: @orange;
 }
 
 #cpu {
