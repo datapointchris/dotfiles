@@ -220,6 +220,15 @@ def prerequisites(entries: frozenset[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(wanted))
 
 
+USER_SECTIONS = tuple(sorted(row.section for row in catalog.SYSTEM_SECTION_CLASSES if row.runs_as_this_account))
+"""The `system.yml` sections that are always a `--source`, because none of their rows needs sudo.
+
+A scheduled apply converges them with nobody there to type a password. They are
+sources whether or not this machine declares a row, so a box with no user service
+narrows to an empty plan rather than failing.
+"""
+
+
 def available_sources() -> list[str]:
     """The `--source` values, read from `packages.yml` rather than listed here.
 
@@ -228,7 +237,7 @@ def available_sources() -> list[str]:
     A bare section holds no packages, so it is no source.
     """
     declared = catalog.parse_yaml(paths.packages_file().read_text())
-    return sorted(set(declared) - catalog.BARE_SECTIONS)
+    return sorted((set(declared) - catalog.BARE_SECTIONS) | set(USER_SECTIONS))
 
 
 def declared_entries() -> tuple[catalog.Entry, ...]:
@@ -278,7 +287,10 @@ def validate_source(value: str | None) -> str | None:
 SourceOption = typer.Option(
     None,
     '--source',
-    help=f'Narrow to one packages.yml section: {", ".join(sorted(catalog.SECTIONS))}',
+    help=(
+        f'Narrow to one packages.yml section, {", ".join(sorted(catalog.SECTIONS))}, '
+        f'or one system.yml section that needs no sudo, {", ".join(USER_SECTIONS)}'
+    ),
     autocompletion=available_sources,
     callback=validate_source,
 )

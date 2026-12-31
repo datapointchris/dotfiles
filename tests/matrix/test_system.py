@@ -670,6 +670,42 @@ def test_narrowing_the_write_to_the_package_section_leaves_the_configuration_alo
     assert not (sandbox.root / 'etc' / 'autologin.conf').exists()
 
 
+def test_narrowing_to_the_user_timers_leaves_the_root_rows_out(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+    """A scheduled apply runs with nobody there to type a sudo password.
+
+    So it converges the user timers through `--source user_timers`, and the
+    managed file beside them, which writes as root, stays out of the plan.
+    """
+    sandbox.declare(packages=CURL, profile=LINUX)
+    sandbox.shadow('dpkg-query', '#!/bin/sh\nprintf "curl\\n"\n')
+    declare_system(
+        sandbox,
+        {**managed_whole(sandbox), 'user_timers': [{'name': 'probe', 'description': 'Passes', 'argv': ['true'], 'every': '1h'}]},
+    )
+
+    whole = cli('system', 'plan', '--json')
+    narrowed = cli('system', 'plan', '--source', 'user_timers', '--json')
+
+    assert {'file/autologin', 'user-timer/probe'} <= set(named(whole, 'findings'))
+    assert named(narrowed, 'findings') == ['user-timer/probe']
+
+
+def test_a_user_section_this_machine_declares_no_row_for_narrows_to_nothing(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
+    """The scheduled apply names both user sections on every box.
+
+    A box with no user service is converged on that section rather than refused,
+    so the schedule's run does not fail there.
+    """
+    sandbox.declare(packages=CURL, profile=LINUX)
+    sandbox.shadow('dpkg-query', '#!/bin/sh\nprintf "curl\\n"\n')
+    declare_system(sandbox, managed_whole(sandbox))
+
+    ran = cli('system', 'apply', '--source', 'user_services')
+
+    assert ran.exit_code == ExitCode.CONVERGED
+    assert not (sandbox.root / 'etc' / 'autologin.conf').exists()
+
+
 SOURCES: list[tuple[str, str, str]] = [
     ('a-section-of-the-other-resource', 'go_tools', 'go_tools belongs to packages, not system'),
     ('a-section-of-system-yml', 'managed_files', 'unknown source'),
@@ -684,10 +720,10 @@ def test_a_source_this_resource_cannot_serve_is_a_usage_error(
     """A caller has to be able to tell "you typed it wrong" from "it ran and
     failed", and only the first is worth retrying.
 
-    `managed_files` is a real section and still not a `--source`: the option's
-    values are read out of `packages.yml`, and `system.yml`'s sections are not
-    payload anything narrows to. The message says `unknown source` rather than
-    naming the other file, which is the one place this reads worse than it is.
+    `managed_files` is a real section and still not a `--source`. Its rows write
+    as root, and a `system.yml` section is a source only where no row needs sudo.
+    The message says `unknown source` rather than naming the other file, which is
+    the one place this reads worse than it is.
     """
     sandbox.declare(
         packages={**CURL, 'go_tools': [{'name': 'task', 'package': 'github.com/go-task/task/v3/cmd/task'}]},

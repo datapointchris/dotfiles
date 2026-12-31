@@ -1070,6 +1070,13 @@ class SystemConfig(Entry):
 
     declared_in: ClassVar[str] = 'system.yml'
 
+    runs_as_this_account: ClassVar[bool] = False
+    """Whether every row of this section repairs as this account, never through sudo.
+
+    `problems` refuses `needs_root` on such a section, so `system apply --source
+    <section>` converges it on a schedule with nobody there to authorize sudo.
+    """
+
     needs_root: bool = True
     """Whether repairing this row escalates.
 
@@ -1374,6 +1381,7 @@ class UserTimer(SystemConfig):
     """
 
     section: ClassVar[str] = 'user_timers'
+    runs_as_this_account: ClassVar[bool] = True
 
     needs_root: bool = False
     argv: tuple[str, ...]
@@ -1427,6 +1435,7 @@ class UserService(SystemConfig):
     """
 
     section: ClassVar[str] = 'user_services'
+    runs_as_this_account: ClassVar[bool] = True
 
     needs_root: bool = False
     argv: tuple[str, ...]
