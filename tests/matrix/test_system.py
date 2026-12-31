@@ -41,7 +41,9 @@ from typing import Any
 import pytest
 import yaml
 
+from dotfiles.processes import Completed
 from dotfiles.providers import periodic_job
+from dotfiles.providers import systemd
 from dotfiles.vocabulary import ExitCode
 from matrix.harness import ANSWERS
 from matrix.harness import REFUSED
@@ -688,6 +690,37 @@ def test_narrowing_to_the_user_timers_leaves_the_root_rows_out(sandbox: Sandbox,
 
     assert {'file/autologin', 'user-timer/probe'} <= set(named(whole, 'findings'))
     assert named(narrowed, 'findings') == ['user-timer/probe']
+
+
+def test_a_timer_that_supersedes_another_removes_its_units_once_it_installs(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., Invocation]
+) -> None:
+    """The old timer's row is gone from every box's declaration, so only the new row can reach a box no session does."""
+    monkeypatch.setattr(periodic_job, 'is_darwin', lambda: False)
+    sandbox.declare(packages=CURL, profile=LINUX)
+    sandbox.shadow('dpkg-query', '#!/bin/sh\nprintf "curl\\n"\n')
+    sandbox.shadow('systemctl', ANSWERS)
+    disabled: list[str] = []
+
+    def disable(unit: str) -> Completed:
+        disabled.append(unit)
+        return Completed(('systemctl',), 0, '')
+
+    monkeypatch.setattr(systemd, 'disable', disable)
+    row = {'name': 'probe', 'description': 'Passes', 'argv': ['true'], 'every': '1h', 'supersedes': ['old-probe']}
+    declare_system(sandbox, {'user_timers': [row]})
+    units = sandbox.config / 'systemd' / 'user'
+    units.mkdir(parents=True)
+    old = [units / 'dotfiles-timer-old-probe.timer', units / 'dotfiles-timer-old-probe.service']
+    for path in old:
+        path.write_text('[Unit]\n')
+
+    ran = cli('system', 'apply', '--source', 'user_timers')
+
+    assert ran.exit_code == ExitCode.CONVERGED
+    assert (units / 'dotfiles-timer-probe.timer').is_file()
+    assert disabled == ['dotfiles-timer-old-probe.timer']
+    assert not any(path.exists() for path in old)
 
 
 def test_a_user_section_this_machine_declares_no_row_for_narrows_to_nothing(sandbox: Sandbox, cli: Callable[..., Invocation]) -> None:
