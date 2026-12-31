@@ -128,6 +128,7 @@ nav:
       - Work Monitor: apps/work-monitor.md
       - Zsh Startup: apps/zsh-startup.md
       - WSL Tools: apps/wsl-disk-and-speed.md
+      - machine-cleanup: apps/machine-cleanup.md
   - Architecture:
       - architecture/index.md
       - Management Interface: architecture/management-interface.md

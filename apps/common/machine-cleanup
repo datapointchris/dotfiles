@@ -1,0 +1,1583 @@
+#!/usr/bin/env -S uv run --no-cache --script
+# /// script
+# requires-python = ">=3.12"
+# ///
+"""Hold every cache on this machine under one declared policy, and clear past
+the caps while a disk is short of free space.
+
+    machine-cleanup [--dry-run] [--only <cleaner>] [--until-free <size>] [--all] [--host <name>]
+
+The policy is ~/.config/machine-cleanup/policy.toml, then each policy.d/*.toml
+in name order, then the [host.<name>] table named for this machine's bare
+lowercased hostname. A later table's keys replace an earlier one's, key by key,
+so a fragment can add a cleaner, change one key of a base cleaner, or turn one
+off with `enabled = false`.
+
+    [watermarks]
+    start_below_free = "40GiB"   # under this, clear past the caps
+    stop_at_free     = "60GiB"   # until free reaches this
+
+    [cleaner.<name>]
+    kind = "<kind>"
+    cost = 3                     # how dear a rebuild is; the cheapest clears first
+
+A size is a quoted whole number of B, KiB, MiB, GiB or TiB, and an age a quoted
+whole number of m, h, d or w. An unknown table, key, kind or unit fails the run
+with exit 2 rather than falling back to a default.
+
+Each run first holds every cleaner to its own policy: its age pass, then its
+cap. Then, on each filesystem whose free space is under start_below_free, it
+clears past the caps, cheapest cleaner first, until free reaches stop_at_free.
+Each cleaner counts against the filesystem its own path is on. The gap between
+the two marks keeps the run from clearing a little every hour. That is the
+kubelet's image garbage collection, with absolute marks in place of percents.
+
+The kinds, and the keys each reads besides kind, enabled and cost:
+
+    go-build            path, max, unused_for, spare_newer   Go's build cache
+    golangci-lint       path, max, unused_for, spare_newer   golangci-lint's cache, in Go's format
+    go-mod              path, max, private_older, spare_newer   a Go module cache
+    uv                  max                                   uv's cache, through uv's own commands
+    pre-commit          path, max, spare_newer                pre-commit's store
+    docker-containers   unused_for                            stopped containers
+    docker-images       unused_for                            dangling images, then unused ones
+    docker-build-cache  max                                   BuildKit's cache
+    docker-volumes      unused_for, spare_newer               anonymous volumes no container uses
+    docker-networks     unused_for                            networks no container uses
+    paths               path, older, max, spare_newer         each entry a glob matches
+
+Builds run beside it at all hours, so each kind leaves what a running one reads:
+
+- Go refreshes a cache entry's mtime when a build uses it and the mtime is over
+  an hour old, so spare_newer = "2h" keeps every entry in use. A build that
+  finds an entry gone takes it as a miss and builds it again.
+- A module version's age is its download, the mtime of its .mod file, which Go
+  never rewrites. private_older applies only to modules that GOPRIVATE,
+  GONOPROXY or GONOSUMDB names, whose versions pile up one per commit. The cap
+  and the pressure pass take the oldest downloads of any module.
+- uv's commands wait while any uv process holds its cache's lock. This leaves
+  uv alone while the lock is held, and runs under uv's --no-cache so it never
+  holds that lock itself.
+- pre-commit reads a hook repo's path from its database without checking that
+  the path exists. So a repo goes with its row, under pre-commit's own lock.
+- Docker's prunes never take what a container or a running build uses. Named
+  volumes hold databases, so only anonymous volumes go.
+- A directory goes only when nothing under it changed within spare_newer and no
+  process holds a path inside it: a working directory, an executable, an open
+  file or a mapped file. Those come from /proc, or from lsof where there is no
+  /proc. Where neither reads, no directory goes.
+
+--dry-run removes nothing, and prints what each cleaner would remove and the
+size it would end at. That size is exact for the Go caches, pre-commit and
+paths. For uv and Docker it is the size each is asked to reach, because only
+their own commands know what they free. --until-free clears past the caps now, until each
+filesystem has that much free. --all clears everything every cleaner may
+remove. --host reads another machine's table.
+
+Prints one JSON object, which the timer's run report keeps. Every size in it is
+in bytes. Exits 1 when a cleaner failed, and 2 when the policy or an argument
+does not read. A file that another account owns, such as one a container wrote
+as root into a bind mount, stays with a note naming its owner, and fails nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import dataclasses as dc
+import datetime as dt
+import fcntl
+import glob
+import json
+import math
+import os
+import pwd
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import time
+import tomllib
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from typing import ClassVar
+
+UNITS = {'B': 1, 'KiB': 1024, 'MiB': 1024**2, 'GiB': 1024**3, 'TiB': 1024**4}
+AGES = {'m': 60, 'h': 3600, 'd': 86400, 'w': 604800}
+DECIMAL = {'B': 1, 'kB': 1e3, 'KB': 1e3, 'MB': 1e6, 'GB': 1e9, 'TB': 1e12}
+SIZE = re.compile(r'(\d+)(B|KiB|MiB|GiB|TiB)')
+AGE = re.compile(r'(\d+)([mhdw])')
+
+KEY_TYPES: dict[str, str] = {
+    'kind': 'string',
+    'path': 'string',
+    'enabled': 'bool',
+    'cost': 'int',
+    'max': 'size',
+    'unused_for': 'age',
+    'older': 'age',
+    'private_older': 'age',
+    'spare_newer': 'age',
+}
+COMMON_KEYS = frozenset({'kind', 'enabled', 'cost'})
+WATERMARK_KEYS = ('start_below_free', 'stop_at_free')
+DEFAULT_COST = 5
+COMMAND_SECONDS = 600
+LISTED = 100
+"""The most names a cleaner lists for what it removed or kept, so a report stays one readable line."""
+
+
+class PolicyError(Exception):
+    pass
+
+
+def parse_size(text: str, where: str) -> int:
+    found = SIZE.fullmatch(text) if isinstance(text, str) else None
+    if not found:
+        raise PolicyError(f'{where} is {text!r}; a size is a quoted whole number of B, KiB, MiB, GiB or TiB, as "16GiB"')
+    return int(found.group(1)) * UNITS[found.group(2)]
+
+
+def parse_age(text: str, where: str) -> int:
+    found = AGE.fullmatch(text) if isinstance(text, str) else None
+    if not found:
+        raise PolicyError(f'{where} is {text!r}; an age is a quoted whole number of m, h, d or w, as "3d"')
+    return int(found.group(1)) * AGES[found.group(2)]
+
+
+def parse_decimal(text: str) -> int:
+    """A size as Docker prints it, in decimal units, as 10.3GB."""
+    found = re.match(r'\s*([\d.]+)\s*([kKMGT]?B)', text or '')
+    return int(float(found.group(1)) * DECIMAL[found.group(2)]) if found else 0
+
+
+def gib(size: float) -> str:
+    return f'{size / UNITS["GiB"]:.1f}'
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The policy
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@dc.dataclass
+class Policy:
+    start_below_free: int
+    stop_at_free: int
+    cleaners: dict[str, dict[str, Any]]
+    files: list[str]
+    host: str
+    host_table: bool
+
+
+def check_value(key: str, value: Any, where: str) -> None:
+    kind = KEY_TYPES.get(key)
+    if kind is None:
+        raise PolicyError(f'{where} names {key!r}, which no cleaner reads; the keys are {", ".join(KEY_TYPES)}')
+    if kind == 'size':
+        parse_size(value, f'{where} {key}')
+    elif kind == 'age':
+        parse_age(value, f'{where} {key}')
+    elif kind == 'int' and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
+        raise PolicyError(f'{where} {key} is {value!r}; it is a whole number, 0 or more')
+    elif kind == 'bool' and not isinstance(value, bool):
+        raise PolicyError(f'{where} {key} is {value!r}; it is true or false')
+    elif kind == 'string' and not isinstance(value, str):
+        raise PolicyError(f'{where} {key} is {value!r}; it is a quoted string')
+
+
+def check_tables(data: dict[str, Any], where: str, *, under_host: bool = False) -> None:
+    allowed = {'watermarks', 'cleaner'} if under_host else {'watermarks', 'cleaner', 'host'}
+    for key in data:
+        if key not in allowed:
+            raise PolicyError(f'{where} has [{key}], which no part of the policy reads; the tables are {", ".join(sorted(allowed))}')
+    marks = data.get('watermarks', {})
+    if not isinstance(marks, dict):
+        raise PolicyError(f'{where} watermarks is not a table')
+    for key, value in marks.items():
+        if key not in WATERMARK_KEYS:
+            raise PolicyError(f'{where} [watermarks] names {key!r}; the keys are {", ".join(WATERMARK_KEYS)}')
+        parse_size(value, f'{where} [watermarks] {key}')
+    cleaners = data.get('cleaner', {})
+    if not isinstance(cleaners, dict):
+        raise PolicyError(f'{where} cleaner is not a table')
+    for name, table in cleaners.items():
+        if not isinstance(table, dict):
+            raise PolicyError(f'{where} cleaner.{name} is not a table')
+        for key, value in table.items():
+            check_value(key, value, f'{where} [cleaner.{name}]')
+    if not under_host:
+        hosts = data.get('host', {})
+        if not isinstance(hosts, dict):
+            raise PolicyError(f'{where} host is not a table')
+        for name, table in hosts.items():
+            if not isinstance(table, dict):
+                raise PolicyError(f'{where} host.{name} is not a table')
+            check_tables(table, f'{where} [host.{name}]', under_host=True)
+
+
+def merge(into: dict[str, Any], data: dict[str, Any]) -> None:
+    for key, value in data.items():
+        if isinstance(value, dict) and isinstance(into.get(key), dict):
+            merge(into[key], value)
+        else:
+            into[key] = value if not isinstance(value, dict) else json.loads(json.dumps(value))
+
+
+def load_policy(directory: Path, host: str) -> Policy:
+    files = [directory / 'policy.toml', *sorted((directory / 'policy.d').glob('*.toml'))]
+    files = [path for path in files if path.is_file()]
+    if not files:
+        raise PolicyError(f'no policy at {directory / "policy.toml"}, which dotfiles links into each machine')
+    merged: dict[str, Any] = {}
+    for path in files:
+        try:
+            data = tomllib.loads(path.read_text())
+        except (OSError, tomllib.TOMLDecodeError) as failed:
+            raise PolicyError(f'{path}: {failed}') from failed
+        check_tables(data, str(path))
+        merge(merged, data)
+    hosts = merged.pop('host', {})
+    if host in hosts:
+        merge(merged, hosts[host])
+
+    marks = merged.get('watermarks', {})
+    for key in WATERMARK_KEYS:
+        if key not in marks:
+            raise PolicyError(f'[watermarks] declares no {key}, across {", ".join(map(str, files))}')
+    start = parse_size(marks['start_below_free'], '[watermarks] start_below_free')
+    stop = parse_size(marks['stop_at_free'], '[watermarks] stop_at_free')
+    if stop < start:
+        raise PolicyError(f'[watermarks] stop_at_free {marks["stop_at_free"]} is under start_below_free {marks["start_below_free"]}')
+
+    for name, table in merged.get('cleaner', {}).items():
+        kind = table.get('kind')
+        if kind not in KINDS:
+            raise PolicyError(f'[cleaner.{name}] declares kind {kind!r}; the kinds are {", ".join(KINDS)}')
+        cleaner = KINDS[kind]
+        extra = set(table) - cleaner.keys - COMMON_KEYS
+        if extra:
+            raise PolicyError(f'[cleaner.{name}] is a {kind}, which reads no {", ".join(sorted(extra))}')
+        missing = cleaner.required - set(table)
+        if missing:
+            raise PolicyError(f'[cleaner.{name}] is a {kind}, which needs {", ".join(sorted(missing))}')
+    return Policy(start, stop, merged.get('cleaner', {}), [str(path) for path in files], host, host in hosts)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The machine: disks, processes and commands
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def config_dir() -> Path:
+    return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'machine-cleanup'
+
+
+def state_dir() -> Path:
+    return Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local' / 'state') / 'machine-cleanup'
+
+
+def user_cache_dir() -> Path:
+    """Where Go's os.UserCacheDir puts a tool's cache: Library/Caches on macOS, the XDG cache directory elsewhere."""
+    if sys.platform == 'darwin':
+        return Path.home() / 'Library' / 'Caches'
+    return Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
+
+
+def bare_hostname() -> str:
+    return os.uname().nodename.split('.')[0].lower()
+
+
+def free_bytes(path: Path) -> int:
+    found = os.statvfs(path)
+    return found.f_bavail * found.f_frsize
+
+
+def mount_point(path: Path) -> str:
+    path = path.resolve()
+    device = path.stat().st_dev
+    while path != path.parent and path.parent.stat().st_dev == device:
+        path = path.parent
+    return str(path)
+
+
+def usage(path: Path) -> tuple[int, float]:
+    """The bytes on disk under a path, counting each hard-linked file once, and the newest mtime anywhere in it."""
+    try:
+        top = os.lstat(path)
+    except OSError:
+        return 0, 0.0
+    total, newest = top.st_blocks * 512, top.st_mtime
+    if not stat.S_ISDIR(top.st_mode):
+        return total, newest
+    seen: set[tuple[int, int]] = set()
+    stack = [os.fspath(path)]
+    while stack:
+        try:
+            entries = os.scandir(stack.pop())
+        except OSError:
+            continue
+        with entries:
+            for entry in entries:
+                try:
+                    found = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                newest = max(newest, found.st_mtime)
+                if found.st_nlink > 1 and not stat.S_ISDIR(found.st_mode):
+                    if (found.st_dev, found.st_ino) in seen:
+                        continue
+                    seen.add((found.st_dev, found.st_ino))
+                total += found.st_blocks * 512
+                if stat.S_ISDIR(found.st_mode):
+                    stack.append(entry.path)
+    return total, newest
+
+
+def remove_tree(path: Path) -> None:
+    """Remove a file or a tree. Go writes its module trees read-only, so a refused removal gets write permission and goes again."""
+    if path.is_symlink() or not path.is_dir():
+        path.unlink(missing_ok=True)
+        return
+    try:
+        shutil.rmtree(path)
+        return
+    except OSError:
+        pass
+    for root, dirs, _ in os.walk(path):
+        for name in dirs:
+            with contextlib.suppress(OSError):
+                os.chmod(os.path.join(root, name), 0o700)
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o700)
+    shutil.rmtree(path)
+
+
+def foreign_owner(filename: str | None) -> str | None:
+    """The user owning a refused path or its directory, where that is another account, such as root behind a container's bind mount."""
+    if not filename:
+        return None
+    for candidate in (Path(filename), Path(filename).parent):
+        try:
+            uid = candidate.lstat().st_uid
+        except OSError:
+            continue
+        if uid != os.getuid():
+            try:
+                return pwd.getpwuid(uid).pw_name
+            except KeyError:
+                return f'uid {uid}'
+    return None
+
+
+def run_command(argv: list[str], timeout: int = COMMAND_SECONDS) -> subprocess.CompletedProcess[str] | None:
+    """Run a command with stdin closed. None where it is not installed; exit 124 where it ran past its time."""
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, check=False)
+    except FileNotFoundError:
+        return None
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(argv, 124, '', f'stopped after {timeout}s')
+
+
+def last_line(text: str) -> str:
+    lines = [line.strip() for line in (text or '').splitlines() if line.strip()]
+    return lines[-1][:300] if lines else ''
+
+
+class HeldPaths:
+    """Every path a process holds, read once on first use, kept as the set of each path and its parents."""
+
+    def __init__(self) -> None:
+        self.dirs: set[str] | None = None
+        self.readable = False
+
+    def read(self) -> None:
+        held: list[str] = []
+        if os.path.exists('/proc/self/maps'):
+            self.readable = True
+            for pid in os.listdir('/proc'):
+                if not pid.isdigit():
+                    continue
+                base = f'/proc/{pid}'
+                links = [f'{base}/cwd', f'{base}/exe']
+                with contextlib.suppress(OSError):
+                    links += [f'{base}/fd/{fd}' for fd in os.listdir(f'{base}/fd')]
+                for link in links:
+                    with contextlib.suppress(OSError):
+                        held.append(os.readlink(link))
+                with contextlib.suppress(OSError), open(f'{base}/maps') as maps:
+                    for line in maps:
+                        parts = line.rstrip('\n').split(maxsplit=5)
+                        if len(parts) == 6 and parts[5].startswith('/'):
+                            held.append(parts[5])
+        elif shutil.which('lsof'):
+            done = run_command(['lsof', '-w', '-n', '-P', '-F', 'n'])
+            if done is not None:
+                self.readable = True
+                held = [line[1:] for line in done.stdout.splitlines() if line.startswith('n/')]
+        self.dirs = set()
+        for path in held:
+            path = path.removesuffix(' (deleted)')
+            while path not in self.dirs:
+                self.dirs.add(path)
+                parent = os.path.dirname(path)
+                if parent == path:
+                    break
+                path = parent
+
+    def inside(self, path: Path) -> bool:
+        """Whether a process holds the path or anything under it. Where no process reads, every path counts as held."""
+        if self.dirs is None:
+            self.read()
+        return not self.readable or os.fspath(path) in (self.dirs or set())
+
+
+@dc.dataclass
+class Run:
+    dry_run: bool
+    now: float
+    held: HeldPaths
+    docker: Docker
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Cleaners
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class Cleaner:
+    keys: ClassVar[frozenset[str]] = frozenset()
+    required: ClassVar[frozenset[str]] = frozenset()
+
+    def __init__(self, name: str, settings: dict[str, Any], run: Run) -> None:
+        self.name = name
+        self.kind: str = settings['kind']
+        self.settings = settings
+        self.run = run
+        self.cost: int = settings.get('cost', DEFAULT_COST)
+        self.max = parse_size(settings['max'], 'max') if 'max' in settings else None
+        self.spare = parse_age(settings['spare_newer'], 'spare_newer') if 'spare_newer' in settings else None
+        self.path: Path | None = None
+        """What the report names as the cleaner's place."""
+        self.disk: Path | None = None
+        """A local path on the filesystem this cleaner frees, or None where none is local."""
+        self.skipped = ''
+        self.before: int | None = None
+        self.after: int | None = None
+        self.after_at_most = False
+        self.removed: list[str] = []
+        self.removed_count = 0
+        self.removed_bytes = 0
+        self.past_caps_bytes = 0
+        self.freed_elsewhere = 0
+        self.kept_in_use: list[str] = []
+        self.kept_recent: set[str] = set()
+        self.ran: list[str] = []
+        self.notes: list[str] = []
+        self.failed = False
+        self.seconds = 0.0
+
+    def age(self, key: str) -> int | None:
+        return parse_age(self.settings[key], key) if key in self.settings else None
+
+    def note(self, text: str, *, failed: bool = False) -> None:
+        self.notes.append(text)
+        self.failed = self.failed or failed
+
+    def locate(self) -> None:
+        raise NotImplementedError
+
+    def measure(self) -> None:
+        raise NotImplementedError
+
+    def trim(self) -> None:
+        raise NotImplementedError
+
+    def reclaim(self, need: float) -> int:
+        """Free up to `need` bytes past the cap. Returns what it freed, or would free in a dry run."""
+        return 0
+
+    def record(self) -> dict[str, Any]:
+        if self.skipped:
+            return {'name': self.name, 'kind': self.kind, 'skipped': self.skipped}
+        out: dict[str, Any] = {
+            'name': self.name,
+            'kind': self.kind,
+            'cost': self.cost,
+            'path': os.fspath(self.path) if self.path else None,
+            'filesystem': mount_point(self.disk) if self.disk else None,
+            'before_bytes': self.before,
+            'after_bytes': self.after,
+            'after_at_most': self.after_at_most,
+            'removed_count': self.removed_count,
+            'removed_bytes': self.removed_bytes,
+            'removed_past_caps_bytes': self.past_caps_bytes,
+        }
+        if self.max is not None:
+            out['max_bytes'] = self.max
+        if self.removed:
+            out['removed'] = self.removed[:LISTED]
+        if self.freed_elsewhere:
+            out['freed_elsewhere_bytes'] = self.freed_elsewhere
+        if self.kept_in_use:
+            out['kept_in_use'] = self.kept_in_use[:LISTED]
+        if self.kept_recent:
+            out['kept_recent'] = len(self.kept_recent)
+        if self.ran:
+            out['ran'] = self.ran
+        if self.notes:
+            out['notes'] = self.notes
+        out['seconds'] = round(self.seconds, 1)
+        out['failed'] = self.failed
+        return out
+
+    def summary(self) -> str:
+        if self.before is None or self.after is None:
+            text = self.name
+        else:
+            text = f'{self.name} {gib(self.before)}→{gib(self.after)} GiB'
+        if self.removed_count and (self.before is None or self.before == self.after):
+            text += f' ({self.removed_count} removed)'
+        if self.failed:
+            text += ' (failed)'
+        return text
+
+
+@dc.dataclass
+class Entry:
+    label: str
+    paths: tuple[Path, ...]
+    mtime: float
+    """What orders the entries: the oldest goes first."""
+    held_path: Path | None = None
+    private: bool = False
+    size: int | None = None
+    newest: float | None = None
+    removed: bool = False
+
+
+class EntryCleaner(Cleaner):
+    """A cache made of entries it removes one at a time, oldest first, accounting each one's bytes."""
+
+    checks_held: ClassVar[bool] = True
+    lists_removed: ClassVar[bool] = True
+
+    def __init__(self, name: str, settings: dict[str, Any], run: Run) -> None:
+        super().__init__(name, settings, run)
+        self.inventory: list[Entry] | None = None
+
+    def entries(self) -> list[Entry]:
+        raise NotImplementedError
+
+    def expired(self, entry: Entry) -> bool:
+        return False
+
+    def delete(self, entry: Entry) -> None:
+        for path in entry.paths:
+            remove_tree(path)
+
+    def sized(self, entry: Entry) -> Entry:
+        if entry.size is None:
+            entry.size, newest = 0, 0.0
+            for path in entry.paths:
+                size, changed = usage(path)
+                entry.size += size
+                newest = max(newest, changed)
+            entry.newest = entry.newest if entry.newest is not None else newest
+        return entry
+
+    def measure(self) -> None:
+        assert self.path is not None
+        self.before = self.after = usage(self.path)[0]
+
+    def all_entries(self) -> list[Entry]:
+        if self.inventory is None:
+            self.inventory = sorted(self.entries(), key=lambda entry: entry.mtime)
+        return self.inventory
+
+    def kept(self, entry: Entry) -> bool:
+        if self.spare is not None and self.run.now - (self.sized(entry).newest or 0) < self.spare:
+            self.kept_recent.add(entry.label)
+            return True
+        if self.checks_held and entry.held_path is not None and self.run.held.inside(entry.held_path.resolve()):
+            if entry.label not in self.kept_in_use:
+                self.kept_in_use.append(entry.label)
+            return True
+        return False
+
+    def take(self, entry: Entry, *, past_caps: bool) -> int:
+        size = self.sized(entry).size or 0
+        if not self.run.dry_run:
+            try:
+                self.delete(entry)
+            except OSError as failed:
+                owner = foreign_owner(failed.filename)
+                if owner is None:
+                    self.note(f'could not remove {entry.label}: {failed}', failed=True)
+                else:
+                    self.note(f'kept {entry.label}: {owner} owns {failed.filename}, which this account cannot remove')
+                return 0
+        entry.removed = True
+        self.removed_count += 1
+        if self.lists_removed:
+            self.removed.append(entry.label)
+        self.removed_bytes += size
+        if past_caps:
+            self.past_caps_bytes += size
+        if self.after is not None:
+            self.after -= size
+        return size
+
+    def evict(self, excess: float, *, past_caps: bool) -> int:
+        freed = 0
+        for entry in self.all_entries():
+            if freed >= excess:
+                break
+            if entry.removed or self.kept(entry):
+                continue
+            freed += self.take(entry, past_caps=past_caps)
+        return freed
+
+    def trim(self) -> None:
+        for entry in self.all_entries():
+            if not entry.removed and self.expired(entry) and not self.kept(entry):
+                self.take(entry, past_caps=False)
+        if self.max is not None and self.after is not None and self.after > self.max:
+            self.evict(self.after - self.max, past_caps=False)
+
+    def reclaim(self, need: float) -> int:
+        return self.evict(need, past_caps=True)
+
+
+class GoFormatCache(Cleaner):
+    """A cache in Go's build cache format: entry files <hash>-a and <hash>-d in two-hex-digit directories.
+
+    Such a cache holds a million files or more, so it keeps no object per file.
+    One pass removes what aged out and counts the rest into hourly bins by mtime.
+    A cap or a shortfall then picks the hour whose bins cover the bytes, and a
+    second pass removes every older entry and enough of that hour's. Go refreshes
+    an entry's mtime at most hourly, so the order was never finer than the hour.
+    """
+
+    keys = frozenset({'path', 'max', 'unused_for', 'spare_newer'})
+
+    def __init__(self, name: str, settings: dict[str, Any], run: Run) -> None:
+        super().__init__(name, settings, run)
+        self.hours: dict[int, list[int]] = {}
+        """Each hour's [bytes, entries] among the entries older than spare_newer that are left."""
+
+    def default_path(self) -> Path | None:
+        raise NotImplementedError
+
+    def measure(self) -> None:
+        assert self.path is not None
+        self.before = self.after = usage(self.path)[0]
+
+    def files(self) -> Iterator[tuple[str, float, int]]:
+        assert self.path is not None
+        with os.scandir(self.path) as buckets:
+            for bucket in buckets:
+                if len(bucket.name) != 2 or not bucket.is_dir(follow_symlinks=False):
+                    continue
+                with os.scandir(bucket.path) as entries:
+                    for entry in entries:
+                        if not entry.name.endswith(('-a', '-d')):
+                            continue
+                        with contextlib.suppress(OSError):
+                            found = entry.stat(follow_symlinks=False)
+                            if stat.S_ISREG(found.st_mode):
+                                yield entry.path, found.st_mtime, found.st_blocks * 512
+
+    def drop(self, path: str, size: int, *, past_caps: bool) -> None:
+        if not self.run.dry_run:
+            # A build or Go's own trim can remove an entry between the listing and here.
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
+        self.removed_count += 1
+        self.removed_bytes += size
+        if past_caps:
+            self.past_caps_bytes += size
+        if self.after is not None:
+            self.after -= size
+
+    def trim(self) -> None:
+        unused_for = self.age('unused_for')
+        spare = self.spare or 0
+        for path, mtime, size in self.files():
+            age = self.run.now - mtime
+            if unused_for is not None and age > unused_for and age >= spare:
+                self.drop(path, size, past_caps=False)
+            elif age >= spare:
+                slot = self.hours.setdefault(int(mtime // 3600), [0, 0])
+                slot[0] += size
+                slot[1] += 1
+        if self.max is not None and self.after is not None and self.after > self.max:
+            self.evict(self.after - self.max, past_caps=False)
+
+    def evict(self, excess: float, *, past_caps: bool) -> int:
+        """Remove the oldest entries, to the hour, until they come to `excess` bytes."""
+        covered, cutoff = 0, None
+        for hour in sorted(self.hours):
+            if covered >= excess:
+                break
+            covered, cutoff = covered + self.hours[hour][0], hour
+        if cutoff is None:
+            return 0
+        freed = 0
+        if self.run.dry_run:
+            for hour in [hour for hour in sorted(self.hours) if hour <= cutoff]:
+                size, count = self.hours[hour]
+                take = size if hour < cutoff else min(size, int(excess - freed))
+                taken = count if take == size else max(1, count * take // max(size, 1))
+                self.removed_count += taken
+                self.removed_bytes += take
+                self.past_caps_bytes += take if past_caps else 0
+                self.after = (self.after or 0) - take
+                freed += take
+                self.hours[hour] = [size - take, count - taken]
+                if not self.hours[hour][1]:
+                    del self.hours[hour]
+            return freed
+        spare = self.spare or 0
+        for path, mtime, size in self.files():
+            hour = int(mtime // 3600)
+            if self.run.now - mtime < spare or hour > cutoff or (hour == cutoff and freed >= excess):
+                continue
+            self.drop(path, size, past_caps=past_caps)
+            freed += size
+            slot = self.hours.get(hour)
+            if slot:
+                slot[0] -= size
+                slot[1] -= 1
+                if slot[1] <= 0:
+                    del self.hours[hour]
+        return freed
+
+    def reclaim(self, need: float) -> int:
+        return self.evict(need, past_caps=True)
+
+    def locate(self) -> None:
+        path = Path(os.path.expanduser(self.settings['path'])) if 'path' in self.settings else self.default_path()
+        if path is None:
+            return
+        # Go writes README into every cache it opens, so a directory without one is not a Go cache.
+        if not (path / 'README').is_file():
+            self.skipped = f'no Go-format cache at {path}'
+            return
+        self.path = self.disk = path
+
+
+class GoBuild(GoFormatCache):
+    def default_path(self) -> Path | None:
+        done = run_command(['go', 'env', 'GOCACHE'])
+        if done is None:
+            self.skipped = 'go is not installed'
+            return None
+        cache = done.stdout.strip()
+        if done.returncode or not cache or cache == 'off':
+            self.skipped = f'go env names no build cache: {cache or last_line(done.stderr)}'
+            return None
+        return Path(cache)
+
+
+class GolangciLint(GoFormatCache):
+    def default_path(self) -> Path | None:
+        return Path(os.environ.get('GOLANGCI_LINT_CACHE') or user_cache_dir() / 'golangci-lint')
+
+
+def go_path_regex(glob_text: str) -> re.Pattern[str]:
+    """A GOPRIVATE glob as a regex over the cache's spelling of a module path, where each capital is ! and its lowercase."""
+    spelled = re.sub(r'[A-Z]', lambda m: '!' + m.group(0).lower(), glob_text)
+    body = ''.join('[^/]*' if c == '*' else '[^/]' if c == '?' else re.escape(c) for c in spelled)
+    return re.compile(body)
+
+
+class GoModules(EntryCleaner):
+    keys = frozenset({'path', 'max', 'private_older', 'spare_newer'})
+
+    def locate(self) -> None:
+        if 'path' in self.settings:
+            path = Path(os.path.expanduser(self.settings['path']))
+        else:
+            done = run_command(['go', 'env', 'GOMODCACHE'])
+            if done is None:
+                self.skipped = 'go is not installed'
+                return
+            path = Path(done.stdout.strip())
+        if not (path / 'cache' / 'download').is_dir():
+            self.skipped = f'no Go module cache at {path}'
+            return
+        self.path = self.disk = path
+        self.private = self.private_patterns() if 'private_older' in self.settings else []
+
+    def private_patterns(self) -> list[tuple[re.Pattern[str], int]]:
+        done = run_command(['go', 'env', 'GOPRIVATE', 'GONOPROXY', 'GONOSUMDB'])
+        if done is None or done.returncode:
+            self.note('go env could not read GOPRIVATE, so no private module aged out')
+            return []
+        globs = {part for line in done.stdout.splitlines() for part in line.split(',') if part}
+        return [(go_path_regex(text), text.count('/') + 1) for text in sorted(globs)]
+
+    def is_private(self, module: str) -> bool:
+        parts = module.split('/')
+        return any(regex.fullmatch('/'.join(parts[:count])) for regex, count in self.private)
+
+    def entries(self) -> list[Entry]:
+        assert self.path is not None
+        download = self.path / 'cache' / 'download'
+        found = []
+        for root, dirs, files in os.walk(download):
+            if os.path.basename(root) != '@v':
+                continue
+            dirs.clear()
+            module = os.path.relpath(os.path.dirname(root), download)
+            for name in files:
+                if not name.endswith('.mod'):
+                    continue
+                version = name.removesuffix('.mod')
+                with contextlib.suppress(OSError):
+                    downloaded = os.stat(os.path.join(root, name)).st_mtime
+                    tree = self.path / f'{module}@{version}'
+                    sidecars = [Path(root) / f'{version}{suffix}' for suffix in ('.info', '.mod', '.zip', '.ziphash', '.lock', '.partial')]
+                    found.append(
+                        Entry(
+                            f'{module}@{version}',
+                            (tree, *[path for path in sidecars if path.exists()]),
+                            downloaded,
+                            held_path=tree,
+                            private=self.is_private(module),
+                            newest=downloaded,
+                        )
+                    )
+        return found
+
+    def expired(self, entry: Entry) -> bool:
+        older = self.age('private_older')
+        return older is not None and entry.private and self.run.now - entry.mtime > older
+
+    def trim(self) -> None:
+        super().trim()
+        if 'path' not in self.settings:
+            self.sweep_import_indexes()
+
+    def sweep_import_indexes(self) -> None:
+        """Remove the goimports index files that no pointer names, once a day old.
+
+        gopls and goimports write a new index-<v>-<n> on each update and point
+        index-name-<v>-<hash> at it, and nothing removes the one it replaced. The
+        day spares an index written just before its pointer moves.
+        """
+        directory = user_cache_dir() / 'goimports'
+        if not directory.is_dir():
+            return
+        named = set()
+        for pointer in directory.glob('index-name-*'):
+            with contextlib.suppress(OSError):
+                named.add(pointer.read_text().strip())
+        removed = 0
+        for index in directory.glob('index-[0-9]*'):
+            with contextlib.suppress(OSError):
+                st = index.stat()
+                if index.name in named or self.run.now - st.st_mtime < AGES['d']:
+                    continue
+                if not self.run.dry_run:
+                    index.unlink()
+                removed += 1
+                self.freed_elsewhere += st.st_blocks * 512
+        if removed:
+            self.ran.append(f'removed {removed} goimports index files no pointer names')
+
+
+class Uv(Cleaner):
+    keys = frozenset({'max'})
+
+    def locate(self) -> None:
+        done = run_command(['uv', 'cache', 'dir'])
+        if done is None:
+            self.skipped = 'uv is not installed'
+            return
+        path = Path(done.stdout.strip())
+        if done.returncode or not path.is_dir():
+            self.skipped = f'no uv cache at {path}'
+            return
+        self.path = self.disk = path
+
+    def measure(self) -> None:
+        self.before = self.after = self.size()
+
+    def size(self) -> int:
+        """uv's own count of the cache, which walks it in parallel, and the engine's walk where this uv prints none."""
+        assert self.path is not None
+        argv = ['uv', 'cache', 'size', '--output-format', 'machine', '--preview-features', 'cache-size']
+        done = run_command([*argv, '--cache-dir', os.fspath(self.path)])
+        if done is not None and done.returncode == 0 and done.stdout.strip().isdigit():
+            return int(done.stdout.strip())
+        return usage(self.path)[0]
+
+    def lock_free(self) -> bool:
+        """Whether no uv process holds the cache's lock now. uv holds it shared while it reads, and prune and clean wait for it."""
+        assert self.path is not None
+        try:
+            descriptor = os.open(self.path / '.lock', os.O_RDONLY)
+        except FileNotFoundError:
+            return True
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            return True
+        except BlockingIOError:
+            return False
+        finally:
+            os.close(descriptor)
+
+    def note_lock_held(self) -> None:
+        self.note("a uv process holds the cache's lock, so neither uv cache prune nor clean ran")
+
+    def uv(self, *argv: str) -> bool:
+        self.ran.append(f'uv cache {" ".join(argv)}')
+        done = run_command(['uv', 'cache', *argv, '--quiet'])
+        if done is None or done.returncode:
+            reason = 'uv is not installed' if done is None else last_line(done.stderr) or f'exit {done.returncode}'
+            self.note(f'uv cache {argv[0]} failed: {reason}', failed=True)
+            return False
+        return True
+
+    def trim(self) -> None:
+        assert self.after is not None
+        if self.max is None or self.after <= self.max:
+            return
+        if self.run.dry_run:
+            self.ran += ['uv cache prune', 'uv cache clean, where prune leaves it over its cap']
+            self.after, self.after_at_most = self.max, True
+            self.removed_bytes = max(0, (self.before or 0) - self.after)
+            return
+        if not self.lock_free():
+            self.note_lock_held()
+            return
+        self.uv('prune')
+        self.measure_after()
+        if self.after > self.max and self.lock_free():
+            self.uv('clean')
+            self.measure_after()
+
+    def measure_after(self) -> None:
+        assert self.path is not None and self.before is not None
+        self.after = self.size() if self.path.exists() else 0
+        self.removed_bytes = max(0, self.before - self.after)
+
+    def reclaim(self, need: float) -> int:
+        assert self.after is not None
+        if self.after == 0:
+            return 0
+        start = self.after
+        if self.run.dry_run:
+            self.ran.append('uv cache clean')
+            self.after, self.after_at_most = 0, True
+            self.removed_bytes = self.before or 0
+        elif self.lock_free():
+            self.uv('clean')
+            self.measure_after()
+        else:
+            self.note_lock_held()
+            return 0
+        freed = max(0, start - self.after)
+        self.past_caps_bytes += freed
+        return freed
+
+
+class PreCommit(EntryCleaner):
+    keys = frozenset({'path', 'max', 'spare_newer'})
+
+    def __init__(self, name: str, settings: dict[str, Any], run: Run) -> None:
+        super().__init__(name, settings, run)
+        self.db: sqlite3.Connection | None = None
+
+    def locate(self) -> None:
+        if 'path' in self.settings:
+            path = Path(os.path.expanduser(self.settings['path']))
+        else:
+            path = Path(
+                os.environ.get('PRE_COMMIT_HOME') or Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'pre-commit'
+            )
+        if not (path / 'db.db').is_file():
+            self.skipped = f'no pre-commit store at {path}'
+            return
+        self.path = self.disk = path
+
+    def entries(self) -> list[Entry]:
+        assert self.path is not None
+        with contextlib.closing(sqlite3.connect(f'file:{self.path / "db.db"}?mode=ro', uri=True)) as db:
+            rows = db.execute('SELECT repo, ref, path FROM repos').fetchall()
+        found = []
+        for repo, ref, path in rows:
+            with contextlib.suppress(OSError):
+                tree = Path(path)
+                found.append(Entry(f'{repo}@{ref}', (tree,), tree.stat().st_mtime, held_path=tree))
+        return found
+
+    def trim(self) -> None:
+        if shutil.which('pre-commit'):
+            if self.run.dry_run:
+                self.ran.append('pre-commit gc, whose removals the planned size leaves out')
+            else:
+                assert self.path is not None and self.after is not None
+                self.ran.append('pre-commit gc')
+                done = run_command(['pre-commit', 'gc'])
+                if done is None or done.returncode:
+                    self.note(f'pre-commit gc failed: {last_line(done.stderr if done else "") or "not installed"}', failed=True)
+                before_gc, self.after = self.after, usage(self.path)[0]
+                self.removed_bytes += max(0, before_gc - self.after)
+                self.inventory = None
+        super().trim()
+
+    def evict(self, excess: float, *, past_caps: bool) -> int:
+        if self.run.dry_run:
+            return super().evict(excess, past_caps=past_caps)
+        assert self.path is not None
+        with open(self.path / '.lock', 'a') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                self.note("pre-commit holds its store's lock while it installs, so no hook repo was removed")
+                return 0
+            with contextlib.closing(sqlite3.connect(self.path / 'db.db')) as self.db:
+                return super().evict(excess, past_caps=past_caps)
+
+    def delete(self, entry: Entry) -> None:
+        assert self.db is not None
+        # The row goes first, so pre-commit never reads a path that is gone.
+        self.db.execute('DELETE FROM repos WHERE path = ?', (os.fspath(entry.paths[0]),))
+        self.db.commit()
+        remove_tree(entry.paths[0])
+
+
+class Paths(EntryCleaner):
+    keys = frozenset({'path', 'older', 'max', 'spare_newer'})
+    required = frozenset({'path'})
+
+    def locate(self) -> None:
+        self.pattern = os.path.expanduser(self.settings['path'])
+        fixed = []
+        for part in Path(self.pattern).parts:
+            if glob.has_magic(part):
+                break
+            fixed.append(part)
+        root = Path(*fixed)
+        if not root.is_dir():
+            self.skipped = f'nothing at {root}'
+            return
+        self.root = root.resolve()
+        self.path = Path(self.pattern)
+        self.disk = self.root
+
+    def entries(self) -> list[Entry]:
+        found = []
+        for match in glob.glob(self.pattern):
+            path = Path(match)
+            if path.is_symlink():
+                continue
+            entry = self.sized(Entry('', (path,), 0.0, held_path=path.resolve()))
+            entry.mtime = entry.newest or 0.0
+            with contextlib.suppress(ValueError):
+                entry.label = os.fspath(path.resolve().relative_to(self.root))
+            entry.label = entry.label or match
+            found.append(entry)
+        return found
+
+    def measure(self) -> None:
+        self.before = self.after = sum(entry.size or 0 for entry in self.all_entries())
+
+    def expired(self, entry: Entry) -> bool:
+        older = self.age('older')
+        return older is not None and self.run.now - (entry.newest or 0) > older
+
+    def delete(self, entry: Entry) -> None:
+        remove_tree(entry.paths[0])
+        parent = entry.paths[0].resolve().parent
+        while parent != self.root and self.root in parent.parents:
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+            parent = parent.parent
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Docker
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class Docker:
+    """The Docker daemon as every Docker cleaner reads it, asked once and read again after a change."""
+
+    def __init__(self) -> None:
+        self.asked = False
+        self.root: str | None = None
+        self.why = ''
+        self.sizes: dict[str, tuple[int, int]] | None = None
+
+    def daemon_root(self) -> str | None:
+        if not self.asked:
+            self.asked = True
+            done = run_command(['docker', 'info', '--format', '{{.DockerRootDir}}'])
+            if done is None:
+                self.why = 'docker is not installed'
+            elif done.returncode:
+                self.why = f"docker's daemon does not answer: {last_line(done.stderr)}"
+            else:
+                self.root = done.stdout.strip()
+        return self.root
+
+    def size(self, kind: str) -> tuple[int, int]:
+        """The size of one `docker system df` row and what it can reclaim, in bytes."""
+        if self.sizes is None:
+            self.sizes = {}
+            done = run_command(['docker', 'system', 'df', '--format', '{{json .}}'])
+            for line in (done.stdout if done and not done.returncode else '').splitlines():
+                with contextlib.suppress(ValueError, KeyError):
+                    row = json.loads(line)
+                    self.sizes[row['Type']] = (parse_decimal(row['Size']), parse_decimal(row['Reclaimable']))
+        return self.sizes.get(kind, (0, 0))
+
+    def changed(self) -> None:
+        self.sizes = None
+
+
+def docker_time(text: str) -> float | None:
+    """A time as `docker ls` prints it, as 2026-12-30 10:00:00 -0500 EST, or as inspect does, in RFC 3339."""
+    with contextlib.suppress(ValueError):
+        return dt.datetime.strptime(text[:25], '%Y-%m-%d %H:%M:%S %z').timestamp()
+    with contextlib.suppress(ValueError):
+        return dt.datetime.fromisoformat(re.sub(r'\.\d+', '', text).replace('Z', '+00:00')).timestamp()
+    return None
+
+
+def json_lines(argv: list[str]) -> list[dict[str, Any]]:
+    done = run_command(argv)
+    rows = []
+    for line in (done.stdout if done and not done.returncode else '').splitlines():
+        with contextlib.suppress(ValueError):
+            rows.append(json.loads(line))
+    return rows
+
+
+class DockerCleaner(Cleaner):
+    table: ClassVar[str] = ''
+    """The `docker system df` row this cleaner shrinks, or empty where it frees no space."""
+
+    def locate(self) -> None:
+        root = self.run.docker.daemon_root()
+        if root is None:
+            self.skipped = self.run.docker.why
+            return
+        self.path = Path(root)
+        # Docker Desktop and OrbStack keep the root inside their VM, where no local filesystem holds it.
+        self.disk = self.path if os.path.exists(root) else None
+
+    def measure(self) -> None:
+        self.before = self.after = self.run.docker.size(self.table)[0] if self.table else None
+
+    def prune(self, argv: list[str]) -> int:
+        """Run one of Docker's prunes, and return what it says it reclaimed."""
+        self.ran.append(' '.join(argv))
+        done = run_command(argv)
+        if done is None or done.returncode:
+            self.note(f'{" ".join(argv[:3])} failed: {last_line(done.stderr) if done else "docker is not installed"}', failed=True)
+            return 0
+        self.run.docker.changed()
+        listing = False
+        for line in done.stdout.splitlines():
+            if line.startswith('Deleted '):
+                listing = True
+            elif not line.strip():
+                listing = False
+            elif listing and not line.startswith('untagged:'):
+                self.removed_count += 1
+                self.removed.append(line.removeprefix('deleted: ').strip())
+        found = re.search(r'Total(?: reclaimed space)?:\s*(\S+)', done.stdout)
+        reclaimed = parse_decimal(found.group(1)) if found else 0
+        self.removed_bytes += reclaimed
+        return reclaimed
+
+    def measure_after(self) -> None:
+        if self.table:
+            self.after = self.run.docker.size(self.table)[0]
+
+    def hours(self, key: str) -> int:
+        return math.ceil((self.age(key) or 0) / 3600)
+
+
+class DockerContainers(DockerCleaner):
+    keys = frozenset({'unused_for'})
+    table = 'Containers'
+
+    def trim(self) -> None:
+        hours = self.hours('unused_for')
+        if self.run.dry_run:
+            cutoff = self.run.now - hours * 3600
+            rows = json_lines(
+                [
+                    'docker',
+                    'container',
+                    'ls',
+                    '--all',
+                    '--filter',
+                    'status=exited',
+                    '--filter',
+                    'status=created',
+                    '--filter',
+                    'status=dead',
+                    '--format',
+                    '{{json .}}',
+                ]
+            )
+            for row in rows:
+                created = docker_time(row.get('CreatedAt', ''))
+                if created is not None and created < cutoff:
+                    self.removed_count += 1
+                    self.removed.append(row.get('Names', row.get('ID', '')))
+            self.after_at_most = bool(self.removed_count)
+            return
+        self.prune(['docker', 'container', 'prune', '--force', '--filter', f'until={hours}h'])
+        self.measure_after()
+
+
+class DockerNetworks(DockerCleaner):
+    keys = frozenset({'unused_for'})
+
+    def trim(self) -> None:
+        hours = self.hours('unused_for')
+        if self.run.dry_run:
+            cutoff = self.run.now - hours * 3600
+            for row in json_lines(['docker', 'network', 'ls', '--filter', 'dangling=true', '--format', '{{json .}}']):
+                created = docker_time(row.get('CreatedAt', ''))
+                if row.get('Name') not in {'bridge', 'host', 'none'} and created is not None and created < cutoff:
+                    self.removed_count += 1
+                    self.removed.append(row.get('Name', ''))
+            return
+        self.prune(['docker', 'network', 'prune', '--force', '--filter', f'until={hours}h'])
+
+
+class DockerImages(DockerCleaner):
+    keys = frozenset({'unused_for'})
+    table = 'Images'
+
+    def candidates(self, older: float | None) -> list[tuple[str, int]]:
+        """Each image no container uses that is dangling, or created over `older` seconds ago, with its size."""
+        containers = run_command(['docker', 'container', 'ls', '--all', '--quiet', '--no-trunc'])
+        ids = containers.stdout.split() if containers and not containers.returncode else []
+        used = set()
+        if ids:
+            inspected = run_command(['docker', 'container', 'inspect', '--format', '{{.Image}}', *ids])
+            used = set(inspected.stdout.split()) if inspected and not inspected.returncode else set()
+        found = []
+        for row in json_lines(['docker', 'image', 'ls', '--no-trunc', '--format', '{{json .}}']):
+            if row.get('ID') in used:
+                continue
+            dangling = row.get('Repository') == '<none>' and row.get('Tag') == '<none>'
+            created = docker_time(row.get('CreatedAt', ''))
+            if dangling or older is None or (created is not None and self.run.now - created > older):
+                name = row.get('ID', '')[:19] if dangling else f'{row.get("Repository")}:{row.get("Tag")}'
+                found.append((name, parse_decimal(row.get('Size', ''))))
+        return found
+
+    def plan(self, older: float | None, *, past_caps: bool) -> int:
+        assert self.before is not None and self.after is not None
+        found = [(name, size) for name, size in self.candidates(older) if name not in self.removed]
+        reclaimable = self.run.docker.size(self.table)[1]
+        freed = min(sum(size for _, size in found), max(0, reclaimable - (self.before - self.after)))
+        self.removed += [name for name, _ in found]
+        self.removed_count += len(found)
+        self.removed_bytes += freed
+        if past_caps:
+            self.past_caps_bytes += freed
+        self.after -= freed
+        self.after_at_most = True
+        return freed
+
+    def trim(self) -> None:
+        unused_for = self.age('unused_for') or 0
+        if self.run.dry_run:
+            self.plan(unused_for, past_caps=False)
+            return
+        self.prune(['docker', 'image', 'prune', '--force'])
+        self.prune(['docker', 'image', 'prune', '--all', '--force', '--filter', f'until={self.hours("unused_for")}h'])
+        self.measure_after()
+
+    def reclaim(self, need: float) -> int:
+        if self.run.dry_run:
+            return self.plan(None, past_caps=True)
+        freed = self.prune(['docker', 'image', 'prune', '--all', '--force'])
+        self.past_caps_bytes += freed
+        self.measure_after()
+        return freed
+
+
+class DockerBuildCache(DockerCleaner):
+    keys = frozenset({'max'})
+    table = 'Build Cache'
+
+    def prune_to(self, target: int, *, past_caps: bool) -> int:
+        assert self.after is not None
+        start = self.after
+        if self.run.dry_run:
+            self.ran.append(f'docker builder prune to {gib(target)} GiB')
+            self.after, self.after_at_most = target, True
+            freed = start - target
+            self.removed_bytes += freed
+        else:
+            # Docker 28's buildx prune takes --max-used-space, and an older one --keep-storage. Without --all, either considers only dangling records.
+            usage_help = run_command(['docker', 'builder', 'prune', '--help'])
+            if usage_help and '--max-used-space' in usage_help.stdout + usage_help.stderr:
+                flags = ['--max-used-space', str(target)]
+            else:
+                flags = ['--keep-storage', str(target)]
+            self.prune(['docker', 'builder', 'prune', '--force', '--all', *flags])
+            self.measure_after()
+            freed = max(0, start - self.after)
+        if past_caps:
+            self.past_caps_bytes += freed
+        return freed
+
+    def trim(self) -> None:
+        if self.max is not None and self.after is not None and self.after > self.max:
+            self.prune_to(self.max, past_caps=False)
+
+    def reclaim(self, need: float) -> int:
+        assert self.after is not None
+        if self.after == 0:
+            return 0
+        return self.prune_to(int(max(0, self.after - need)), past_caps=True)
+
+
+class DockerVolumes(DockerCleaner):
+    keys = frozenset({'unused_for', 'spare_newer'})
+    table = 'Local Volumes'
+
+    def candidates(self, older: float) -> list[str]:
+        """Each anonymous volume no container uses, created over `older` seconds ago."""
+        listed = run_command(['docker', 'volume', 'ls', '--quiet', '--filter', 'dangling=true'])
+        names = listed.stdout.split() if listed and not listed.returncode else []
+        found = []
+        for start in range(0, len(names), 100):
+            inspected = run_command(['docker', 'volume', 'inspect', *names[start : start + 100]])
+            with contextlib.suppress(ValueError):
+                for volume in json.loads(inspected.stdout if inspected else '[]'):
+                    labels = volume.get('Labels') or {}
+                    anonymous = 'com.docker.volume.anonymous' in labels or re.fullmatch(r'[0-9a-f]{64}', volume.get('Name', ''))
+                    created = docker_time(volume.get('CreatedAt', ''))
+                    if anonymous and created is not None and self.run.now - created > older and volume['Name'] not in self.removed:
+                        found.append(volume['Name'])
+        return found
+
+    def remove(self, older: float, *, past_caps: bool) -> int:
+        names = self.candidates(older)
+        if not names:
+            return 0
+        start = self.after or 0
+        self.removed += names
+        self.removed_count += len(names)
+        if self.run.dry_run:
+            self.after_at_most = True
+            return 0
+        self.ran.append(f'docker volume rm, {len(names)} anonymous volumes')
+        for begin in range(0, len(names), 100):
+            done = run_command(['docker', 'volume', 'rm', *names[begin : begin + 100]])
+            if done is not None and done.returncode:
+                # A volume a container took up after the listing stays, and says so.
+                self.note(f'docker volume rm left some: {last_line(done.stderr)}')
+        self.run.docker.changed()
+        self.measure_after()
+        freed = max(0, start - (self.after or 0))
+        self.removed_bytes += freed
+        if past_caps:
+            self.past_caps_bytes += freed
+        return freed
+
+    def trim(self) -> None:
+        self.remove(self.age('unused_for') or 0, past_caps=False)
+
+    def reclaim(self, need: float) -> int:
+        return self.remove(self.spare or 0, past_caps=True)
+
+
+KINDS: dict[str, type[Cleaner]] = {
+    'go-build': GoBuild,
+    'golangci-lint': GolangciLint,
+    'go-mod': GoModules,
+    'uv': Uv,
+    'pre-commit': PreCommit,
+    'docker-containers': DockerContainers,
+    'docker-images': DockerImages,
+    'docker-build-cache': DockerBuildCache,
+    'docker-volumes': DockerVolumes,
+    'docker-networks': DockerNetworks,
+    'paths': Paths,
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# A run
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def guarded(cleaner: Cleaner, step: str, *args: Any) -> Any:
+    """One cleaner's step, whose failure is recorded on it and stops no other cleaner."""
+    started = time.monotonic()
+    try:
+        return getattr(cleaner, step)(*args)
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError, PolicyError) as failed:
+        cleaner.note(f'{step} failed: {type(failed).__name__}: {failed}', failed=True)
+        return 0
+    finally:
+        cleaner.seconds += time.monotonic() - started
+
+
+@contextlib.contextmanager
+def run_lock() -> Iterator[Path | None]:
+    """The lock that keeps two runs apart. Yields None where another run holds it."""
+    path = state_dir() / 'run.lock'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield None
+            return
+        yield path
+
+
+@dc.dataclass
+class Filesystem:
+    mount: str
+    probe: Path
+    cleaners: list[Cleaner]
+    free_before: int
+    free_after: int = 0
+    cleared_past_caps: bool = False
+
+    def planned(self) -> int:
+        return sum(cleaner.removed_bytes + cleaner.freed_elsewhere for cleaner in self.cleaners)
+
+
+def by_filesystem(cleaners: list[Cleaner]) -> tuple[list[Filesystem], list[Cleaner]]:
+    """The cleaners grouped by the local filesystem each frees, and those that free none."""
+    groups: dict[int, Filesystem] = {}
+    elsewhere = []
+    for cleaner in cleaners:
+        try:
+            assert cleaner.disk is not None
+            device = cleaner.disk.stat().st_dev
+        except (AssertionError, OSError):
+            elsewhere.append(cleaner)
+            continue
+        if device not in groups:
+            groups[device] = Filesystem(mount_point(cleaner.disk), cleaner.disk, [], free_bytes(cleaner.disk))
+        groups[device].cleaners.append(cleaner)
+    return list(groups.values()), elsewhere
+
+
+def clear_past_caps(filesystems: list[Filesystem], elsewhere: list[Cleaner], start: int, stop: int, run: Run, *, everything: bool) -> None:
+    for fs in filesystems:
+        free = free_bytes(fs.probe) if not run.dry_run else fs.free_before + fs.planned()
+        if everything or free < start:
+            fs.cleared_past_caps = True
+            for cleaner in sorted(fs.cleaners, key=lambda c: c.cost):
+                if not everything and free >= stop:
+                    break
+                freed = guarded(cleaner, 'reclaim', math.inf if everything else stop - free) or 0
+                free = free_bytes(fs.probe) if not run.dry_run else free + freed
+        fs.free_after = free_bytes(fs.probe) if not run.dry_run else fs.free_before + fs.planned()
+    if everything:
+        for cleaner in sorted(elsewhere, key=lambda c: c.cost):
+            guarded(cleaner, 'reclaim', math.inf)
+
+
+def report(policy: Policy, cleaners: list[Cleaner], filesystems: list[Filesystem], start: int, stop: int, run: Run) -> dict[str, Any]:
+    located = [cleaner for cleaner in cleaners if not cleaner.skipped]
+    # What each cleaner removed, rather than its before less its after. A cache can grow during the run, and Docker counts a shared layer in every image that holds it.
+    freed = sum(c.removed_bytes + c.freed_elsewhere for c in located)
+    lead = f'dry run, would free {gib(freed)} GiB' if run.dry_run else f'freed {gib(freed)} GiB'
+    parts = [cleaner.summary() for cleaner in located]
+    for fs in filesystems:
+        if fs.cleared_past_caps:
+            parts.append(f'{fs.mount} had {gib(fs.free_before)} GiB free, so it cleared past the caps to {gib(fs.free_after)} GiB')
+    return {
+        'summary': f'{lead}: {", ".join(parts)}' if parts else f'{lead}: no cleaner found its cache',
+        'dry_run': run.dry_run,
+        'host': policy.host,
+        'host_table': policy.host_table,
+        'policy_files': policy.files,
+        'freed_bytes': freed,
+        'filesystems': [
+            {
+                'mount': fs.mount,
+                'free_before_bytes': fs.free_before,
+                'free_after_bytes': fs.free_after,
+                'start_below_free_bytes': start,
+                'stop_at_free_bytes': stop,
+                'cleared_past_caps': fs.cleared_past_caps,
+                'cleaners': [cleaner.name for cleaner in fs.cleaners],
+            }
+            for fs in filesystems
+        ],
+        'cleaners': [cleaner.record() for cleaner in cleaners],
+    }
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog='machine-cleanup', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--dry-run', action='store_true', help='remove nothing, and print what each cleaner would remove')
+    parser.add_argument('--only', action='append', metavar='CLEANER', help='run only this cleaner; repeat it for several')
+    parser.add_argument('--until-free', metavar='SIZE', help='clear past the caps now, until each filesystem has this much free')
+    parser.add_argument('--all', action='store_true', help='clear everything each cleaner may remove')
+    parser.add_argument('--host', default=bare_hostname(), help="read this machine's [host.<name>] table")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        policy = load_policy(config_dir(), args.host)
+        until_free = parse_size(args.until_free, '--until-free') if args.until_free else None
+        unknown = sorted(set(args.only or ()) - set(policy.cleaners))
+        if unknown:
+            raise PolicyError(f'--only names {", ".join(unknown)}, which the policy declares no cleaner for')
+    except PolicyError as failed:
+        print(f'machine-cleanup: {failed}', file=sys.stderr)
+        return 2
+    start, stop = (until_free, until_free) if until_free is not None else (policy.start_below_free, policy.stop_at_free)
+
+    with run_lock() as lock:
+        if lock is None:
+            print(
+                json.dumps(
+                    {'summary': f'another machine-cleanup run holds {state_dir() / "run.lock"}, so this one did nothing', 'skipped': True}
+                )
+            )
+            return 0
+        run = Run(args.dry_run, time.time(), HeldPaths(), Docker())
+        cleaners = [
+            KINDS[settings['kind']](name, settings, run)
+            for name, settings in policy.cleaners.items()
+            if settings.get('enabled', True) and (not args.only or name in args.only)
+        ]
+        for cleaner in cleaners:
+            guarded(cleaner, 'locate')
+            if not cleaner.skipped and not cleaner.failed:
+                guarded(cleaner, 'measure')
+        active = [cleaner for cleaner in cleaners if not cleaner.skipped and not cleaner.failed]
+        filesystems, elsewhere = by_filesystem(active)
+        for cleaner in sorted(active, key=lambda c: c.cost):
+            guarded(cleaner, 'trim')
+        clear_past_caps(filesystems, elsewhere, start, stop, run, everything=args.all)
+        print(json.dumps(report(policy, cleaners, filesystems, start, stop, run)))
+        return 1 if any(cleaner.failed for cleaner in cleaners) else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

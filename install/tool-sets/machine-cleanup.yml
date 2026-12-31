@@ -1,0 +1,8 @@
+# The hourly machine-cleanup timer. Its policy declares a cap for each cache
+# that a build, a hook or Docker leaves, and the timer holds each under it. A set
+# of its own, because the boxes that fill caches take it through different sets:
+# a development box through software-development-without-logins, and a desk
+# where only agents work through an overlay's set.
+
+user_timers:
+  - machine-cleanup

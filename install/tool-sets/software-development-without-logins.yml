@@ -2,7 +2,7 @@
 # language servers, linters and infrastructure tools the editor and the repos call.
 # It names no login, so a box that nobody signs in at takes it alone.
 
-tool_sets: [interactive-shell, shell-tuis, repo-checkouts, software-development-clis]
+tool_sets: [interactive-shell, shell-tuis, repo-checkouts, software-development-clis, machine-cleanup]
 
 go_tools:
   - cheat
@@ -64,7 +64,3 @@ uv_tools:
   - jupyterlab
   - git-filter-repo
   - tldr
-
-user_timers:
-  - go-build-cache-trim  # Go's own trim keeps five days of builds
-  - go-module-cache-trim  # Go never trims its module cache
