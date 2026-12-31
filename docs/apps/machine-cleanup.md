@@ -51,6 +51,13 @@ for three days. Of the archive's 35 GiB, 14.3 GiB was held only by the cache, co
 `find -links 1`. The rest was hard-linked into virtual environments as well, so removing it from the
 cache frees nothing until those environments go.
 
+So uv's cap does not hold on such a desk. The engine never passes `--force`, because a forced clean
+removes the environments that running scripts still import from.
+
+*Rejected:* moving the long-lived scripts off the lock, by `--no-cache` where a script declares no
+dependencies and an installed uv tool where it does. That work spans three repos. The space it
+would free does not repay it.
+
 ## The module cap takes the version read longest ago, because a download is not a use
 
 Go never rewrites a module's files once it extracts them. So the `.mod` file's mtime records only
