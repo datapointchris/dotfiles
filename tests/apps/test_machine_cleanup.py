@@ -101,6 +101,28 @@ def test_a_go_cache_loses_entries_unused_for_a_day_then_the_oldest_past_its_cap(
     assert named(report, 'go-build')['removed_count'] == 2
 
 
+def test_the_module_cap_takes_the_version_read_longest_ago_rather_than_the_oldest_download(tmp_path: Path) -> None:
+    cache = tmp_path / 'mod'
+    now = time.time()
+    for module, downloaded, read in (('pinned', 30 * DAY, 3600), ('bumped', 10 * DAY, 10 * DAY)):
+        mod = cache / 'cache' / 'download' / 'example.com' / module / '@v' / 'v1.0.0.mod'
+        mod.parent.mkdir(parents=True)
+        mod.write_text(f'module example.com/{module}\n')
+        os.utime(mod, (now - downloaded, now - downloaded))
+        source = cache / 'example.com' / f'{module}@v1.0.0' / f'{module}.go'
+        source.parent.mkdir(parents=True)
+        source.write_bytes(os.urandom(MIB))
+        os.utime(source, (now - read, now - downloaded))
+        os.utime(source.parent, (now - downloaded, now - downloaded))
+    policy(tmp_path, f'[cleaner.go-modules]\nkind = "go-mod"\npath = "{cache}"\nmax = "1MiB"\nspare_newer = "2d"\n')
+
+    code, report, _ = cleanup(tmp_path)
+
+    assert code == 0, report
+    assert named(report, 'go-modules')['removed'] == ['example.com/bumped@v1.0.0']
+    assert (cache / 'example.com' / 'pinned@v1.0.0' / 'pinned.go').exists()
+
+
 @pytest.mark.skipif(not Path('/proc/self/maps').exists(), reason='reads held paths from /proc')
 def test_paths_past_their_age_go_unless_a_process_holds_one_and_their_empty_parent_goes_too(tmp_path: Path) -> None:
     root = tmp_path / 'worker'

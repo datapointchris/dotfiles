@@ -51,14 +51,28 @@ for three days. Of the archive's 35 GiB, 14.3 GiB was held only by the cache, co
 `find -links 1`. The rest was hard-linked into virtual environments as well, so removing it from the
 cache frees nothing until those environments go.
 
-## The module cache cap leaves third-party modules what the user's own recent versions leave
+## The module cap takes the version read longest ago, because a download is not a use
 
-The cap takes the oldest module downloads first, and a download is not a use. When the cap takes a
-version that a build still uses, that build downloads it again, once. On 2026-12-31 one desk's
-module cache held 46.8 GiB over 4,099 versions, counted by their `.mod` files. 17.6 GiB of that was
-the user's own modules, one pseudo-version per commit. The private-age pass takes those after two
-weeks, and no sooner.
+Go never rewrites a module's files once it extracts them. So the `.mod` file's mtime records only
+the download. When a repo pins a version for a year, that version is the oldest download in the
+cache. Every build still reads it. When a cleaner removes a tree that a running build has already
+listed, that build fails with `no such file or directory` as it compiles. Only the next build
+downloads the version again.
 
-That day's first run at 20 GiB took 3,199 versions, 26.9 GiB, and kept 900. Of the 21.9 GB it
-kept, the user's own versions from those two weeks held 14.7 GB. Third-party modules had the other
-7 GB. A dry run at 8 GiB planned to keep about a hundred versions.
+On 2026-12-31 one desk's module cache held 46.8 GiB over 4,099 versions, counted by their `.mod`
+files. The first run at a 20 GiB cap ordered them by download, and took 3,199. One of them,
+`golang.org/x/sys` v0.50.0, was extracted again 15 minutes later.
+
+Go's loader reads the header of every `.go` file in each package a build uses, even when the build
+cache holds every result. That read moves the file's atime. Under `relatime`, the Linux default,
+an atime moves at most once a day. So the cleaner orders each version by the newest atime among
+its tree's files. With `spare_newer = "2d"`, it keeps every version that a build read in the last
+day. Of the 317 versions kept that day with downloads over three days old, 49 had a file read in the
+last two days. Download order would have taken those first. A directory's atime never counts,
+because the cleaner's own walk lists every directory.
+
+Where a mount records no reads, as under `noatime`, each atime stays at its extraction. The order
+then falls back to the download.
+
+*Rejected:* skipping the module cap while any Go process runs. Editors keep gopls running all day
+and sessions build all day, so the cap would rarely run on a busy desk.

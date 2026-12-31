@@ -29,16 +29,16 @@ cost = 2
 # modules held 29 GB on 2026-12-24, counted with du over the cache, so private
 # versions age out at two weeks. Every dependency bump leaves its old version
 # too: on 2026-12-31 the same cache held 46.8 GiB over 4,099 versions, counted
-# by their .mod files, 29 GiB of them third-party. The cap takes the oldest
-# downloads of any module. A download is not a use, so a version still in use
-# goes and downloads once more. That day's first run at 20 GiB took 3,199
-# versions and kept 900. The user's own versions from those two weeks held
-# 14.7 GB of the 21.9 GB it kept. A cap of 8 GiB would have kept about a hundred.
+# by their .mod files, 29 GiB of them third-party. That day's first run at
+# 20 GiB took the oldest downloads first: 3,199 versions. One of them,
+# golang.org/x/sys v0.50.0, was extracted again 15 minutes later. A download is
+# not a use, so the cap takes the version whose files were read longest ago.
+# Under relatime an atime moves at most daily, so 2d spares a day's builds.
 [cleaner.go-modules]
 kind = "go-mod"
 private_older = "14d"
 max = "20GiB"
-spare_newer = "1d"
+spare_newer = "2d"
 cost = 4
 
 [cleaner.uv]

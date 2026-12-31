@@ -51,10 +51,14 @@ Builds run beside it at all hours, so each kind leaves what a running one reads:
 - Go refreshes a cache entry's mtime when a build uses it and the mtime is over
   an hour old, so spare_newer = "2h" keeps every entry in use. A build that
   finds an entry gone takes it as a miss and builds it again.
-- A module version's age is its download, the mtime of its .mod file, which Go
-  never rewrites. private_older applies only to modules that GOPRIVATE,
-  GONOPROXY or GONOSUMDB names, whose versions pile up one per commit. The cap
-  and the pressure pass take the oldest downloads of any module.
+- A module version's age is its last use: the newest atime of its tree's files,
+  because Go's loader reads every .go file of each package a build uses. Under
+  relatime a read moves an atime at most once a day, so spare_newer = "2d" keeps
+  every version a build read within the last day. Where a mount records no
+  reads, the age is its download, the mtime of its .mod file. private_older
+  applies only to modules that GOPRIVATE, GONOPROXY or GONOSUMDB names, whose
+  versions pile up one per commit. The cap and the pressure pass take the
+  version of any module that was used longest ago.
 - uv's commands wait while any uv process holds its cache's lock. This leaves
   uv alone while the lock is held, and runs under uv's --no-cache so it never
   holds that lock itself.
@@ -304,15 +308,18 @@ def mount_point(path: Path) -> str:
     return str(path)
 
 
-def usage(path: Path) -> tuple[int, float]:
-    """The bytes on disk under a path, counting each hard-linked file once, and the newest mtime anywhere in it."""
+def usage(path: Path, *, read: bool = False) -> tuple[int, float]:
+    """The bytes on disk under a path, counting each hard-linked file once, and the newest mtime anywhere in it.
+
+    With read, the newest time counts each regular file's atime too. A directory's atime never counts, because this walk lists it.
+    """
     try:
         top = os.lstat(path)
     except OSError:
         return 0, 0.0
     total, newest = top.st_blocks * 512, top.st_mtime
     if not stat.S_ISDIR(top.st_mode):
-        return total, newest
+        return total, max(newest, top.st_atime) if read else newest
     seen: set[tuple[int, int]] = set()
     stack = [os.fspath(path)]
     while stack:
@@ -327,6 +334,8 @@ def usage(path: Path) -> tuple[int, float]:
                 except OSError:
                     continue
                 newest = max(newest, found.st_mtime)
+                if read and stat.S_ISREG(found.st_mode):
+                    newest = max(newest, found.st_atime)
                 if found.st_nlink > 1 and not stat.S_ISDIR(found.st_mode):
                     if (found.st_dev, found.st_ino) in seen:
                         continue
@@ -843,14 +852,19 @@ class GoModules(EntryCleaner):
                     downloaded = os.stat(os.path.join(root, name)).st_mtime
                     tree = self.path / f'{module}@{version}'
                     sidecars = [Path(root) / f'{version}{suffix}' for suffix in ('.info', '.mod', '.zip', '.ziphash', '.lock', '.partial')]
+                    present = [path for path in sidecars if path.exists()]
+                    # Go's loader reads every .go file of each package a build uses, so a file's atime is the version's last use.
+                    tree_bytes, tree_used = usage(tree, read=True)
+                    used = max(downloaded, tree_used if tree_bytes else usage(Path(root) / name, read=True)[1])
                     found.append(
                         Entry(
                             f'{module}@{version}',
-                            (tree, *[path for path in sidecars if path.exists()]),
-                            downloaded,
+                            (tree, *present),
+                            used,
                             held_path=tree,
                             private=self.is_private(module),
-                            newest=downloaded,
+                            size=tree_bytes + sum(usage(path)[0] for path in present),
+                            newest=used,
                         )
                     )
         return found
