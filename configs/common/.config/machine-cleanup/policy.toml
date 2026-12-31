@@ -1,0 +1,85 @@
+# What machine-cleanup holds each cache on this machine under. `machine-cleanup
+# --help` says how the files combine, what each kind reads, and what a run
+# spares. An overlay adds cleaners and per-host sizes in policy.d/*.toml.
+
+# Under start_below_free on a filesystem, the run clears past the caps there,
+# cheapest to rebuild first, until free reaches stop_at_free.
+[watermarks]
+start_below_free = "40GiB"
+stop_at_free = "60GiB"
+
+# Go's own trim keeps five days of builds at any size. On a desk where sessions
+# rebuild one repo all day, five days filled a 490 GB /home. A single day of
+# builds still reached 112 GB there on 2026-12-24, measured from that desk's
+# timer run reports, so the cap follows the day-old pass.
+[cleaner.go-build]
+kind = "go-build"
+unused_for = "1d"
+max = "50GiB"
+spare_newer = "2h"
+cost = 3
+
+[cleaner.golangci-lint]
+kind = "golangci-lint"
+max = "2GiB"
+spare_newer = "2h"
+cost = 2
+
+# Go never trims its module cache. On that desk, 1,732 versions of the user's own
+# modules held 29 GB on 2026-12-24, counted with du over the cache, so private
+# versions age out at two weeks. Every dependency bump leaves its old version
+# too: on 2026-12-31 the same cache held 46.8 GiB over 4,099 versions, counted
+# by their .mod files, 29 GiB of them third-party. That day's first run at
+# 20 GiB took the oldest downloads first: 3,199 versions. One of them,
+# golang.org/x/sys v0.50.0, was extracted again 15 minutes later. A download is
+# not a use, so the cap takes the version whose files were read longest ago.
+# Under relatime an atime moves at most daily, so 2d spares a day's builds.
+[cleaner.go-modules]
+kind = "go-mod"
+private_older = "14d"
+max = "20GiB"
+spare_newer = "2d"
+cost = 4
+
+[cleaner.uv]
+kind = "uv"
+max = "6GiB"
+cost = 2
+
+[cleaner.pre-commit]
+kind = "pre-commit"
+max = "3GiB"
+spare_newer = "2h"
+cost = 2
+
+# Docker removes no image, container, volume or network on its own. BuildKit
+# trims its build cache only to the cap in /etc/docker/daemon.json. `until`
+# counts from creation, for an image from its upstream build, so an image that no
+# container uses goes once it is three days old and is pulled again on next use.
+[cleaner.docker-containers]
+kind = "docker-containers"
+unused_for = "7d"
+
+[cleaner.docker-images]
+kind = "docker-images"
+unused_for = "3d"
+cost = 4
+
+[cleaner.docker-build-cache]
+kind = "docker-build-cache"
+max = "20GiB"
+cost = 3
+
+# Anonymous volumes pile up between runs: a desk made 253 in one day on
+# 2026-12-23, counted by `docker volume inspect` creation dates.
+[cleaner.docker-volumes]
+kind = "docker-volumes"
+unused_for = "3d"
+spare_newer = "1h"
+cost = 2
+
+# Leftover networks take nothing from the disk, but each holds a subnet from
+# Docker's address pools until a new network finds none left.
+[cleaner.docker-networks]
+kind = "docker-networks"
+unused_for = "7d"

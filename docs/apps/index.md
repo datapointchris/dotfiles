@@ -32,6 +32,8 @@ searchable roster across the fleet.
   threshold to fail against
 - [WSL disk and speed](wsl-disk-and-speed.md) — `wsl-tools`; when to rebuild the distro's disk for
   a reclaim, and when to delete it instead to prove the machine is reproducible
+- [machine-cleanup](machine-cleanup.md) — why one policy and disk watermarks hold every cache, and
+  why uv's cache can stay over its cap
 
 ## Some tools are documented as system components instead
 

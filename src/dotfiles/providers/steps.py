@@ -804,6 +804,37 @@ def remove_usr_local_go(privilege: Escalates) -> Result:
     return Result(True, f'{USR_LOCAL_GO} removed', kind=Kind.APPLIED)
 
 
+DOCKER_PRUNE_UNITS = (
+    Path('/etc/systemd/system/docker-prune.timer'),
+    Path('/etc/systemd/system/docker-prune.service'),
+    Path('/etc/systemd/system/timers.target.d/docker-prune.conf'),
+)
+"""Root's daily Docker prune, whose work machine-cleanup's Docker cleaners do as this account."""
+
+
+def docker_prune_units_removed() -> State:
+    """Whether root's docker-prune units are still on the box."""
+    left = [path for path in DOCKER_PRUNE_UNITS if path.exists()]
+    if not left:
+        return State(Verdict.MATCHED)
+    return State(Verdict.STALE, f'{", ".join(map(str, left))} still prune Docker as root, beside machine-cleanup')
+
+
+def remove_docker_prune_units(privilege: Escalates) -> Result:
+    """Stop the timer before its files go, so the manager never holds a timer with nothing on disk behind it."""
+    reason = "remove root's docker-prune units, which machine-cleanup replaces"
+    try:
+        privilege.run(['systemctl', 'disable', '--now', 'docker-prune.timer'], reason=reason)
+        removed = privilege.run(['rm', '-f', *map(str, DOCKER_PRUNE_UNITS)], reason=reason)
+        if removed.ok:
+            removed = privilege.run(['systemctl', 'daemon-reload'], reason=reason)
+    except PrivilegeUnavailable:
+        return Result(False, refusal(privilege.state), kind=Kind.PRIVILEGE_UNAVAILABLE)
+    if not removed.ok:
+        return Result(False, f'could not remove the docker-prune units: {removed.transcript.strip()}', kind=Kind.WRITE_FAILED)
+    return Result(True, 'docker-prune.timer disabled and its units removed', kind=Kind.APPLIED)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # libpq, which Homebrew installs without linking
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1788,6 +1819,7 @@ STEPS: dict[str, tuple[Observer, Applier]] = {
     'windows-terminal-resize-keys': (anywhere(windows_terminal_resize_keys), unprivileged(unbind_windows_terminal_resize_keys)),
     'git-template-hooks': (anywhere(git_template_hooks), unprivileged(write_git_template_hooks)),
     'usr-local-go-removed': (anywhere(usr_local_go_removed), escalating(remove_usr_local_go)),
+    'docker-prune-units-removed': (anywhere(docker_prune_units_removed), escalating(remove_docker_prune_units)),
     'psql-linked': (anywhere(psql_linked), unprivileged(link_psql)),
     'port-selections': (anywhere(port_selections), escalating(select_ports)),
     'etc-hosts-sudo-grant': (anywhere(hosts_write_granted), escalating(grant_hosts_write)),

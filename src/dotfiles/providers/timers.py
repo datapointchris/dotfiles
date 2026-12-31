@@ -9,6 +9,7 @@ or when it has gone two intervals without one, and only a person can fix either.
 from __future__ import annotations
 
 import contextlib
+import dataclasses as dc
 import datetime as dt
 from typing import Any
 
@@ -57,10 +58,24 @@ def run_at(line: dict[str, Any]) -> dt.datetime | None:
     return None
 
 
+def old_job(name: str) -> periodic_job.Job:
+    """A superseded timer as its manager knows it. Only the unit and label name its files, so the rest is any valid job."""
+    return periodic_job.Job(
+        unit=f'{UNIT_PREFIX}{name}', label=f'{LABEL_PREFIX}{name}', description=name, args=(), seconds=3600, run_seconds=60
+    )
+
+
+def superseded(entry: catalogs.UserTimer) -> list[str]:
+    """Each timer the row supersedes whose units are still installed."""
+    return [name for name in entry.supersedes if any(path.exists() for path in periodic_job.installed(old_job(name)))]
+
+
 def observe(entry: catalogs.UserTimer, now: dt.datetime | None = None) -> State:
     installed = periodic_job.observe(job(entry))
     if installed.verdict is not Verdict.MATCHED:
         return installed
+    if left := superseded(entry):
+        return State(Verdict.STALE, f'{", ".join(left)} still installed, which this timer supersedes')
     now = now or dt.datetime.now(dt.UTC)
     again = f'dotfiles timers run {entry.name}'
     try:
@@ -83,7 +98,19 @@ def observe(entry: catalogs.UserTimer, now: dt.datetime | None = None) -> State:
 
 
 def apply(entry: catalogs.UserTimer) -> Result:
-    return periodic_job.apply(job(entry), entry.every)
+    """Install the row's units, then remove each timer it supersedes, so a box is never left with neither."""
+    installed = periodic_job.apply(job(entry), entry.every)
+    if not installed.ok:
+        return installed
+    removed = []
+    for name in superseded(entry):
+        result = periodic_job.remove(old_job(name))
+        if not result.ok:
+            return result
+        removed.append(name)
+    if not removed:
+        return installed
+    return dc.replace(installed, detail=f'{installed.detail}; removed {", ".join(removed)}, which it supersedes')
 
 
 def strays(declared: set[str]) -> dict[str, str]:

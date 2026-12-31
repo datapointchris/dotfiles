@@ -115,6 +115,13 @@ would call the row stale with nothing for a person to fix.
 *Rejected:* wrapping such a command in `sh -c` to turn its code into 0. The
 line would then record 0, and a reader could no longer tell a wait from a send.
 
+`dotfiles check` names each installed timer that no row declares, with the
+command that removes it, and removes nothing. Under `--entry`, every other timer
+would read as undeclared. So when a row replaces timers, its `supersedes` key
+names them. Once the row's own units install, `apply` disables and deletes
+each superseded timer's units. Even where no session reaches a box, its next
+apply sheds the old timer, as a package's `supersedes` row does for a package.
+
 A row marked `opt_in: true` applies only where a profile or a tool set names it
 under its section's key, such as `user_timers` or `systemd_units`. The header of
 `install/system.yml` lists the narrowing keys.

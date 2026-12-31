@@ -1394,6 +1394,10 @@ class UserTimer(SystemConfig):
     such as a send that holds its work until the server answers. The run's line
     still records the real exit code, so a reader tells the wait from the run.
     """
+    supersedes: tuple[str, ...] = ()
+    """The timers this one took over from. Wherever this row installs, `apply`
+    disables and deletes each one's units, so a box no session reaches still sheds
+    the old timer at its next apply."""
 
     @property
     def seconds(self) -> int:
@@ -1421,6 +1425,8 @@ class UserTimer(SystemConfig):
             for code in self.passing_exit_codes
             if not 1 <= code <= 255
         )
+        if self.name in self.supersedes:
+            wrong.append(f'supersedes {self.name}, which is its own name; a timer that supersedes itself would remove itself')
         return (*wrong, *SystemConfig.problems(self))
 
 
