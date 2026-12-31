@@ -246,7 +246,8 @@ class TestForestNew:
         app, lib = rig.go_repos()
         root = rig.new(app)
         made = rig.commit(root / 'app', {'app.txt': 'work\n'}, 'feat: work in the forest')
-        assert 'lib' not in (root / 'go.work').read_text()
+        # No member owns the module app requires, so app builds from its own go.mod and the root holds no workspace.
+        assert not (root / 'go.work').exists()
 
         # The second footprint names only lib, and app stays a member, because a footprint only grows.
         assert rig.new(lib) == root

@@ -59,9 +59,12 @@ session inside a worktree is refused any `git -C` that leaves it.
 `forest` carries one change across several repos. A footprint file names each
 member repo by its checkout, and `forest new` cuts one worktree of each under one
 root, every member on the same branch. The root also holds a CLAUDE.md importing
-each member's own, and a go.work naming each Go module once, so Go builds each
+each member's own. Where a go.mod in one member requires a module another member
+owns, the root also holds a go.work naming each Go module once, so Go builds each
 member against its siblings' source before any of them releases. Where a member
-holds a copy of a sibling's module, the go.work names the sibling's. A member is an
+holds a copy of a sibling's module, the go.work names the sibling's. Where no member
+builds on another, the root holds no go.work, and each member builds from its own
+go.mod. A member is an
 ordinary worktree, which `list` and `show` read like any other. `sweep` removes a forest's
 members only once every one is finished, and `land` and `drop` inside a member refuse
 in favor of the forest verbs. `forest push` pins a Go member to a sibling's branch
@@ -3105,7 +3108,12 @@ def go_version_key(version: str) -> tuple[int, ...]:
 
 
 def go_work(manifests: Sequence[Manifest]) -> str | None:
-    """A go.work using each module once, from every go.mod in every member, or None where no member has one.
+    """A go.work using each module once, from every go.mod in every member, or None where no member builds on another.
+
+    A member builds on another where a go.mod in it requires a module the other owns,
+    or holds a copy of one. With neither, each member builds from its own go.mod as it
+    does outside the forest, and a workspace would only hold every module to the
+    newest `go` line among them.
 
     Its `go` line is the newest any used module names, because Go refuses a workspace
     older than a module it uses. A module some member holds a copy of is used from its
@@ -3120,6 +3128,8 @@ def go_work(manifests: Sequence[Manifest]) -> str | None:
     owner = owners(modules)
     used = [module for module in modules if owner.get((True, module.declares), module) is module]
     copied = {module.declares for module in modules if module not in used}
+    if not copied and not requirements(modules):
+        return None
     replaced = sorted({(path, version) for module in modules for path, version in module.requires if path in copied and version})
     version = max((module.go_version for module in used if module.go_version), key=go_version_key, default='')
     lines = ['// Written by `worktree forest new`, which rewrites it on each run.', '']
@@ -4087,7 +4097,8 @@ def add_forest_parser(commands: Any, quiet: argparse.ArgumentParser, read_quiet:
             '   "members": [{"name": "fleet", "checkout": "/home/me/tools/fleet", "paths": ["cmd/x.go"]}]}\n'
             '\n'
             f'worktree-forest-footprint.schema.json beside this tool holds its shape. The root keeps it as {FOOTPRINT},\n'
-            "with a CLAUDE.md importing each member's own and a go.work naming each Go module in every member once.\n"
+            "with a CLAUDE.md importing each member's own. Where a go.mod in one member requires a module another\n"
+            'member owns, the root also holds a go.work naming each Go module in every member once.\n'
             '\n'
             f'With no --at, a root is $WORKTREE_ROOT/{FORESTS}/<slug>. A root --at places elsewhere is linked\n'
             "there by its slug. 'list' and 'show' read each member as an ordinary worktree. 'sweep' removes a\n"
