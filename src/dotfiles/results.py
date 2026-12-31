@@ -24,12 +24,14 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from dotfiles.described_enum import DescribedEnum
+
 if TYPE_CHECKING:
     from dotfiles.resources import Change
     from dotfiles.resources import Examined
 
 
-class ResourceVerdict(StrEnum):
+class ResourceVerdict(DescribedEnum):
     """What one resource had to say.
 
     `DRIFT` and `ISSUE` are different kinds, not degrees. Drift is expected and
@@ -43,9 +45,9 @@ class ResourceVerdict(StrEnum):
     meaning "no evidence either way" has nothing to report it.
     """
 
-    CONVERGED = 'converged'
-    DRIFT = 'drift'
-    ISSUE = 'issue'
+    CONVERGED = 'converged', 'the world matches what the machine declares'
+    DRIFT = 'drift', 'the normal state of a machine between applies'
+    ISSUE = 'issue', 'wrong, and no write fixes it'
 
 
 class Lens(StrEnum):

@@ -37,6 +37,7 @@ from typing import runtime_checkable
 
 from dotfiles import diagnose
 from dotfiles import providers
+from dotfiles.described_enum import DescribedEnum
 from dotfiles.plan import DesiredItem
 from dotfiles.plan import Plan
 from dotfiles.plan import Precondition
@@ -45,7 +46,7 @@ from dotfiles.plan import Stage
 from dotfiles.privilege import Escalates
 
 
-class Verdict(enum.StrEnum):
+class Verdict(DescribedEnum):
     """What one item turned out to be.
 
     `UNKNOWN` is first-class because unverified is not permission: without it an
@@ -53,11 +54,11 @@ class Verdict(enum.StrEnum):
     that from a measured answer.
     """
 
-    MATCHED = 'matched'
-    MISSING = 'missing'
-    STALE = 'stale'
-    UNDECLARED = 'undeclared'
-    UNKNOWN = 'unknown'
+    MATCHED = 'matched', 'present, and as the declaration asks'
+    MISSING = 'missing', 'declared and not there at all'
+    STALE = 'stale', 'declared and present, but behind the declaration'
+    UNDECLARED = 'undeclared', 'present on the machine and named by no declaration'
+    UNKNOWN = 'unknown', 'could not be measured, which is not the same as wrong'
 
 
 class Repair(enum.StrEnum):
@@ -246,18 +247,14 @@ class Change:
         }
 
 
-class OutcomeStatus(enum.StrEnum):
-    DONE = 'done'
-    REFUSED = 'refused'
-    """A precondition failed at apply time; nothing was written."""
+class OutcomeStatus(DescribedEnum):
+    """What `perform` did about one item, as a record's `action` spells it."""
 
-    FAILED = 'failed'
-    """A write was attempted and the world said no."""
-
-    ABSENT = 'absent'
-    """The command succeeded and the thing is still not there.
-
-    The distinction from FAILED is which half to read: FAILED means read the
+    DONE = 'done', 'repaired in this run'
+    REFUSED = 'refused', 'a precondition failed at apply time, so nothing was written'
+    FAILED = 'failed', 'a write was attempted and the world said no'
+    ABSENT = 'absent', 'the command succeeded and the item is still not there'
+    """The distinction from FAILED is which half to read: FAILED means read the
     command, ABSENT means read the declaration. Both known cases exit 0 —
     `brew install pkg-config` for a formula renamed to `pkgconf`, and
     `yay -S --needed` skipping a name that resolves to no package.
@@ -265,9 +262,7 @@ class OutcomeStatus(enum.StrEnum):
     Only a provider that can re-measure cheaply reports this.
     """
 
-    SKIPPED = 'skipped'
-    """Already true by the time it was reached — usually because an earlier
-    change in the same batch repaired it."""
+    SKIPPED = 'skipped', 'already true when it was reached, usually repaired by an earlier change in the same batch'
 
 
 APPLY_FAILED = frozenset({OutcomeStatus.FAILED, OutcomeStatus.ABSENT})

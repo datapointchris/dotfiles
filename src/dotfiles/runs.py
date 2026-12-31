@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import dataclasses as dc
 import datetime as dt
-import enum
 import json
 import os
 import re
@@ -43,12 +42,22 @@ from typing import Any
 
 from dotfiles import paths
 from dotfiles import vocabulary
+from dotfiles.described_enum import DescribedEnum
+from dotfiles.described_enum import wording
 from dotfiles.refusal import Refusal
 from dotfiles.resources import ACTED
 from dotfiles.resources import UNCONVERGED
+from dotfiles.resources import OutcomeStatus
+from dotfiles.resources import Verdict
 from dotfiles.results import ResourceVerdict
 
-SCHEMA = 4
+SCHEMA = 5
+"""Which generation of the record this is.
+
+**5 carries `vocabulary`**, so a reader that needs the wording states it by asking
+for 5 or later rather than probing for the key. 4 spells a timing's steps `steps`,
+where earlier records wrote `phases`.
+"""
 
 # The steps an item passes through. Named here so a report can total the same
 # set every resource reports, rather than whatever keys happened to be written.
@@ -59,7 +68,7 @@ SCHEMA = 4
 STEPS = ('observe', 'fetch', 'verify', 'extract', 'act')
 
 
-class Intention(enum.StrEnum):
+class Intention(DescribedEnum):
     """What a run meant to do about one measured item, as `action` spells it.
 
     `action` carries two vocabularies, and this is the half that reaches it
@@ -71,29 +80,40 @@ class Intention(enum.StrEnum):
     two modules spelling the same literal drift apart with nothing failing.
     """
 
-    UNMEASURED = 'unmeasured'
-    """No evidence either way. Neither verb's answer, and it moves no verdict."""
-
-    DECLINED = 'declined'
-    """The item differs and `apply` cannot repair it, so a person has to."""
-
-    PLANNED = 'planned'
-    """The item differs and `apply` would repair it."""
-
-    OBSERVED = 'observed'
-    """Looked at, and nothing about it is being claimed. Also the resource's own
-    summary row, which carries what measuring the whole resource cost."""
+    UNMEASURED = 'unmeasured', 'no evidence either way, so it moves no verdict'
+    DECLINED = 'declined', 'the item differs and apply cannot repair it, so a person has to'
+    PLANNED = 'planned', 'the item differs and apply would repair it'
+    OBSERVED = 'observed', 'looked at, with nothing claimed about it'
+    """Also the resource's own summary row, which carries what measuring the whole
+    resource cost."""
 
 
-EXAMINED = 'examined'
-"""The `verdict` a resource's own summary row carries, and not a `Verdict` member.
+class RowVerdict(DescribedEnum):
+    """The `verdict` of a row that grades no item, so no `Verdict` member fits it.
 
-A resource row says the resource was looked at and claims nothing about any item,
-so no member of an item vocabulary fits it. **It shares `outcomes` with the item
-rows anyway**, which is the standing trap: a reader folding item verdicts matches
-it against nothing and gets a well-formed wrong answer, on every record, since
-every record carries one row of this per resource. `RunRecord.verdict` reads
-`action` for that reason.
+    A resource's summary row under `plan`, `check` and `apply` says the resource was
+    looked at, and a `build` run's one row says what became of the bundle it served.
+    **Both share `outcomes` with the item rows anyway**, which is the standing trap:
+    a reader folding item verdicts matches them against nothing and gets a
+    well-formed wrong answer, on every record, since every record carries one
+    `EXAMINED` row per resource. `RunRecord.verdict` reads `action` for that reason.
+    """
+
+    EXAMINED = 'examined', "a resource that was walked, carrying its items' verdicts"
+    COLLECTED = 'collected', 'a bundle built for another box, which that box collected'
+    UNCOLLECTED = 'uncollected', 'a bundle built for another box, which that box did not collect in time'
+    FAILED = 'failed', 'a bundle build for another box that failed, so there was nothing to collect'
+
+
+VOCABULARY: dict[str, dict[str, str]] = {
+    'verdicts': wording(Verdict, RowVerdict, ResourceVerdict),
+    'actions': wording(Intention, OutcomeStatus),
+}
+"""What each word a record's `verdict` and `action` can hold says, carried in every record.
+
+A record is read off the box by a reader holding only the record, so the words
+travel with what they mean, as this build words them. `verdicts` also words
+`ResourceVerdict`, the grade `RunRecord.verdict` and a verb's exit give a walk.
 """
 
 WRITE_FAILED = frozenset({str(status) for status in UNCONVERGED})
@@ -343,6 +363,9 @@ class RunRecord:
     session_id: str = ''
     outcomes: list[RunOutcome] = dc.field(default_factory=list)
     issues: list[Issue] = dc.field(default_factory=list)
+    vocabulary: dict[str, dict[str, str]] = dc.field(default_factory=dict)
+    """`VOCABULARY` as the build that wrote the record worded it, and empty on a
+    record before schema 5."""
 
     @property
     def box(self) -> str:
@@ -388,7 +411,7 @@ class RunRecord:
 
         **Read off `action`, never off the item verdict.** An action says what the
         run decided about a row and a verdict says what the world is, so `declined`
-        and `planned` are both `MISSING` with opposite consequences. `EXAMINED` is
+        and `planned` are both `MISSING` with opposite consequences. `RowVerdict` is
         the other half of why: a resource row carries no item verdict to compare.
         """
         if self.issues or any(outcome.action in UNREPAIRABLE for outcome in self.outcomes):
@@ -448,6 +471,7 @@ def start(identity: Identity, flags: dict | None = None) -> RunRecord:
         baggage=identity.caller.baggage,
         flow_id=identity.caller.flow_id,
         session_id=identity.caller.session_id,
+        vocabulary={field: dict(words) for field, words in VOCABULARY.items()},
     )
 
 

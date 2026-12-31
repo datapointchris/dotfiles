@@ -100,6 +100,17 @@ stats` counts a failed row without one under `not recorded`. An issue's `kind` i
 a different field. It holds the status that raised the issue: `failed`, `absent`
 or `refused`.
 
+## A record carries the wording of every word it can hold
+
+From schema 5, each record carries `vocabulary`. Its `verdicts` say what each word
+a row's `verdict` can hold means, and what `converged`, `drift` and `issue` mean as
+a walk's grade. Its `actions` do the same for `action`. A reader off the box holds
+only what was shipped, so the wording travels in the record rather than in a file
+that reader would have to find and keep in step with a release. Boxes on older
+releases keep writing records without it, so a reader wanting the current wording
+takes it from the newest record that carries one. `src/dotfiles/described_enum.py`
+says how each word is declared with its wording.
+
 ## Nothing here prunes anything
 
 Records accumulate, and the scheduled check runs on the interval

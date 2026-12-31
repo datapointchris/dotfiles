@@ -94,7 +94,7 @@ def record(events: Iterable[Event], identity: runs.Identity, flags: dict | None 
                 # cost: an inventory is one query per manager rather than one per
                 # package, so the time belongs to the resource and attributing a
                 # share of it to each item would be inventing a number.
-                written.record_outcome(event.resource, runs.EXAMINED, str(runs.Intention.OBSERVED), timing(event))
+                written.record_outcome(event.resource, str(runs.RowVerdict.EXAMINED), str(runs.Intention.OBSERVED), timing(event))
             case Started():
                 # A record is what was found, and this is the announcement that
                 # nothing has been found yet. Named rather than left to fall

@@ -518,9 +518,15 @@ def serve(request_url: str, token: str, listen: tuple[str, int], collect_within:
         served = Serving(outcome)
         collected = served.until_collected(listen, collect_within)
         detail = outcome.record.name if isinstance(outcome, Built) else outcome.error
-        verdict = 'collected' if collected else 'failed' if isinstance(outcome, Failed) else 'uncollected'
+        verdict = (
+            runs.RowVerdict.COLLECTED
+            if collected
+            else runs.RowVerdict.FAILED
+            if isinstance(outcome, Failed)
+            else runs.RowVerdict.UNCOLLECTED
+        )
         status = OutcomeStatus.DONE if collected else OutcomeStatus.FAILED
-        record.record_outcome(f'bundle-request/{request_id}', verdict, str(status), watch.finish(), detail)
+        record.record_outcome(f'bundle-request/{request_id}', str(verdict), str(status), watch.finish(), detail)
         if not collected:
             record.record_issue(f'bundle-request/{request_id}', str(OutcomeStatus.FAILED), detail)
         log.info(f'request {request_id} {verdict}')
