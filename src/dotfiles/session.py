@@ -231,6 +231,7 @@ class Session:
         reinstall: bool = False,
         discard_drift: bool = False,
         generation: int | None = None,
+        composed: bool = True,
     ) -> Session:
         """Read the profile that `--profile` names, else `~/.config/dotfiles/profile.yml`.
 
@@ -240,6 +241,12 @@ class Session:
         **The profile is read here, so a Session this returns has one.** Left
         lazy, `MachineError` surfaces from wherever the property is first touched
         — inside `survey`, past every handler, as a traceback and exit 1.
+
+        **`composed=False` reads the profile without composing its tool sets**,
+        for a verb that reads only the declaration's rows. An overlay can name a
+        tool set that only a newer engine declares, and composing then refuses.
+        The update timer runs through `timers run`, so a refusal there would keep
+        the box on the old engine for good.
 
         **An offline run with no blocked hosts declared does not refresh.** Every
         host counts as blocked there, so there is no network to spend. With a
@@ -268,7 +275,7 @@ class Session:
             discard_drift=discard_drift,
             generation=generation,
         )
-        _ = session.machine
+        _ = session.machine if composed else session.profile
         if refresh and session.routes.everything:
             narrowed = dc.replace(session, refresh=False)
             # `replace` builds a new instance with an empty cache. Neither the
@@ -310,8 +317,8 @@ class Session:
 
     @property
     def overlays(self) -> tuple[Path, ...]:
-        """Each overlay the profile names, resolved, in its order."""
-        return self.machine.overlays
+        """Each overlay the profile names, in its order. Read off the profile, so the catalog loads without composing tool sets."""
+        return machines.overlay_paths(self.profile, self.home)
 
     @functools.cached_property
     def plan(self) -> planning.Plan:

@@ -106,6 +106,24 @@ def test_an_overlay_s_rows_list_and_show_beside_each_newest_recorded_run(tmp_pat
     assert CliRunner().invoke(app, ['timers', 'show', 'absent']).exit_code == ExitCode.USAGE
 
 
+def test_a_timer_runs_while_an_overlay_names_a_tool_set_this_engine_predates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The update timer is what installs the newer engine, so composing the profile first would hold the box behind forever."""
+    overlay = tmp_path / 'overlay'
+    (overlay / 'install' / 'tool-sets').mkdir(parents=True)
+    (overlay / 'install' / 'system.yml').write_text(
+        yaml.safe_dump({'user_timers': [{'name': 'probe', 'description': 'Passes', 'argv': ['true'], 'every': '30m'}]})
+    )
+    (overlay / 'install' / 'tool-sets' / 'agent-box.yml').write_text('tool_sets: [only-a-newer-engine-declares]\n')
+    profiles.default_path().write_text(f'schema_version: 1\nmachine: box\nplatform: linux\noverlays: [{overlay}]\ntool_sets: [agent-box]\n')
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
+
+    ran = CliRunner().invoke(app, ['timers', 'run', 'probe', '--json'])
+
+    assert ran.exit_code == ExitCode.CONVERGED, ran.output
+    assert json.loads(ran.stdout)['outcome'] == 'pass'
+    assert CliRunner().invoke(app, ['plan']).exit_code != ExitCode.CONVERGED, 'every other verb still refuses the profile'
+
+
 def test_a_retired_row_leaves_its_units_and_check_names_them_with_the_removal(installed_probe: Path) -> None:
     (installed_probe / 'dotfiles-timer-retired.timer').write_text('[Timer]\n')
 

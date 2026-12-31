@@ -37,7 +37,7 @@ RowsJsonOption = typer.Option(False, '--json', help='Print each row and its last
 
 def declared() -> dict[str, catalog.UserTimer]:
     """Base's rows and each overlay's that the profile names, as `apply` installed them."""
-    rows = Session.resolve().catalog.section('user_timers')
+    rows = Session.resolve(composed=False).catalog.section('user_timers')
     return {entry.name: entry for entry in rows if isinstance(entry, catalog.UserTimer)}
 
 
