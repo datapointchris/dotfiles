@@ -129,14 +129,13 @@
         "on-click": "weatherboard open"
     },
 
-    // The card on hover shows one month or two. A tooltip takes no input, so a scroll on the
-    // pill moves the card, a right click switches its width, and a middle click returns it.
+    // The card on hover shows one month or two, set in the window that a click opens. A tooltip
+    // takes no input, so a scroll on the pill moves the card, and a middle click returns it.
     "custom/calendar": {
         "exec": "calendarboard bar --follow",
         "return-type": "json",
         "on-scroll-up": "calendarboard card earlier",
         "on-scroll-down": "calendarboard card later",
-        "on-click-right": "calendarboard card months",
         "on-click-middle": "calendarboard card today",
         "on-click": "calendarboard open"
     },
