@@ -64,6 +64,8 @@ Builds run beside it at all hours, so each kind leaves what a running one reads:
   holds that lock itself.
 - pre-commit reads a hook repo's path from its database without checking that
   the path exists. So a repo goes with its row, under pre-commit's own lock.
+  Running a hook writes nothing to its repo, so a repo's age is its last use,
+  the newest atime of its files, as a module version's is.
 - Docker's prunes never take what a container or a running build uses. Named
   volumes hold databases, so only anonymous volumes go.
 - A directory goes only when nothing under it changed within spare_newer and no
@@ -1030,7 +1032,11 @@ class PreCommit(EntryCleaner):
         for repo, ref, path in rows:
             with contextlib.suppress(OSError):
                 tree = Path(path)
-                found.append(Entry(f'{repo}@{ref}', (tree,), tree.stat().st_mtime, held_path=tree))
+                installed = tree.stat().st_mtime
+                # Running a hook writes nothing to its repo and reads its files, so a file's atime is the repo's last use.
+                size, read = usage(tree, read=True)
+                used = max(installed, read)
+                found.append(Entry(f'{repo}@{ref}', (tree,), used, held_path=tree, size=size, newest=used))
         return found
 
     def trim(self) -> None:

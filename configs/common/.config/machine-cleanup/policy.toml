@@ -46,10 +46,14 @@ kind = "uv"
 max = "6GiB"
 cost = 2
 
+# Running a hook leaves its repo's mtime at the install. On 2026-12-31 the cap,
+# ordered by install, took 40 repos on one desk. Commits installed 19 of them
+# again within six minutes. So the cap takes the repo read longest ago, and 2d
+# spares a day's commits under relatime.
 [cleaner.pre-commit]
 kind = "pre-commit"
 max = "3GiB"
-spare_newer = "2h"
+spare_newer = "2d"
 cost = 2
 
 # Docker removes no image, container, volume or network on its own. BuildKit
