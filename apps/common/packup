@@ -72,6 +72,13 @@ ARCHIVE_START_TIME=""
 ARCHIVE_SPINNER_PID=""
 PROGRESS_FILE=""
 
+# What the archive pipeline reported. TAR_STATUS is tar's exit status: 0 read
+# every file, 1 warned over an archive it finished, 2 left out files it could
+# not read. ARCHIVE_FAILURE names the statuses of a pipeline that left no
+# usable archive.
+TAR_STATUS=""
+ARCHIVE_FAILURE=""
+
 # ============================================================================
 # Usage and Help
 # ============================================================================
@@ -134,7 +141,7 @@ cleanup() {
 
   # Remove temporary IPC files
   if [[ -n "${PROGRESS_FILE:-}" ]]; then
-    rm -f "$PROGRESS_FILE" "$PROGRESS_FILE.staging"
+    rm -f "$PROGRESS_FILE" "$PROGRESS_FILE.staging" "$PROGRESS_FILE.status"
   fi
 
   # Clear progress line (cosmetic, can't fail)
@@ -413,16 +420,18 @@ create_archive() {
   #   Grouping { commands; } lets us redirect stderr of the ENTIRE pipeline.
   #   Without grouping, `tar | zstd 2>&1` would mix tar's verbose with zstd's output.
   #
-  # Why `set +o pipefail`?
-  #   tar returns exit code 1 for warnings (e.g., "file changed while reading")
-  #   even when archive is successfully created. With pipefail, this would fail
-  #   the entire script. We check archive validity after creation instead.
-
-  set +o pipefail # Disable pipefail: tar warnings shouldn't fail the script
+  # How the archive's outcome leaves the group:
+  #   The group is one side of a pipeline, so it runs in a subshell and no
+  #   variable set in it reaches this function. It writes tar's and zstd's
+  #   statuses to a file instead, and exits 0 itself, so the outer pipeline
+  #   succeeds under pipefail whatever the archive did. `set +e` keeps a failed
+  #   tar or zstd from ending the subshell before the statuses are written.
 
   {
+    set +e
     tar -cv "${exclude_args[@]}" "${tar_paths[@]}" \
       | zstd -T0 -3 >"$backup_dest"
+    echo "${PIPESTATUS[0]} ${PIPESTATUS[1]}" >"$PROGRESS_FILE.status"
   } 2>&1 \
     | {
       # Count loop: Read tar's verbose output (filenames) and update progress file
@@ -430,6 +439,12 @@ create_archive() {
       local last_update
       last_update=$(date +%s%N)
       while IFS= read -r _line; do
+        # tar's own messages name a file it could not read, or why it exits
+        # non-zero. They are shown rather than counted as entries.
+        if [[ "$_line" == "tar: "* ]]; then
+          printf '\r\033[K  %s\n' "$_line" >&2
+          continue
+        fi
         processed=$((processed + 1))
         # Throttle updates to UPDATE_INTERVAL_NS (90ms) to avoid thrashing
         local now
@@ -441,9 +456,6 @@ create_archive() {
       done
       write_progress_count "$processed" "$PROGRESS_FILE"
     }
-
-  # Re-enable pipefail now that archiving is complete
-  set -o pipefail
 
   # ==========================================================================
   # Post-Archive Cleanup and Validation
@@ -461,14 +473,24 @@ create_archive() {
 
   printf "\r\033[K"
 
-  # tar's exit code cannot say whether this worked: it returns 1 for non-fatal
-  # warnings like "file changed while reading" over a valid, complete archive.
-  # Existence and non-zero size are the only reliable signal.
-  if [[ ! -f "$backup_dest" ]] || [[ ! -s "$backup_dest" ]]; then
-    return 1 # Archive creation failed
-  fi
+  # A zstd failure leaves a truncated stream that will not decompress, so that
+  # archive is removed. tar's own status is kept for the verdict: 1 is a warning
+  # over an archive it finished, and 2 means files it could not read are
+  # missing. That archive still holds everything else, so it is kept and
+  # reported as incomplete rather than deleted. A status the group never wrote
+  # reads as a failure.
+  local zstd_status=""
+  read -r TAR_STATUS zstd_status <"$PROGRESS_FILE.status" 2>/dev/null || true
+  rm -f "$PROGRESS_FILE.status"
+  TAR_STATUS="${TAR_STATUS:-unknown}"
+  zstd_status="${zstd_status:-unknown}"
 
-  return 0 # Success!
+  if [[ "$zstd_status" != 0 ]] || [[ "$TAR_STATUS" == unknown ]] || [[ ! -s "$backup_dest" ]]; then
+    ARCHIVE_FAILURE="tar exited $TAR_STATUS and zstd exited $zstd_status"
+    rm -f "$backup_dest"
+    return 1
+  fi
+  return 0
 }
 
 # ============================================================================
@@ -518,9 +540,15 @@ display_statistics() {
   echo "  $(color_cyan "•") Backup saved to: $(color_bright_blue "$DEST_DIR")"
   echo ""
 
-  # Success message
+  # The verdict. Each tar status has its own line, never the clean one, so a
+  # reader can tell an archive tar read whole from one that may hold a file
+  # that changed while it was read, or lacks files tar could not read.
   echo ""
-  echo -e "  \033[92m✓ Backup completed successfully!\033[0m"
+  case "$TAR_STATUS" in
+    0) echo -e "  \033[92m✓ Backup completed successfully!\033[0m" ;;
+    1) echo -e "  \033[93m! Backup completed with tar warnings (tar exited 1)\033[0m" ;;
+    *) echo -e "  \033[91m✗ Backup incomplete: tar exited $TAR_STATUS, so the files it named above are missing\033[0m" ;;
+  esac
   echo ""
 }
 
@@ -548,10 +576,14 @@ main() {
   if create_archive "$backup_dest" "${EXISTING_PATHS[@]}"; then
     # Display final statistics
     display_statistics "$backup_dest" "${#EXISTING_PATHS[@]}" "${#MISSING_PATHS[@]}"
-    exit 0
+    # An incomplete archive is kept, and the exit still says it is not whole.
+    if [[ "$TAR_STATUS" == [01] ]]; then
+      exit 0
+    fi
+    exit 1
   else
     echo ""
-    color_red "✗ Backup failed"
+    color_red "✗ Backup failed${ARCHIVE_FAILURE:+: $ARCHIVE_FAILURE}"
     exit 1
   fi
 }

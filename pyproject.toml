@@ -260,9 +260,18 @@ force-single-line = true
 "src/dotfiles/bundle_service.py" = ["TID251"]  # secret headers, and a Range download
 "src/dotfiles/timer_reports.py" = ["TID251"]   # stderr apart, and a timed-out child's output
 
-# Every call that starts a child or a request. `os.exec*` stays allowed, because it
-# hands this process to another program and starts none.
+# Every call that starts a child or a request, and every `os.exec*`. An exec hands
+# this process to another program, so it too decides which program and how its
+# argv is built, and that decision is made once in `processes`.
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.execl".msg = "hand the process over through dotfiles.processes"
+"os.execle".msg = "hand the process over through dotfiles.processes"
+"os.execlp".msg = "hand the process over through dotfiles.processes"
+"os.execlpe".msg = "hand the process over through dotfiles.processes"
+"os.execv".msg = "hand the process over through dotfiles.processes"
+"os.execve".msg = "hand the process over through dotfiles.processes"
+"os.execvp".msg = "hand the process over through dotfiles.processes"
+"os.execvpe".msg = "hand the process over through dotfiles.processes"
 "subprocess.run".msg = "start a process through dotfiles.processes.run"
 "subprocess.Popen".msg = "start a process through dotfiles.processes.run"
 "subprocess.call".msg = "start a process through dotfiles.processes.run"

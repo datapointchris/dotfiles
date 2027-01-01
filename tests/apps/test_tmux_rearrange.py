@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import subprocess
 from itertools import chain
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -83,12 +84,20 @@ def test_the_call_replaces_the_sessions_output_style(tmux_rearrange, recorded_ca
     assert tmux_rearrange.SYSTEM_PROMPT.strip()
 
 
-def test_the_tools_are_confined_by_a_deny_list(recorded_call):
-    argv, _ = recorded_call()
+def test_the_session_has_no_tool_no_settings_and_no_project(recorded_call):
+    """argv is the whole confinement, and the call runs outside the caller's project."""
+    argv, keywords = recorded_call()
+
+    def flag(name: str) -> str:
+        return argv[argv.index(name) + 1]
+
+    assert flag('--tools') == ''
+    assert flag('--setting-sources') == ''
+    assert flag('--permission-prompts') == 'none'
+    assert '--safe-mode' in argv
     assert '--allowed-tools' not in argv, 'an allow list pre-approves tools rather than confining a session to them'
-    assert '--disallowed-tools' in argv
-    denied = set(argv[argv.index('--disallowed-tools') + 1].split(','))
-    assert {'Bash', 'Write', 'Edit', 'WebFetch'} <= denied
+    assert '--disallowed-tools' not in argv, 'a settings file that allows a tool outranks a deny list'
+    assert Path(keywords['cwd']).resolve() != Path.cwd().resolve()
 
 
 def test_the_reply_is_still_asked_for_as_json(recorded_call):

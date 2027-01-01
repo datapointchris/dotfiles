@@ -49,7 +49,7 @@ EXCEPTION_VERBS: dict[str, str] = {
     'unlink': 'symlinks: the inverse of apply, and it has no other spelling',
     'create': 'bundle: builds an artifact rather than reconciling a machine',
     'stage': 'bundle: unpacks a bundle without installing from it',
-    'edit': 'machines, repo: opens $EDITOR, which is not a read or a write of state',
+    'edit': 'machines, repo: opens the editor, which is not a read or a write of state',
     'init': 'profile: writes the declaration file a box starts from, which no reconcile verb can produce because each one reads it',
     'requirements': 'machines: the register supplied by hand, which show prints in passing and no other verb can name alone',
     'prune': 'bundle: removes a staged artifact, not drift. Run records are never pruned',

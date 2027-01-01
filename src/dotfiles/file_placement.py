@@ -50,6 +50,27 @@ def link_through_rename(path: Path, points_to: Path | str) -> None:
         shutil.rmtree(holder, ignore_errors=True)
 
 
+def replace_tree(staged: Path, root: Path) -> None:
+    """Swap a whole directory tree at `root` for `staged`, which sits on the same filesystem.
+
+    Two renames, so a reader that starts during the swap finds no tree for two
+    system calls rather than half a tree for the length of a copy or an unpack.
+    The old tree is moved aside first and removed only once the new one is in
+    place. A rename that fails puts the old tree back and raises the OSError.
+    """
+    retired = root.with_name(f'{root.name}.retired')
+    shutil.rmtree(retired, ignore_errors=True)
+    try:
+        if root.exists():
+            root.rename(retired)
+        staged.rename(root)
+    except OSError:
+        if retired.exists() and not root.exists():
+            retired.rename(root)
+        raise
+    shutil.rmtree(retired, ignore_errors=True)
+
+
 def install(source: Path, target: Path, *, executable: bool = True) -> bool:
     """Put a downloaded file at `target`, even when `target` is running.
 

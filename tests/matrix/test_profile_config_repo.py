@@ -10,9 +10,9 @@ Every case here builds its own declaration through the sandbox, so nothing is a
 fact about the box running the suite.
 
 `os.execvp` is intercepted for the whole module. `profile edit` and `repo edit`
-replace the interpreter with `$EDITOR`, which under an in-process runner is the
-pytest process — so the exec is recorded instead of performed. `$EDITOR` itself
-stays the real knob, and what is asserted is the argv the command built.
+replace the interpreter with the editor, which under an in-process runner is the
+pytest process — so the exec is recorded instead of performed. `$VISUAL` and
+`$EDITOR` stay the real knobs, and what is asserted is the argv the command built.
 """
 
 from __future__ import annotations
@@ -532,26 +532,40 @@ def test_edit_hands_the_path_to_the_editor_the_environment_names(
     monkeypatch: pytest.MonkeyPatch,
     never_replace_this_process: list[tuple[str, list[str]]],
 ) -> None:
-    monkeypatch.setenv('EDITOR', 'fake-editor')
+    """An editor value carries its own arguments, so it is split before the path is appended."""
+    monkeypatch.delenv('VISUAL', raising=False)
+    monkeypatch.setenv('EDITOR', 'fake-editor --wait')
     git_checkout(sandbox.repo)
     expected = str(sandbox.profile_path) if target else str(sandbox.repo)
 
     cli(*argv)
 
-    assert never_replace_this_process == [('fake-editor', ['fake-editor', expected])]
+    assert never_replace_this_process == [('fake-editor', ['fake-editor', '--wait', expected])]
 
 
-def test_an_unset_editor_falls_back_to_nvim(
+@pytest.mark.parametrize(
+    ('visual', 'editor', 'program'),
+    [('visual-editor', 'line-editor', 'visual-editor'), ('  ', 'line-editor', 'line-editor'), (None, None, 'vi')],
+    ids=['visual-first', 'blank-skipped', 'neither-set'],
+)
+def test_the_editor_is_visual_then_editor_then_vi(
+    visual: str | None,
+    editor: str | None,
+    program: str,
     sandbox: Sandbox,
     cli: Callable[..., Invocation],
     monkeypatch: pytest.MonkeyPatch,
     never_replace_this_process: list[tuple[str, list[str]]],
 ) -> None:
-    monkeypatch.delenv('EDITOR', raising=False)
+    for variable, value in (('VISUAL', visual), ('EDITOR', editor)):
+        if value is None:
+            monkeypatch.delenv(variable, raising=False)
+        else:
+            monkeypatch.setenv(variable, value)
 
     cli('profile', 'edit')
 
-    assert never_replace_this_process[0][0] == 'nvim'
+    assert never_replace_this_process[0][0] == program
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -617,8 +617,8 @@ def tarball(name: str, into: Path) -> Path | None:
 def replace_tree(unpacked: Path, root: Path, runtime: str) -> Result:
     """Swap a runtime's whole tree, which is the only supported way to move Go or Swift versions.
 
-    Two renames on one filesystem, so a build that starts during the swap finds no
-    tree for two system calls rather than half a tree for the length of a copy.
+    `file_placement.replace_tree` makes the swap, so a build that starts during it
+    finds no tree for two system calls rather than half a tree.
     `archives.unpack` has already extracted under `filter='data'`, which refuses
     absolute paths, `..` traversal and device nodes in an archive off the internet.
 
@@ -626,17 +626,10 @@ def replace_tree(unpacked: Path, root: Path, runtime: str) -> Result:
     are. Root owning this one compiler would guard nothing that PATH, which the user
     also writes, does not already hand over.
     """
-    retired = root.with_name(f'{root.name}.retired')
-    shutil.rmtree(retired, ignore_errors=True)
     try:
-        if root.exists():
-            root.rename(retired)
-        unpacked.rename(root)
+        file_placement.replace_tree(unpacked, root)
     except OSError as refused:
-        if retired.exists() and not root.exists():
-            retired.rename(root)
         return Result(False, f'could not place {runtime} at {root}: {refused}', kind=Kind.WRITE_FAILED)
-    shutil.rmtree(retired, ignore_errors=True)
     return Result(True, '', kind=Kind.APPLIED)
 
 

@@ -651,20 +651,29 @@ def unplaceable(executable: str, target: Path) -> str:
 def place_tree(asset: ReleaseArtifact, download: Path, target: Path) -> Result:
     """Unpack under `~/.local` and link the binary out of the tree.
 
-    The old tree is removed first rather than unpacked over: an upgrade that
-    merges two releases leaves the runtime files of both, and neovim's runtime is
-    version-locked to its binary.
+    The release is unpacked into a scratch directory beside the installed tree,
+    and replaces that tree whole only once it holds its binary. Never unpacked
+    over the old one, because an upgrade that merges two releases leaves the
+    runtime files of both, and neovim's runtime is version-locked to its binary.
+    Never removed before the unpack, because an archive that will not unpack, or
+    one without its binary, would then leave no install at all.
     """
-    root = local_dir() / Path(asset.path).parts[0]
-    shutil.rmtree(root, ignore_errors=True)
-
-    if not archives.unpack(download, local_dir()):
-        return Result(False, f'{asset.name} did not unpack into {local_dir()}', kind=Kind.ARCHIVE_UNREADABLE)
+    tree = Path(asset.path).parts[0]
+    root = local_dir() / tree
+    root.parent.mkdir(parents=True, exist_ok=True)
+    # Beside the root rather than under /tmp, so the swap is a rename on one filesystem.
+    with tempfile.TemporaryDirectory(prefix=f'.{tree}.', dir=root.parent) as scratch:
+        unpacked = Path(scratch)
+        if not archives.unpack(download, unpacked):
+            return Result(False, f'{asset.name} did not unpack into {unpacked}', kind=Kind.ARCHIVE_UNREADABLE)
+        if not (unpacked / asset.path).is_file():
+            return Result(False, f'{asset.name} unpacked without a {asset.path}', kind=Kind.ARCHIVE_INCOMPLETE)
+        try:
+            file_placement.replace_tree(unpacked / tree, root)
+        except OSError as refused:
+            return Result(False, f'could not place {asset.name} at {root}: {refused}', kind=Kind.WRITE_FAILED)
 
     binary = local_dir() / asset.path
-    if not binary.is_file():
-        return Result(False, f'{asset.name} unpacked without a {asset.path}', kind=Kind.ARCHIVE_INCOMPLETE)
-
     file_placement.make_executable(binary)
     target.unlink(missing_ok=True)
     target.symlink_to(binary)

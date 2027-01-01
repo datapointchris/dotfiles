@@ -8,7 +8,6 @@ as written. `check` validates the declaration with this box's profile in it.
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -23,10 +22,12 @@ from dotfiles import local_overlay
 from dotfiles import machine as machines
 from dotfiles import paths
 from dotfiles import plan as planning
+from dotfiles import processes
 from dotfiles import profile
 from dotfiles import profile_from_manifest
 from dotfiles import settings
 from dotfiles import validate
+from dotfiles.commands import OwnerOption
 from dotfiles.commands import ProfileOption
 from dotfiles.commands import QuietOption
 from dotfiles.commands import VerboseOption
@@ -80,7 +81,7 @@ def precondition_note(precondition: planning.Precondition) -> str:
 )
 def show_profile(
     profile_path: Path = ProfileOption,
-    owner: str = typer.Option(None, '--owner', help='Only what this GitHub owner publishes'),
+    owner: str = OwnerOption,
     raw: bool = typer.Option(False, '--raw', help='Print the profile as written, resolving nothing'),
     as_json: bool = typer.Option(False, '--json', help='Emit the resolved plan as JSON'),
 ) -> None:
@@ -385,14 +386,14 @@ def render_findings(findings: tuple[validate.Finding, ...]) -> None:
 
 @app.command(
     'edit',
-    epilog="Examples:\n\ndotfiles profile edit — open this box's profile in $EDITOR",
+    epilog="Examples:\n\ndotfiles profile edit — open this box's profile in $VISUAL, else $EDITOR, else vi",
 )
 def edit_profile(profile_path: Path = ProfileOption) -> None:
-    """Open this box's profile in $EDITOR."""
+    """Open this box's profile in $VISUAL, else $EDITOR, else vi."""
     path = profile_path or profile.default_path()
     if not path.is_file():
         raise profile.NoProfile(paths.under_home(path), ['is absent'])
-    os.execvp(editor := os.environ.get('EDITOR', 'nvim'), [editor, str(path)])
+    processes.open_editor(path)
 
 
 @app.command(

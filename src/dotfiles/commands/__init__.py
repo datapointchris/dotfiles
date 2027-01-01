@@ -33,6 +33,8 @@ QuietOption = typer.Option(False, '--quiet', '-q', help='The verdict alone, with
 ProfileOption = typer.Option(
     None, '--profile', dir_okay=False, help='The profile to read, in place of ~/.config/dotfiles/profile.yml', show_default=False
 )
+OwnerOption = typer.Option(None, '--owner', help='Only entries traceable to this GitHub owner')
+"""Every verb that narrows its resolution to one GitHub owner, so the flag reads the same on each."""
 
 
 def limit_option(what: str) -> Any:
