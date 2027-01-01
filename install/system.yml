@@ -1090,7 +1090,7 @@ user_timers:
     every: 1h
     excludes_os_family: windows
     opt_in: true
-    supersedes: [go-build-cache-trim, go-module-cache-trim]
+    supersedes: [go-build-cache-trim, go-module-cache-trim, build-caches-trim]
 
 
 # Commands this account keeps running, each started again whenever it exits.
