@@ -1060,7 +1060,7 @@ class SystemConfig(Entry):
     repaired — which is why they are `Entry` rows and not a second mechanism.
 
     Narrowing is per entry rather than per section, because these rows do not
-    divide the way a package section does. TTY auto-login belongs to a machine
+    divide the way a package section does. The TTY1 login belongs to a machine
     whose compositor replaced the display manager, the docker group belongs to a
     machine that installed docker, and pointing `/etc/zshenv` at the XDG config
     belongs to every machine that asked for zsh. Three unrelated questions, and

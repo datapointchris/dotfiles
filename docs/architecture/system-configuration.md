@@ -1,9 +1,14 @@
 # System Configuration
 
-A machine is not converged when its packages are installed. It still has to hold
-the group memberships those packages assume, enable the units they ship, log
-itself in on TTY1, point `/etc/zshenv` at the XDG config, run zsh as its login
-shell, and — on a Mac — hold its `defaults` keys where this repo put them.
+A machine is not converged when its packages are installed. It still has to do
+these things:
+
+- hold the group memberships that those packages assume
+- enable the units that they ship
+- unlock the login keyring with the password typed at TTY1
+- point `/etc/zshenv` at the XDG config
+- run zsh as its login shell
+- on a Mac, hold its `defaults` keys where this repo put them
 
 `install/system.yml` declares all of it. Four kinds share one mechanism and live
 in `src/dotfiles/providers/sysconfig.py`. Preference keys are their own kind, in

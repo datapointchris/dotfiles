@@ -50,7 +50,7 @@ systemd_units:
     active: true
 
   - name: gdm
-    description: TTY auto-login into Hyprland replaces the display manager
+    description: The TTY1 login into Hyprland replaces the display manager
     display_stack: wayland
     enabled: false
 
@@ -132,19 +132,39 @@ systemd_units:
     active: true
 
 managed_files:
-  - name: tty1-autologin
-    description: Auto-login on TTY1, which is what starts the compositor
+  # TTY1 names the user and asks only for the password, so PAM holds the password
+  # and the pam_gnome_keyring rows below unlock the login keyring with it. An
+  # auto-login hands PAM no password, which leaves the unlock to gnome-keyring's
+  # dialog. Lingering starts that daemon at boot, before Hyprland exists, so the
+  # dialog has no display to draw on and every Secret Service caller waits.
+  - name: tty1-password-for-default-user
+    description: TTY1 asks only for the password, and that login starts the compositor
     display_stack: wayland
-    path: /etc/systemd/system/getty@tty1.service.d/autologin.conf
-    # `\\u`, not `\u`: systemd unescapes `\\` to `\` when it parses the line, and
-    # agetty's -o reads `\u` as the username. system-config.sh wrote a single
-    # backslash — its heredoc was unquoted, so bash ate the other one before tee
-    # ever saw it — and the working machine carries two. Declaring what works is
-    # the first thing this conversion has been able to notice.
+    path: /etc/systemd/system/getty@tty1.service.d/password-for-default-user.conf
     content: |
       [Service]
       ExecStart=
-      ExecStart=-/sbin/agetty -o '-p -f -- \\u' --noclear --autologin {user} %I $TERM
+      ExecStart=-/sbin/agetty -o '-p -- {user}' --noclear --skip-login - $TERM
+
+  # The unlock works only while the keyring's password is the login password. The
+  # passwd row keeps the two equal when the login password changes.
+  - name: login-hands-password-to-keyring
+    description: login passes the password it read to pam_gnome_keyring
+    requires_package: gnome-keyring
+    path: /etc/pam.d/login
+    append_line: auth       optional     pam_gnome_keyring.so
+
+  - name: login-session-unlocks-keyring
+    description: pam_gnome_keyring unlocks the login keyring as the session opens
+    requires_package: gnome-keyring
+    path: /etc/pam.d/login
+    append_line: session    optional     pam_gnome_keyring.so auto_start
+
+  - name: passwd-changes-keyring-password
+    description: passwd changes the login keyring's password with the login password
+    requires_package: gnome-keyring
+    path: /etc/pam.d/passwd
+    append_line: password   optional     pam_gnome_keyring.so
 
   # 4 G is journald's own ceiling, stated so a box's retention never depends on the
   # size of its root. A drop-in rather than an edit to journald.conf, so the packaged

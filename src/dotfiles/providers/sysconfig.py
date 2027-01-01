@@ -2,7 +2,7 @@
 
 Every observation is unprivileged, which is the whole reason this subsystem can be
 *checked* at all. The reads are `getent group docker`, `systemctl is-enabled`,
-`systemctl --user is-enabled`, `grep -q autologin` — none needs root. Interleaving
+`systemctl --user is-enabled`, a read of a file under `/etc` — none needs root. Interleaving
 them with the writes would mean a password just to see the plan.
 
 The `--user` read is the one that can fail to happen at all rather than answer.
